@@ -34,7 +34,8 @@ class NotificationTemplateModel {
   /**
    * Marketing/engagement eligibility. Returns null when the
    * notification_preferences table (migrations/20261026_03) is not applied.
-   * A missing row is flagged `missing`: English, and no marketing consent.
+   * A missing row is flagged `missing`: English, marketing/engagement on
+   * (opt-out model).
    */
   async getPreferences(userId) {
     try {
@@ -48,7 +49,7 @@ class NotificationTemplateModel {
         `,
         [userId],
       );
-      return row || { language: null, marketing_enabled: 0, engagement_enabled: 0, missing: true };
+      return row || { language: null, marketing_enabled: 1, engagement_enabled: 1, missing: true };
     } catch (error) {
       if (error.code === "ER_NO_SUCH_TABLE") return null;
       throw error;
@@ -57,15 +58,15 @@ class NotificationTemplateModel {
 
   /**
    * Upsert only the provided fields. A first save from the app creates the row
-   * with marketing/engagement off unless the employee explicitly opted in:
-   * choosing a language is not marketing consent.
+   * with marketing/engagement on unless the employee explicitly turned one
+   * off: choosing a language is not an opt-out.
    */
   async savePreferences(userId, update) {
     const columns = Object.keys(update);
     const insert = {
       language: "en",
-      marketing_enabled: 0,
-      engagement_enabled: 0,
+      marketing_enabled: 1,
+      engagement_enabled: 1,
       quiet_hours_start: null,
       quiet_hours_end: null,
       ...update,

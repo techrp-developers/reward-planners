@@ -15,7 +15,7 @@ const BLOCKER_MESSAGES = {
   campaign_expired: "The campaign expired before the worker started it.",
   expiry_too_close: `The expiry is less than ${MIN_DELIVERY_WINDOW_MIN} minutes after the start time, so the campaign can expire before it is picked up.`,
   no_candidates: "The audience has no active employees within the creator's current company scope.",
-  no_consent: "No employee in the audience has opted in to this category. Promotional pushes need an explicit opt-in.",
+  no_consent: "Every employee in the audience has turned this category off in the app.",
   no_device: "No consenting employee has an active device registered with the primary Firebase project.",
   creator_not_authorised: "The campaign creator is no longer allowed to send notifications.",
 };
@@ -148,7 +148,7 @@ function diagnoseCampaign({ campaign, now = new Date(), schedulerRunning, worker
       audience ? `${audience.candidates} candidate(s) in the creator's current company scope${started ? ` · ${recipients} recipient row(s) created` : ""}` : null),
     step("consent", consentNeeded ? `Consent check (${campaign.category} opt-in)` : "Consent check (not required)",
       !audience ? "info" : !consentNeeded ? "pass" : hasEligible ? "pass" : hasCandidates ? "fail" : "pending",
-      audience && consentNeeded ? `${audience.consented} eligible · ${consentExcluded} excluded (${audience.noPreferenceRecord} no consent record, ${audience.optedOut} opted out)` : null),
+      audience && consentNeeded ? `${audience.consented} eligible · ${consentExcluded} excluded (${audience.optedOut} turned it off; ${audience.noPreferenceRecord} with no saved choice are included)` : null),
     step("tokens", "Token lookup", !audience ? "info" : audience.reachable ? "pass" : hasEligible ? "fail" : "pending",
       audience ? `${n(audience.withDevice)} candidate(s) with a registered device · ${audience.reachable} eligible and reachable${audience.unknownProjectDevices ? ` · ${audience.unknownProjectDevices} only on an unknown Firebase project` : ""}` : null),
     step("queue", "Queue", started ? (recipients ? "pass" : "fail") : "pending",

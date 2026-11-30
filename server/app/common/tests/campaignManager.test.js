@@ -212,8 +212,11 @@ test("test-only sending can never reach real employees", () => {
 
 /* ---------- consent & preferences ---------- */
 
-test("a missing preference record is not marketing consent", () => {
-  assert.equal(checkPromotionalEligibility({ category: "marketing", preferences: { missing: true } }).reason, "no_consent_record");
+test("opt-out model: a missing preference record receives marketing, a stored 0 does not", () => {
+  assert.equal(checkPromotionalEligibility({ category: "marketing", preferences: { missing: true } }).allowed, true);
+  assert.equal(checkPromotionalEligibility({ category: "engagement", preferences: { missing: true } }).allowed, true);
+  assert.equal(checkPromotionalEligibility({ category: "marketing", preferences: { marketing_enabled: 0, engagement_enabled: 1 } }).reason, "opted_out");
+  assert.equal(checkPromotionalEligibility({ category: "marketing", preferences: { missing: true }, sentToday: 2 }).reason, "daily_cap_reached");
   assert.equal(checkPromotionalEligibility({ category: "announcement", preferences: { missing: true } }).allowed, true);
 });
 
@@ -251,10 +254,10 @@ test("worker sends in the employee's language with a stable idempotency key", as
   assert.equal(payload.data.metadata.source, "campaign");
 });
 
-test("worker enforces opt-outs, missing consent and daily caps", async () => {
+test("worker enforces opt-outs and daily caps, also for employees with no saved choice", async () => {
   const never = async () => { throw new Error("must not send"); };
   assert.equal((await processRecipient(recipient, campaign, { ...optedIn, marketing_enabled: 0 }, noon, { deliver: never, countToday: async () => 0 })).skip_reason, "opted_out");
-  assert.equal((await processRecipient(recipient, campaign, undefined, noon, { deliver: never })).skip_reason, "no_consent_record");
+  assert.equal((await processRecipient(recipient, campaign, undefined, noon, { deliver: never, countToday: async () => 2 })).skip_reason, "daily_cap_reached");
   assert.equal((await processRecipient(recipient, campaign, optedIn, noon, { deliver: never, countToday: async () => 2 })).skip_reason, "daily_cap_reached");
 });
 

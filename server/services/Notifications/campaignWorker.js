@@ -265,12 +265,11 @@ async function processRecipient(recipient, campaign, preferences, now = new Date
   if (["marketing", "engagement", "announcement"].includes(campaign.category)) {
     const prefs = preferences || { missing: true };
     const counted = campaign.category === "announcement" ? ["announcement"] : ["marketing", "engagement"];
-    const needsCount = campaign.category === "announcement" || !prefs.missing;
     const nowMinutes = minutesInZone(now, EMPLOYEE_TIMEZONE);
     const eligibility = checkPromotionalEligibility({
       category: campaign.category,
       preferences: prefs,
-      sentToday: needsCount ? await countToday(recipient.user_id, counted, recipient.notification_id || null, now) : 0,
+      sentToday: await countToday(recipient.user_id, counted, recipient.notification_id || null, now),
       dailyCap: campaign.category === "announcement" ? CAPS.announcement : CAPS.promotional,
       nowMinutes,
     });

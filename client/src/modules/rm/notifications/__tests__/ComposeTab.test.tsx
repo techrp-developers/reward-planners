@@ -57,7 +57,7 @@ describe("audience modes after assignment", () => {
     await user.selectOptions(audienceSelect(), "assigned_companies");
     expect(await screen.findByText(/Included companies \(2\)/)).toBeTruthy();
     expect(await screen.findByText("31")).toBeTruthy();
-    expect(screen.getByText(/without a consent record \(not sent\)/)).toBeTruthy(); // marketing consent stays enforced
+    expect(screen.getByText(/with no saved choice \(included\)/)).toBeTruthy(); // opt-out model
   });
 
   it("Individual employee searches the scoped API (debounced) and picks one employee", async () => {
