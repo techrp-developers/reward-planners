@@ -36,6 +36,7 @@
     "migrate:content-gradient-colors": "node scripts/migrate-content-gradient-colors.js",
     "migrate:content-motion": "node scripts/migrate-content-motion.js",
     "migrate:company-departments": "node scripts/migrate-company-departments.js",
+    "migrate:company-data-access": "node scripts/migrate-company-data-access.js",
     "test:flea-market": "node --test flea-market/tests/*.test.js"
   },
   "keywords": [

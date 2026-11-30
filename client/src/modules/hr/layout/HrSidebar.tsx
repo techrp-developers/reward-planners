@@ -10,6 +10,7 @@ import {
   FiGrid,
   FiKey,
   FiLogOut,
+  FiShield,
   FiUser,
   FiUserPlus,
   FiUsers,
@@ -31,6 +32,7 @@ const navGroups: { title: string; links: NavLink[] }[] = [
       { label: "Employees", to: "/hr/employees", Icon: FiUsers },
       { label: "Add employees", to: "/hr/onboarding", Icon: FiUserPlus },
       { label: "Departments", to: "/hr/departments", Icon: FiBriefcase },
+      { label: "Access control", to: "/hr/access-control", Icon: FiShield },
     ],
   },
   {

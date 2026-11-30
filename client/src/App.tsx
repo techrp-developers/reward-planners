@@ -146,6 +146,7 @@ const CancellationDetail = lazy(() => import("./modules/products/vendorManager/o
 const ManageRewards = lazy(() => import("./modules/hr/rewards/ManageRewards.tsx"));
 const PollManagement = lazy(() => import("./modules/hr/polls/PollManagement.tsx"));
 const DepartmentManagement = lazy(() => import("./modules/hr/departments/DepartmentManagement.tsx"));
+const AccessControl = lazy(() => import("./modules/hr/access/AccessControl.tsx"));
 
 // Service Partners (Services vertical)
 const ServiceDashboard = lazy(() => import("./modules/service/serviceManager/dashboard/pages/ServiceDashboard.tsx"));
@@ -648,6 +649,7 @@ export default function App() {
         <Route path={routes.hr.rewards} element={<ManageRewards />} />
         <Route path={routes.hr.polls} element={<PollManagement />} />
         <Route path={routes.hr.departments} element={<DepartmentManagement />} />
+        <Route path={routes.hr.accessControl} element={<AccessControl />} />
       </Route>
 
       {/* ========== RM ========== */}

@@ -165,6 +165,7 @@ export const routes = {
     rewards: "/hr/rewards",
     polls: "/hr/polls",
     departments: "/hr/departments",
+    accessControl: "/hr/access-control",
   },
   service: {
     inHouse: '/service/in-house',
