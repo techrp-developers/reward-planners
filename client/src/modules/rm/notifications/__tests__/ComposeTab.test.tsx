@@ -156,3 +156,55 @@ describe("message validation", () => {
     expect(api.createCampaign).not.toHaveBeenCalled();
   });
 });
+
+describe("announcement type", () => {
+  const withTypes = makeMeta({
+    ...assigned,
+    modules: [{ value: "common", label: "Common / General", module: "common", screen: null }],
+    announcementTypes: [{ value: "company_update", label: "Company update" }, { value: "hr_policy", label: "HR / policy" }],
+  });
+  const categorySelect = () => screen.getByRole("combobox", { name: /Category/ });
+  const typeSelect = () => screen.getByRole("combobox", { name: /Announcement type/ });
+  const fillMessage = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.type(screen.getByRole("textbox", { name: /Campaign name/ }), "Office closed");
+    await user.type(screen.getByRole("textbox", { name: /English title/ }), "Office closed Friday");
+    await user.type(screen.getByRole("textbox", { name: /English message/ }), "The office is closed on Friday.");
+  };
+
+  it("blocks saving without a subtype and shows the error on the field", async () => {
+    const user = userEvent.setup();
+    renderCompose(withTypes);
+    await fillMessage(user);
+    await user.selectOptions(categorySelect(), "announcement");
+    await user.click(screen.getByRole("button", { name: /Save draft/ }));
+    expect(api.createCampaign).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert").textContent).toBe("Choose the announcement type before saving or sending.");
+    expect(typeSelect().getAttribute("aria-invalid")).toBe("true");
+
+    await user.selectOptions(typeSelect(), "hr_policy");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sends the chosen subtype to the server", async () => {
+    const user = userEvent.setup();
+    api.createCampaign.mockReturnValue(new Promise(() => {}));
+    renderCompose(withTypes);
+    await fillMessage(user);
+    await user.selectOptions(categorySelect(), "announcement");
+    await user.selectOptions(typeSelect(), "company_update");
+    await user.click(screen.getByRole("button", { name: /Save draft/ }));
+    await waitFor(() => expect(api.createCampaign).toHaveBeenCalledTimes(1));
+    expect(api.createCampaign.mock.calls[0][0]).toMatchObject({ category: "announcement", announcement_type: "company_update" });
+  });
+
+  it("clears the subtype when the category changes away from Announcement", async () => {
+    const user = userEvent.setup();
+    renderCompose(withTypes);
+    await user.selectOptions(categorySelect(), "announcement");
+    await user.selectOptions(typeSelect(), "hr_policy");
+    await user.selectOptions(categorySelect(), "engagement");
+    expect(screen.queryByRole("combobox", { name: /Announcement type/ })).toBeNull();
+    await user.selectOptions(categorySelect(), "announcement");
+    expect((typeSelect() as HTMLSelectElement).value).toBe("");
+  });
+});

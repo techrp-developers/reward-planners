@@ -129,6 +129,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   // Company of each picked employee, so a revoked company also drops its employees.
   const [selectedCompanyOf, setSelectedCompanyOf] = useState<Record<number, number>>({});
   const [messageError, setMessageError] = useState("");
+  const [announcementError, setAnnouncementError] = useState("");
   const [assets, setAssets] = useState<Record<number, MediaAsset>>({});
   const [confirmSend, setConfirmSend] = useState<{ mode: "now" | "schedule"; campaign: Campaign } | null>(null);
   const [clientRequestId, setClientRequestId] = useState(newClientRequestId);
@@ -190,6 +191,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
       name: current.name || template.name,
       module: template.module_option,
       category: template.campaign_category || "marketing",
+      announcement_type: template.campaign_category === "announcement" ? current.announcement_type : "",
       priority: (template.priority as FormState["priority"]) || "normal",
       title_en: template.title_en, body_en: template.body_en,
       title_hi: template.title_hi || "", body_hi: template.body_hi || "",
@@ -270,6 +272,21 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
     return false;
   };
 
+  // Same rule as the server's validateAnnouncement: there is no default subtype.
+  const requireAnnouncementType = () => {
+    if (form.category !== "announcement" || meta.announcementTypes.some((type) => type.value === form.announcement_type)) { setAnnouncementError(""); return true; }
+    const missing = "Choose the announcement type before saving or sending.";
+    setAnnouncementError(missing);
+    toast.error(missing);
+    return false;
+  };
+
+  // A subtype only belongs to Announcement; leaving it clears the choice.
+  const changeCategory = (category: Category) => {
+    setAnnouncementError("");
+    setForm((current) => ({ ...current, category, announcement_type: category === "announcement" ? current.announcement_type : "" }));
+  };
+
   // all_companies needs notifications.send_all_companies (RMs on the
   // server's explicit global-sender list); RMs otherwise target assigned companies.
   const audienceOptions = meta.audienceTypes.filter((type) => (
@@ -277,7 +294,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   ));
 
   const save = async (overrides: Partial<FormState> = {}): Promise<Campaign | null> => {
-    if (!requireMessage()) return null;
+    if (!requireMessage() || !requireAnnouncementType()) return null;
     setBusy("save");
     try {
       const input = toInput({ ...form, ...overrides });
@@ -349,7 +366,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   if (loading) return <Spinner />;
   const realAudience = form.audience_type !== "test" && audience?.allowed;
   const audienceBlocked = !realAudience ? null
-    : audience.eligible === 0 ? (form.category === "announcement" ? "This audience has no active employees." : `No employee in this audience has opted in to ${form.category} notifications, so nothing can be sent.`)
+    : audience.eligible === 0 ? (form.category === "announcement" ? "This audience has no active employees." : `No employee in this audience has opted in to ${form.category} notifications, so nothing can be sent. Employees opt in themselves in the app under Notification settings.`)
       : audience.reachable === 0 ? "No eligible employee has a device registered on the current app build, so nothing can be sent."
         : null;
   const sendNowBlocked = sendNowBlockedReason(meta) ?? audienceBlocked;
@@ -431,7 +448,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
               <span className="mt-1 block text-[11px] text-gray-400">Module is the notification category. It does not choose who receives it.</span>
             </label>
             <label><span className={labelCls}>Category *</span>
-              <select className={inputCls} disabled={!editable || form.source === "template"} value={form.category} onChange={(event) => set("category", event.target.value as Category)}>
+              <select className={inputCls} disabled={!editable || form.source === "template"} value={form.category} onChange={(event) => changeCategory(event.target.value as Category)}>
                 <option value="marketing">Marketing (needs employee opt-in)</option>
                 <option value="engagement">Engagement (needs employee opt-in)</option>
                 <option value="announcement">Announcement (company information, no offers)</option>
@@ -439,10 +456,12 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
             </label>
             {form.category === "announcement" && (
               <label><span className={labelCls}>Announcement type *</span>
-                <select className={inputCls} disabled={!editable} value={form.announcement_type} onChange={(event) => set("announcement_type", event.target.value)}>
+                <select className={inputCls} disabled={!editable} value={form.announcement_type} aria-invalid={Boolean(announcementError)}
+                  onChange={(event) => { setAnnouncementError(""); set("announcement_type", event.target.value); }}>
                   <option value="">Select…</option>
                   {meta.announcementTypes.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}
                 </select>
+                {announcementError && <span className="mt-1 block text-sm font-semibold text-red-600" role="alert">{announcementError}</span>}
                 <span className="mt-1 block text-[11px] text-gray-400">Announcements use the Common or Support module, open Home/Announcements/Events/Support/inbox, and must not promote offers. Quiet hours and a daily limit still apply.</span>
               </label>
             )}
