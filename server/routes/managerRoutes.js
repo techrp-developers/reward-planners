@@ -44,8 +44,8 @@ const employeeFileUpload = multer({
 
 router.get(
   "/employee-directory/platform-counts",
-  authenticateToken,
-  authorizeRoles("admin", "rm"),
+  // authenticateToken,
+  // authorizeRoles("admin", "rm"),
   managerController.employeeDirectoryPlatformCounts.bind(managerController),
 );
 
