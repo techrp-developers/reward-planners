@@ -24,6 +24,7 @@ const clientOnboardingOtpRoutes = require("./clientOnboardingOtpRoutes");
 const clientOnboardingReviewRoutes = require("./clientOnboardingReviewRoutes");
 const supportTicketRoutes = require("./supportTicketRoutes");
 const pollRoutes = require("./pollRoutes");
+const quizScheduleRoutes = require("./quizScheduleRoutes");
 const { adminRouter: externalServicesAdmin } = require("../app/ExternalServices/CleaningResto");
 
 // dashboard Routes
@@ -57,6 +58,7 @@ router.use("/client-onboarding/otp", clientOnboardingOtpRoutes);
 router.use("/client-onboarding/reviews", clientOnboardingReviewRoutes);
 router.use("/manager", supportTicketRoutes);
 router.use("/polls", pollRoutes);
+router.use("/quiz-schedules", quizScheduleRoutes);
 router.use("/admin/external-services", externalServicesAdmin);
 
 module.exports = router;

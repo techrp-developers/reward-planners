@@ -196,7 +196,7 @@ class NotificationMediaModel {
       return { ok, label: entry?.title || null, bannerUrl: ok && entry.image_url ? getPublicUrl(entry.image_url) : null };
     }
     if (entity === "published_quiz") {
-      const [[row]] = await db.query("SELECT COUNT(*) AS total FROM quiz_questions WHERE active = 1");
+      const [[row]] = await db.query("SELECT COUNT(*) AS total FROM quiz_questions WHERE active = 1 AND schedule_id IS NULL");
       return { ok: Number(row?.total || 0) > 0 };
     }
     return { ok: true };

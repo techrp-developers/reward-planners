@@ -6,6 +6,7 @@
   "scripts": {
     "test:service-api-contract": "node --test tests/serviceManagerApiContract.test.js tests/serviceRouteMount.test.js app/service/v1/tests/managerRoute.test.js",
     "migrate:celebrations": "node scripts/migrate-celebrations.js",
+    "migrate:quiz-schedules": "node scripts/migrate-quiz-schedules.js",
     "test:celebrations": "node --test tests/celebrations.test.js",
     "migrate:external-services": "node scripts/migrate-external-services.js",
     "migrate:corporate-gifting": "node scripts/migrate-corporate-gifting.js",

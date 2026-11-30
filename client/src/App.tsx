@@ -133,6 +133,7 @@ const PosterEditor = lazy(() => import("./modules/products/vendorManager/poster/
 const FeaturedCampaignList = lazy(() => import("./modules/products/vendorManager/featuredProducts/FeaturedCampaignList.tsx"));
 const FeaturedCampaignEditor = lazy(() => import("./modules/products/vendorManager/featuredProducts/FeaturedCampaignEditor.tsx"));
 const BbpsLogoUpload = lazy(() => import("./modules/products/vendorManager/bbps/BbpsLogoUpload.tsx"));
+const QuizScheduler = lazy(() => import("./modules/products/vendorManager/quiz/QuizScheduler.tsx"));
 
 /* Sales */
 // import FlashSaleCreate from "./vendor/components/feature/manager/flashSale/FlashSaleCreate";
@@ -393,6 +394,7 @@ export default function App() {
         <Route path={routes.manager.featuredProducts.create} element={<FeaturedCampaignEditor />} />
         <Route path={routes.manager.featuredProducts.edit} element={<FeaturedCampaignEditor />} />
         <Route path={routes.manager.bbpsLogos} element={<BbpsLogoUpload />} />
+        <Route path={routes.manager.quizSchedule} element={<QuizScheduler />} />
 
         {/* Orders */}
         <Route path={routes.manager.orders.orderList} element={<OrderList />} />

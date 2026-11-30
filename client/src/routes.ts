@@ -46,6 +46,7 @@ export const routes = {
     linkDocument:"/manager/document/DocumentCategory",
     attributes: "/manager/attributes",
     bbpsLogos: "/manager/bbps-logos",
+    quizSchedule: "/manager/quiz-schedule",
     posters: {
       list: "/manager/posters",
       create: "/manager/posters/create",

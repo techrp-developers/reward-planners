@@ -9,6 +9,7 @@ import {
   FiFileText,
   FiGift,
   FiGrid,
+  FiHelpCircle,
   FiImage,
   FiKey,
   FiLogOut,
@@ -125,6 +126,7 @@ export default function ManagerNavbar() {
         },
         { label: "Posters", to: routes.manager.posters.list, Icon: FiImage, matches: ["/manager/posters/"] },
         { label: "BBPS logos", to: routes.manager.bbpsLogos, Icon: FiImage },
+        { label: "Daily quiz", to: routes.manager.quizSchedule, Icon: FiHelpCircle },
       ],
     },
     {
