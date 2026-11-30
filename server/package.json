@@ -4,6 +4,7 @@
   "description": "Reward Planners Backend API",
   "main": "app.js",
   "scripts": {
+    "test:service-api-contract": "node --test tests/serviceManagerApiContract.test.js tests/serviceRouteMount.test.js app/service/v1/tests/managerRoute.test.js",
     "migrate:celebrations": "node scripts/migrate-celebrations.js",
     "test:celebrations": "node --test tests/celebrations.test.js",
     "migrate:external-services": "node scripts/migrate-external-services.js",

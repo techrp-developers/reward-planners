@@ -24,3 +24,17 @@ export async function catalogueOptions(kind: 'categories' | 'services' | 'varian
   do { const result = await getCatalogue(kind, { ...params, page, limit: 100 }); rows.push(...result.rows); total = result.total; page++; } while (rows.length < total && rows.length && page <= 1000);
   return rows;
 }
+
+export async function classifyCatalogueInHouse(categories: CatalogueRow[], services: CatalogueRow[]) {
+  // Categories must be assigned first: service writes validate their parent scope.
+  // Use the existing audited editor API and optimistic versions for every row.
+  for (const [kind, rows] of [['categories', categories], ['services', services]] as const) {
+    for (const row of rows) {
+      if (row.service_scope !== null) throw new Error('The classification list changed. Refresh and try again.');
+      await api.patch(`${workspaceApi}/catalog/${kind}/${row.id}`, {
+        ...row, classify: 'in_house',
+        reason: 'Business owner confirmed existing services belong to In-House; restore workspace visibility.',
+      });
+    }
+  }
+}
