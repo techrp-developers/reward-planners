@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
 import { Eye, Pencil, Plus, RefreshCw, Search } from 'lucide-react';
 import { api } from '../../../../../common/api/api';
@@ -8,6 +8,12 @@ import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, S
 type Kind = 'categories' | 'services' | 'variants';
 export default function ServiceCatalogPage({ classification = false }: { classification?: boolean }) {
   const { section = 'categories' } = useParams();
+  const [params] = useSearchParams();
+  const kind = classification ? params.get('kind') || 'categories' : section;
+  return <CatalogueSection key={`${classification}-${kind}`} classification={classification} />;
+}
+function CatalogueSection({ classification }: { classification: boolean }) {
+  const { section = 'categories' } = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const kind = (classification ? searchParams.get('kind') || 'categories' : section) as Kind;
   const [data, setData] = useState<PageData<CatalogueRow>>({ rows: [], total: 0, page: 1, limit: 20 });
@@ -15,8 +21,9 @@ export default function ServiceCatalogPage({ classification = false }: { classif
   const [error, setError] = useState(''), [loading, setLoading] = useState(true), [notice, setNotice] = useState('');
   const [search, setSearch] = useState(''), [status, setStatus] = useState(''), [category, setCategory] = useState(''), [service, setService] = useState(''), [sort, setSort] = useState('recent'), [page, setPage] = useState(1);
   const [editor, setEditor] = useState<{ row: CatalogueRow | null } | null>(null), [preview, setPreview] = useState<CatalogueRow | null>(null);
-  const load = useCallback(async () => { setLoading(true); setError(''); try { setData(await getCatalogue(kind, { page, search, status, sort, category_id: category || undefined, service_id: service || undefined, scope: classification ? 'unclassified' : 'in_house' })); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [kind, page, search, status, sort, category, service, classification]);
-  useEffect(() => { const timer = window.setTimeout(() => { void load(); }, 200); return () => window.clearTimeout(timer); }, [load]);
+  const requestId = useRef(0);
+  const load = useCallback(async () => { const id = ++requestId.current; setLoading(true); setError(''); try { const result = await getCatalogue(kind, { page, search, status, sort, category_id: category || undefined, service_id: service || undefined, scope: classification ? 'unclassified' : 'in_house' }); if (id === requestId.current) setData(result); } catch (err) { if (id === requestId.current) setError(workspaceError(err)); } finally { if (id === requestId.current) setLoading(false); } }, [kind, page, search, status, sort, category, service, classification]);
+  useEffect(() => { const timer = window.setTimeout(() => { void load(); }, 200); return () => { window.clearTimeout(timer); requestId.current++; }; }, [load]);
   useEffect(() => { let active = true; void Promise.all([catalogueOptions('categories'), catalogueOptions('services')]).then(([cats, items]) => { if (active) { setCategories(cats); setServices(items); } }).catch(() => { /* The main request displays migration/API errors. */ }); return () => { active = false; }; }, [notice]);
   useEffect(() => { if (searchParams.get('add') === '1') { setEditor({ row: null }); setSearchParams({}, { replace: true }); } }, [searchParams, setSearchParams]);
   const singular = kind === 'categories' ? 'category' : kind === 'services' ? 'service' : 'variant';

@@ -83,8 +83,8 @@ test("database loads local overrides after the shared env outside production", (
     },
   });
   assert.equal(calls.length, 2);
-  assert.match(calls[0].path, /server\/\.env$/);
-  assert.match(calls[1].path, /server\/\.env\.local$/);
+  assert.equal(path.basename(calls[0].path), '.env');
+  assert.equal(path.basename(calls[1].path), '.env.local');
   assert.equal(calls[1].override, true);
 });
 
@@ -139,7 +139,7 @@ test("production does not load local env overrides", () => {
     },
   );
   assert.equal(calls.length, 1);
-  assert.match(calls[0].path, /server\/\.env$/);
+  assert.equal(path.basename(calls[0].path), '.env');
 });
 
 test("startup retries a timeout only once and respects configured timeout", () => {

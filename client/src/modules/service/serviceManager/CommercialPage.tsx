@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { History, Pencil, RefreshCw } from 'lucide-react';
 import { api } from '../../../common/api/api';
@@ -9,8 +9,9 @@ export default function CommercialPage({ rewards = false }: { rewards?: boolean 
   const [services, setServices] = useState<CatalogueRow[]>([]), [service, setService] = useState(''), [page, setPage] = useState(1);
   const [data, setData] = useState<PageData<CatalogueRow>>({ rows: [], total: 0, page: 1, limit: 20 });
   const [loading, setLoading] = useState(true), [error, setError] = useState(''), [row, setRow] = useState<CatalogueRow | null>(null), [notice, setNotice] = useState('');
-  const load = useCallback(async () => { setLoading(true); setError(''); try { setData(await getCatalogue('variants', { service_id: service || undefined, page })); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [service, page]);
-  useEffect(() => { void load(); }, [load]);
+  const requestId = useRef(0);
+  const load = useCallback(async () => { const id = ++requestId.current; setLoading(true); setError(''); try { const result = await getCatalogue('variants', { service_id: service || undefined, page }); if (id === requestId.current) setData(result); } catch (err) { if (id === requestId.current) setError(workspaceError(err)); } finally { if (id === requestId.current) setLoading(false); } }, [service, page]);
+  useEffect(() => { void load(); return () => { requestId.current++; }; }, [load]);
   useEffect(() => { let active = true; void catalogueOptions('services').then(rows => { if (active) setServices(rows); }).catch(() => {}); return () => { active = false; }; }, []);
   return <div className="sm-workspace"><PageHeader eyebrow="In-House Services" title={rewards ? 'Reward Rules' : 'Pricing Management'} description={rewards ? 'Configure existing variant earning and redemption rules. Historical awards remain unchanged.' : 'Manage variant prices in INR, with recorded reasons and manager history.'}><button className="sm-btn" disabled={loading} onClick={() => void load()}><RefreshCw size={15} />Refresh</button></PageHeader>
     <div className="sm-notice">{rewards ? 'Rules currently apply at variant level. New activations, reward-type changes, conversion changes, inherited rules and Direct RP pricing are disabled pending policy review. Existing enabled rules may be adjusted or disabled.' : 'Prices take effect immediately for future quotes. Existing orders retain their saved prices. Scheduled prices and approval workflows require policy configuration.'}</div>

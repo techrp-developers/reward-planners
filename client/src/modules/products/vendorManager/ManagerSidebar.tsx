@@ -115,6 +115,7 @@ export default function ManagerNavbar() {
           children: [
             { label: "Product", to: routes.manager.content.product },
             { label: "Service", to: routes.manager.content.service },
+            { label: "Bus Booking", to: routes.manager.content.busBooking },
             { label: "Payment", to: routes.manager.content.payment },
             { label: "Mobile dashboard", to: routes.manager.content.mobileDashboard },
             { label: "Module icons", to: routes.manager.content.moduleIcons },

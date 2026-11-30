@@ -4,7 +4,7 @@ import { ArrowUpRight, CircleDollarSign, Coins, Inbox, Layers, List, Plus, Refre
 import { api } from '../../../../../common/api/api';
 import { workspaceApi, workspaceError, inr, dateLabel } from '../../shared/workspaceApi';
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/WorkspaceUI';
-interface Summary {
+export interface Summary {
   metrics: Record<string, number | string>;
   performance: { status: string; total: number }[];
   trend: { month: string; amount: string }[];

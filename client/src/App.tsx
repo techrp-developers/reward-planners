@@ -148,6 +148,7 @@ const DepartmentManagement = lazy(() => import("./modules/hr/departments/Departm
 
 // Service Partners (Services vertical)
 const ServiceDashboard = lazy(() => import("./modules/service/serviceManager/dashboard/pages/ServiceDashboard.tsx"));
+const ServiceReportsPage = lazy(() => import("./modules/service/serviceManager/reports/pages/ServiceReportsPage.tsx"));
 const CommercialPage = lazy(() => import('./modules/service/serviceManager/CommercialPage'));
 const ServiceActivityPage = lazy(() => import('./modules/service/serviceManager/CommercialPage').then(module => ({ default: module.ActivityPage })));
 const WorkspaceFoundationPage = lazy(() => import('./modules/service/serviceManager/WorkspaceFoundationPage'));
@@ -475,8 +476,8 @@ export default function App() {
         <Route path="/service/external-enquiries" element={<CleaningRestoEnquiryList />} />
         <Route path="/service/external-enquiries/:id" element={<CleaningRestoEnquiryDetail />} />
         <Route path="/service/in-house" element={<ServiceDashboard inHouse />} />
-        <Route path="/service/pricing" element={<CommercialPage />} />
-        <Route path="/service/rewards" element={<CommercialPage rewards />} />
+        <Route path="/service/pricing" element={<CommercialPage key="pricing" />} />
+        <Route path="/service/rewards" element={<CommercialPage key="rewards" rewards />} />
         <Route path="/service/activity" element={<ServiceActivityPage />} />
         <Route path="/service/classification" element={<ServiceCatalogPage classification />} />
         <Route path="/service/documents/:serviceId" element={<ServiceDocumentsPage />} />
@@ -525,7 +526,7 @@ export default function App() {
 
         <Route path={routes.service.serviceListings} element={<Navigate to="/service/catalog/services" replace />} />
         <Route path={routes.service.bookings} element={<Navigate to="/service/orders" replace />} />
-        <Route path={routes.service.reports} element={<ServiceDashboard reports />} />
+        <Route path={routes.service.reports} element={<ServiceReportsPage />} />
         <Route path={routes.service.settings} element={<WorkspaceFoundationPage settings />} />
       </Route>
 
