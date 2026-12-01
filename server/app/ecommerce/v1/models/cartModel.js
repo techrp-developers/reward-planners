@@ -8,6 +8,10 @@ const {
   calculateRedeemableCoins,
 } = require("../utils/rewardCalculate");
 const { priceLines, getFlashSaleLimit } = require("../utils/activeOffers");
+const {
+  cartSelectionFilter,
+  assertSelectionFound,
+} = require("../utils/cartSelection");
 
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 function getPublicUrl(path) {
@@ -112,7 +116,9 @@ class cartModel {
   }
 
   // cart summary
-  async getCartSummary(user_id, useRewards = true) {
+  async getCartSummary(user_id, useRewards = true, cartItemIds = null) {
+    const selection = cartSelectionFilter(cartItemIds);
+
     // 1. Wallet
     const [[wallet]] = await db.execute(
       `SELECT balance FROM customer_wallet WHERE user_id = ?`,
@@ -125,6 +131,7 @@ class cartModel {
     const [cartItems] = await db.execute(
       `
       SELECT 
+        ci.cart_item_id,
         ci.product_id,
         ci.variant_id,
         ci.quantity,
@@ -143,9 +150,11 @@ class cartModel {
 
       WHERE ci.user_id = ?
         AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
+        ${selection.sql}
     `,
-      [user_id],
+      [user_id, ...selection.params],
     );
+    assertSelectionFound(cartItemIds, cartItems);
     await priceLines(cartItems);
 
     /* ===============================
