@@ -41,9 +41,11 @@ test("automatic nudges are promotional; everything else is transactional", () =>
   assert.equal(notificationCategory({ type: "campaign_marketing", metadata: { category: "announcement" } }), "announcement");
 });
 
-test("a missing preference row never implies promotional opt-in", async () => {
-  const missing = { missing: true, marketing_enabled: 0, engagement_enabled: 0 };
-  assert.equal((await evaluateDeliveryPolicy({ userId: 1, type: "cart_abandonment" }, { now: noon, model: model(missing) })).reason, "no_consent_record");
+test("opt-out model: a missing preference row receives nudges, a stored 0 does not", async () => {
+  const missing = { missing: true, marketing_enabled: 1, engagement_enabled: 1 };
+  assert.equal((await evaluateDeliveryPolicy({ userId: 1, type: "cart_abandonment" }, { now: noon, model: model(missing) })).allowed, true);
+  assert.equal((await evaluateDeliveryPolicy({ userId: 1, type: "cart_abandonment" }, { now: noon, model: model(missing, 2) })).reason, "daily_cap_reached");
+  assert.equal((await evaluateDeliveryPolicy({ userId: 1, type: "cart_abandonment" }, { now: noon, model: model({ marketing_enabled: 0, engagement_enabled: 0 }) })).reason, "opted_out");
   assert.equal((await evaluateDeliveryPolicy({ userId: 1, type: "fitness_midday_hook" }, { now: noon, model: model(null) })).reason, "preferences_unavailable");
   assert.equal((await evaluateDeliveryPolicy({ userId: 1, type: "order_paid" }, { now: noon, model: model(missing) })).allowed, true);
 });
@@ -60,12 +62,12 @@ test("opted-in employees get nudges within quiet hours and the daily limit", asy
 test("deliverNotification stores nothing and pushes nothing for a declined nudge", async () => {
   queries.length = 0;
   dbHandler = async (sql) => {
-    if (/FROM notification_preferences/.test(sql)) return [[]]; // no row -> no consent
+    if (/FROM notification_preferences/.test(sql)) return [[{ language: "en", marketing_enabled: 0, engagement_enabled: 0 }]]; // turned off in the app
     return [[]];
   };
   const result = await deliverNotification({ userId: 7, module: "ecommerce", type: "cart_abandonment", title: "t", message: "m" });
   assert.equal(result.skipped, true);
-  assert.equal(result.reason, "no_consent_record");
+  assert.equal(result.reason, "opted_out");
   assert.equal(queries.some(({ sql }) => /INSERT INTO notifications/.test(sql)), false);
   dbHandler = async () => [[]];
 });
