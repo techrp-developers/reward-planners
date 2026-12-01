@@ -205,6 +205,8 @@ app.use("/api/crm/v1/rm/notifications", require("./app/common/routes/rmNotificat
 app.use("/api/crm/v1/rm/assignments", require("./app/common/routes/rmAssignmentRoute"));
 
 // App Routes 
+// Mutual fund investing (NSE Invest). Mounted before the other /v1 routers.
+app.use("/v1/mf", require("./app/mutual-fund/v1/routes/indexRoute"));
 app.use("/v1", ecommerceRoute);
 require('./routes/mountServiceRoutes')(app, serviceRoute);
 app.use("/v1", stepCounterRoute);

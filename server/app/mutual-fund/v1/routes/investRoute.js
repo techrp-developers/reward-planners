@@ -1,0 +1,116 @@
+/**
+ * Mobile mutual fund investment routes, mounted at /v1/mf.
+ * (The article / education CMS is separate and stays at /v1/mutual-fund.)
+ */
+const express = require("express");
+const rateLimit = require("express-rate-limit");
+const { createController, errorHandler } = require("../controllers/mfInvestController");
+const { missingSettings } = require("../config");
+
+/**
+ * @param {object} deps
+ * @param {object} deps.services   from createServices()
+ * @param {object} deps.config     from loadConfig()
+ * @param {Function} deps.auth     mobile customer authentication (sets req.user.user_id)
+ * @param {Function[]} deps.adminAuth  dashboard authentication for maintenance routes
+ */
+function createInvestRouter({ services, config, auth, adminAuth }) {
+  const router = express.Router();
+  const mf = createController(services);
+
+  const limiter = (limit, keyGenerator) => rateLimit({
+    windowMs: 60 * 1000,
+    limit,
+    standardHeaders: "draft-7",
+    legacyHeaders: false,
+    ...(keyGenerator ? { keyGenerator } : {}),
+    message: { success: false, code: "RATE_LIMITED", message: "Too many requests. Please wait a minute." },
+  });
+  const byUser = (req) => `u${req.user.user_id}`;
+  // KYC lookup takes any PAN, so it is limited tightly to stop enumeration.
+  const kycLimit = limiter(5, byUser);
+  const writeLimit = limiter(30, byUser);
+
+  /** Fail clearly, without naming settings to callers, until NSE is configured. */
+  router.use((req, res, next) => {
+    if (!missingSettings(config).length) return next();
+    return res.status(503).json({ success: false, code: "MF_NOT_CONFIGURED", message: "Mutual fund investing is not available yet" });
+  });
+
+  // Called by NSE, so no user token: the secret URL token identifies the payment.
+  router.post("/callbacks/payment/:token", limiter(300), mf.paymentCallback);
+
+  // Dashboard maintenance.
+  router.post("/admin/schemes/sync", ...adminAuth, mf.syncSchemes);
+
+  // Everything below needs a signed-in app user.
+  router.use(auth);
+  router.use((req, res, next) => (req.method === "GET" ? next() : writeLimit(req, res, next)));
+
+  // Journey and onboarding
+  router.get("/journey", mf.journey);
+  router.post("/onboarding/kyc/status", kycLimit, mf.kycStatus);
+  router.post("/onboarding/kyc/register", kycLimit, mf.kycRegister);
+  router.post("/onboarding/ucc", mf.registerUcc);
+  router.post("/onboarding/ucc/reconcile", mf.reconcileUcc);
+  router.post("/onboarding/fatca", mf.submitFatca);
+  router.post("/onboarding/consent", mf.submitElog);
+  router.post("/onboarding/aof", mf.uploadAof);
+  router.post("/onboarding/poa", mf.uploadPoa);
+  router.post("/onboarding/refresh", mf.refreshStatus);
+  router.post("/links", mf.link);
+
+  // Bank accounts
+  router.get("/banks", mf.listBanks);
+  router.post("/banks", mf.addBank);
+  router.delete("/banks/:id", mf.removeBank);
+  router.post("/banks/:id/cancelled-cheque", mf.uploadCheque);
+  router.post("/banks/:id/consent", mf.bankElog);
+
+  // Schemes
+  router.get("/schemes", mf.searchSchemes);
+
+  // Mandates
+  router.get("/mandates", mf.listMandates);
+  router.post("/mandates", mf.createMandate);
+  router.post("/mandates/:id/refresh", mf.refreshMandate);
+  router.post("/mandates/:id/image", mf.uploadMandateImage);
+
+  // Orders
+  router.get("/orders", mf.listOrders);
+  router.post("/orders/purchase", mf.purchase);
+  router.post("/orders/redeem", mf.redeem);
+  router.post("/orders/switch", mf.switchUnits);
+  router.get("/orders/:id", mf.getOrder);
+  router.post("/orders/:id/refresh", mf.refreshOrder);
+  router.post("/orders/:id/cancel", mf.cancelOrder);
+  router.post("/orders/:id/utr", mf.updateUtr);
+
+  // Payments
+  router.post("/payments", mf.createPayment);
+  router.get("/payments/:id", mf.getPayment);
+
+  // Systematic plans
+  router.get("/plans", mf.listPlans);
+  router.post("/plans/sip", mf.createSip);
+  router.post("/plans/xsip", mf.createXsip);
+  router.post("/plans/stp", mf.createStp);
+  router.post("/plans/swp", mf.createSwp);
+  router.get("/plans/:id", mf.getPlan);
+  router.post("/plans/:id/refresh", mf.refreshPlan);
+  router.post("/plans/:id/topup", mf.createTopup);
+  router.post("/plans/:id/cancel", mf.cancelPlan);
+  router.post("/plans/:id/pause", mf.pausePlan);
+  router.post("/plans/:id/amc-pause", mf.amcPausePlan);
+  router.post("/plans/:id/modify", mf.modifyPlan);
+  router.post("/plans/:id/umrn", mf.mapUmrn);
+
+  // Reports
+  router.get("/reports", mf.listReports);
+  router.get("/reports/:name", mf.runReport);
+
+  router.use(errorHandler);
+  return router;
+}
+
+module.exports = { createInvestRouter };
