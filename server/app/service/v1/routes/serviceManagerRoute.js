@@ -18,6 +18,7 @@ router.use(require('express-rate-limit').rateLimit({windowMs:15*60*1000,limit:60
   keyGenerator:req=>String(req.user.user_id),skip:req=>['GET','HEAD','OPTIONS'].includes(req.method),
   standardHeaders:'draft-8',legacyHeaders:false,message:{success:false,message:'Too many service changes. Please retry later.'}}));
 router.use(async(_req,_res,next)=>{try{await workspace.ready();next();}catch(error){next(error);}});
+router.use('/master',require('./serviceMasterRoute'));
 router.get('/dashboard/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/in-house/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/audit-logs',handle(async(req,res)=>res.json({success:true,data:await workspace.history(req.query)})));

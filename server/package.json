@@ -37,7 +37,10 @@
     "migrate:content-motion": "node scripts/migrate-content-motion.js",
     "migrate:company-departments": "node scripts/migrate-company-departments.js",
     "migrate:company-data-access": "node scripts/migrate-company-data-access.js",
-    "test:flea-market": "node --test flea-market/tests/*.test.js"
+    "test:flea-market": "node --test flea-market/tests/*.test.js",
+    "migrate:service-master": "node scripts/migrate-inhouse-service-master.js",
+    "import:service-master": "node scripts/import-service-master.js",
+    "test:service-master": "node --test --test-force-exit app/service/v1/tests/servicePricing.test.js app/service/v1/tests/serviceMasterSheet.test.js"
   },
   "keywords": [
     "rewards",

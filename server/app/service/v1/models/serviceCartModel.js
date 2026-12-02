@@ -6,6 +6,7 @@ const {
   getBestBundleOffer,
   splitBundleOffer,
 } = require("../utils/serviceOffers");
+const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
 
 // helper function
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
@@ -150,6 +151,10 @@ class ServiceCartModel {
           id: item.id,
           quantity: item.quantity,
           price,
+          // Price recorded when the line was added; compared below to flag changes.
+          stored_price: item.price === null ? null : Number(item.price),
+          // Offer price is a professional fee (excl. GST) for fixed-price variants.
+          offer_fee: isOffer ? offer.price : null,
           is_offer: isOffer,
           promotional_content_id: isOffer ? offer.contentId : null,
           flash_sale_campaign_id: isOffer ? offer.campaignId : null,
@@ -203,6 +208,14 @@ class ServiceCartModel {
         }
       }
     });
+
+    // Service Master pricing: GST-priced standalone lines, inclusive bundle fallbacks.
+    const lines = Object.values(itemMap);
+    await priceStandaloneLines(lines.filter((line) => !line.bundle_id), conn, { onEnquiry: "flag" });
+    await bundleIndividualPrices(lines.filter((line) => line.bundle_id), conn, "variant_id", "individual_price", { onEnquiry: "flag" });
+    for (const line of lines) {
+      if (!line.bundle_id) line.price_changed = line.stored_price !== null && line.stored_price !== Number(line.price);
+    }
 
     //  Group into bundles
     const individual_items = [];

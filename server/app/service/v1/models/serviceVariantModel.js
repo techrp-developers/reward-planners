@@ -215,4 +215,14 @@ class ServiceVariantModel {
   }
 }
 
-module.exports = new ServiceVariantModel();
+const serviceVariantModel = new ServiceVariantModel();
+
+// Service Master: variant endpoints return customer pricing fields; `price` stays
+// "what the customer pays" for fixed-price variants (backward compatible).
+const { applyVariantPricing } = require("../utils/customerPricing");
+for (const name of ["findByServiceId", "getVariantsWithSections", "getVariantsByService"]) {
+  const original = serviceVariantModel[name].bind(serviceVariantModel);
+  serviceVariantModel[name] = async (...args) => applyVariantPricing(await original(...args));
+}
+
+module.exports = serviceVariantModel;

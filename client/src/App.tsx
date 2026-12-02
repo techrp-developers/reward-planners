@@ -156,6 +156,10 @@ const ServiceActivityPage = lazy(() => import('./modules/service/serviceManager/
 const WorkspaceFoundationPage = lazy(() => import('./modules/service/serviceManager/WorkspaceFoundationPage'));
 const ServiceDocumentsPage = lazy(() => import('./modules/service/serviceManager/ServiceDocumentsPage'));
 const ServiceCatalogPage = lazy(() => import("./modules/service/serviceManager/serviceListings/pages/ServiceCatalogPage.tsx"));
+const ServiceMasterPage = lazy(() => import('./modules/service/serviceManager/master/ServiceMasterPage'));
+const ServiceMasterEditor = lazy(() => import('./modules/service/serviceManager/master/ServiceMasterEditor'));
+const ServiceImportPage = lazy(() => import('./modules/service/serviceManager/master/ServiceImportPage'));
+const PricingHistoryPage = lazy(() => import('./modules/service/serviceManager/master/PricingHistoryPage'));
 
 // Service Partner self-service portal
 const ServicePartnerDashboard = lazy(() => import("./modules/service/servicePartner/dashboard/pages/ServicePartnerDashboard.tsx"));
@@ -479,6 +483,10 @@ export default function App() {
         <Route path="/service/external-enquiries" element={<CleaningRestoEnquiryList />} />
         <Route path="/service/external-enquiries/:id" element={<CleaningRestoEnquiryDetail />} />
         <Route path="/service/in-house" element={<ServiceDashboard inHouse />} />
+        <Route path="/service/master" element={<ServiceMasterPage />} />
+        <Route path="/service/master/:serviceId" element={<ServiceMasterEditor />} />
+        <Route path="/service/master-import" element={<ServiceImportPage />} />
+        <Route path="/service/master-history" element={<PricingHistoryPage />} />
         <Route path="/service/pricing" element={<CommercialPage key="pricing" />} />
         <Route path="/service/rewards" element={<CommercialPage key="rewards" rewards />} />
         <Route path="/service/activity" element={<ServiceActivityPage />} />

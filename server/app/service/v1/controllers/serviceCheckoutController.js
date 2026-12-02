@@ -15,6 +15,24 @@ const {
   getWalletBalance,
   reserveServiceCoins,
 } = require("../../../../services/rewards/serviceWalletService");
+const {
+  priceStandaloneLines,
+  bundleIndividualPrices,
+  finalizeLines,
+  pricingSummary,
+  supplyStates,
+  orderSnapshot,
+  assertExpectedPayable,
+} = require("../utils/checkoutPricing");
+
+function checkoutError(res, err) {
+  res.status(err.status || 500).json({
+    success: false,
+    code: err.code,
+    message: err.message,
+    ...(err.code === "SERVICE_PRICE_CHANGED" ? { data: { payable: err.payable } } : {}),
+  });
+}
 
 // helper function
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
@@ -100,14 +118,29 @@ async function applyRedemptionPreview(userId, items, requestedCoins, summary) {
     items[index].redeem_coins = quoted.redeem_coins;
     items[index].final_price = quoted.final_price;
   });
+  // GST-priced lines are re-quoted with their coins (redemption lowers taxable value).
+  finalizeLines(items);
+  const pricing = pricingSummary(items);
   return {
     ...summary,
     wallet_balance: walletBalance,
     requested_redeem_coins: redemption.requested_coins,
     redeem_coins: redemption.redeem_coins,
     reward_discount: redemption.redeem_coins,
-    total: Number(ServiceMoney.payable(summary.total,redemption.redeem_coins)),
+    total: pricing.payable_total,
+    final_payable_amount: pricing.payable_total,
+    tax_breakdown: pricing.tax_breakdown,
+    has_additional_fees: pricing.has_additional_fees,
+    additional_fee_notices: pricing.additional_fee_notices,
   };
+}
+
+/** Assigns allocated coins, re-quotes lines and checks the customer-accepted total. */
+async function finalizeCheckout(conn, items, allocations, addressId, expectedPayable) {
+  items.forEach((item, index) => { item.redeem_coins = allocations[index].redeem_coins; });
+  finalizeLines(items);
+  assertExpectedPayable(expectedPayable, pricingSummary(items).payable_total);
+  return supplyStates(conn, addressId);
 }
 
 // The cheapest live banner offer replaces the full-bundle price only (fixed
@@ -179,12 +212,22 @@ class ServiceCheckoutController {
         ...individual_items,
         ...bundles.flatMap((bundle) => bundle.items),
       ];
+      const unavailable = checkoutItems.find((item) => item.unavailable);
+      if (unavailable) {
+        await conn.rollback();
+        return res.status(409).json({
+          success: false,
+          code: "SERVICE_ENQUIRY_ONLY",
+          message: `${unavailable.service_name}: ${unavailable.unavailable_reason}`,
+        });
+      }
       const walletBalance = await getWalletBalance(conn, userId, true);
       const redemption = allocateRedeemedCoins(
         checkoutItems,
         req.body?.redeem_coins,
         walletBalance,
       );
+      const states = await finalizeCheckout(conn, checkoutItems, redemption.items, addressId, req.body?.expected_payable);
       let allocationIndex = 0;
 
       //  1. Handle individual items
@@ -205,6 +248,7 @@ class ServiceCheckoutController {
           status: "pending_payment",
           reward_coins_earned: Number(item.rewards?.earn_coins || 0),
           reward_coins_used: allocation.redeem_coins,
+          pricing_snapshot_columns: await orderSnapshot(conn, item, states),
         }, conn);
 
         createdOrders.push(order);
@@ -228,6 +272,7 @@ class ServiceCheckoutController {
             status: "pending_payment",
             reward_coins_earned: Number(item.rewards?.earn_coins || 0),
             reward_coins_used: allocation.redeem_coins,
+            pricing_snapshot_columns: await orderSnapshot(conn, item, states),
           }, conn);
 
           createdOrders.push(order);
@@ -251,6 +296,7 @@ class ServiceCheckoutController {
         data: {
           orders: createdOrders,
           parent_order_id: parentOrderId,
+          final_payable_amount: pricingSummary(checkoutItems).payable_total,
           rewards: {
             earn_coins: createdOrders.reduce((sum, order) => sum + order.reward_coins_earned, 0),
             redeem_coins: redemption.redeem_coins,
@@ -264,10 +310,7 @@ class ServiceCheckoutController {
       }
 
       console.log(err);
-      res.status(err.status||500).json({
-        success: false,
-        message: err.message,
-      });
+      checkoutError(res, err);
     } finally {
       if (conn) {
         conn.release();
@@ -324,15 +367,24 @@ class ServiceCheckoutController {
       // charges the normal price rather than a stale preview price.
       const offer = await getBestServiceOffer(variant_id, conn);
       const offerPrice = offer ? offer.price : null;
-      const price = offerPrice ?? Number(variant.price);
-      const rewards = serviceOfferRewards(price, variant, offerPrice !== null);
-      const rewardItem = { price, rewards };
+      const rewardItem = {
+        variant_id,
+        service_name: variant.service_name,
+        offer_fee: offerPrice,
+        price: offerPrice ?? Number(variant.price),
+        regular_price: Number(variant.price),
+        quantity: 1,
+      };
+      rewardItem.rewards = serviceOfferRewards(rewardItem.price, variant, offerPrice !== null);
+      await priceStandaloneLines([rewardItem], conn);
+      const rewards = rewardItem.rewards;
       const walletBalance = await getWalletBalance(conn, userId, true);
       const redemption = allocateRedeemedCoins(
         [rewardItem],
         req.body?.redeem_coins,
         walletBalance,
       );
+      const states = await finalizeCheckout(conn, [rewardItem], redemption.items, addressId, req.body?.expected_payable);
 
       // create single order
       const order = await ServiceOrderModel.create({
@@ -341,8 +393,8 @@ class ServiceCheckoutController {
         service_id,
         variant_id,
         enquiry_id: null,
-        price,
-        original_price: variant.price,
+        price: rewardItem.price,
+        original_price: rewardItem.regular_price,
         parent_order_id: parentOrderId,
         bundle_id: null,
         promotional_content_id: offer ? offer.contentId : null,
@@ -350,6 +402,7 @@ class ServiceCheckoutController {
         status: "pending_payment",
         reward_coins_earned: rewards.earn_coins,
         reward_coins_used: redemption.redeem_coins,
+        pricing_snapshot_columns: await orderSnapshot(conn, rewardItem, states),
       }, conn);
       await reserveServiceCoins(conn, {
         parentOrderId,
@@ -364,6 +417,7 @@ class ServiceCheckoutController {
         data: {
           orders: [order],
           parent_order_id: parentOrderId,
+          final_payable_amount: rewardItem.final_price,
           rewards: {
             earn_coins: rewards.earn_coins,
             redeem_coins: redemption.redeem_coins,
@@ -373,10 +427,7 @@ class ServiceCheckoutController {
       });
     } catch (err) {
       if (conn) await conn.rollback();
-      res.status(err.status||500).json({
-        success: false,
-        message: err.message,
-      });
+      checkoutError(res, err);
     } finally {
       if (conn) conn.release();
     }
@@ -449,6 +500,9 @@ class ServiceCheckoutController {
         [bundle_id],
       );
       for(const item of items)await lockCheckoutVariant(conn,item.service_id,item.variant_id);
+      // Bundle prices stay GST-inclusive; a fixed-price variant's partial-bundle fallback is its payable amount.
+      await bundleIndividualPrices(items, conn);
+      const states = await supplyStates(conn, addressId);
 
       if (!items.length) {
         await conn.rollback();
@@ -550,6 +604,7 @@ class ServiceCheckoutController {
           status: "pending_payment",
           reward_coins_earned: rewards.earn_coins,
           reward_coins_used: redeemed,
+          pricing_snapshot_columns: await orderSnapshot(conn, finalizeLines([{ price: finalPrice, redeem_coins: redeemed }])[0], states),
         }, conn);
 
         createdOrders.push(order);
@@ -583,10 +638,7 @@ class ServiceCheckoutController {
         await conn.rollback();
       }
 
-      res.status(err.status||500).json({
-        success: false,
-        message: err.message,
-      });
+      checkoutError(res, err);
     } finally {
       if (conn) {
         conn.release();
@@ -643,10 +695,7 @@ class ServiceCheckoutController {
       });
     } catch (err) {
       console.log(err);
-      res.status(err.status||500).json({
-        success: false,
-        message: err.message,
-      });
+      checkoutError(res, err);
     }
   }
 
@@ -741,10 +790,12 @@ class ServiceCheckoutController {
           quantity: 1,
 
           rewards: serviceOfferRewards(price, firstRow, offerPrice !== null),
+          offer_fee: offerPrice,
 
           documents, // added here
         },
       ];
+      await priceStandaloneLines(items, db);
 
       let summary = calculateSummary({
         bundles: [],
@@ -768,10 +819,7 @@ class ServiceCheckoutController {
     } catch (err) {
       console.log(err);
 
-      res.status(err.status||500).json({
-        success: false,
-        message: err.message,
-      });
+      checkoutError(res, err);
     }
   }
 
@@ -840,6 +888,7 @@ class ServiceCheckoutController {
           message: "No items found in bundle",
         });
       }
+      await bundleIndividualPrices(items, db);
 
       const itemIds = new Set(items.map((i) => Number(i.id)));
       const selectedItemIds = parseSelectedItemIds(selected_items).filter((id) =>
@@ -956,10 +1005,7 @@ class ServiceCheckoutController {
       });
     } catch (err) {
       console.log(err);
-      res.status(err.status||500).json({
-        success: false,
-        message: err.message,
-      });
+      checkoutError(res, err);
     }
   }
 }

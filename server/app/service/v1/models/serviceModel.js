@@ -1096,4 +1096,24 @@ class ServiceModel {
   }
 }
 
-module.exports = new ServiceModel();
+const serviceModel = new ServiceModel();
+
+// Service Master: customer listings show the GST-inclusive payable for fixed-price
+// variants and flag enquiry-only ones. Legacy variants are returned unchanged.
+const { applyCustomerPricing } = require("../utils/customerPricing");
+for (const name of ["getRelatedServices", "getTopPicks", "getValueAddedServices"]) {
+  const original = serviceModel[name].bind(serviceModel);
+  serviceModel[name] = async (...args) => applyCustomerPricing(await original(...args));
+}
+{
+  const original = serviceModel.getHomeSections.bind(serviceModel);
+  serviceModel.getHomeSections = async (...args) => {
+    const sections = await original(...args);
+    for (const section of sections || []) {
+      if (section.items?.some((item) => item && item.variant_id !== undefined)) await applyCustomerPricing(section.items);
+    }
+    return sections;
+  };
+}
+
+module.exports = serviceModel;

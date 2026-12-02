@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Activity, BarChart3, BriefcaseBusiness, ChevronDown, CircleDollarSign, ClipboardList, Coins, Grid2X2, Inbox, Layers, List, LockKeyhole, LogOut, Settings, ShoppingBag, Tags, UserRound, UsersRound, XCircle } from 'lucide-react';
+import { Activity, BarChart3, BriefcaseBusiness, ChevronDown, CircleDollarSign, ClipboardList, Coins, FileSpreadsheet, Grid2X2, History, Inbox, Layers, List, LockKeyhole, LogOut, Settings, ShoppingBag, Table2, Tags, UserRound, UsersRound, XCircle } from 'lucide-react';
 import BrandLogo from '../../../common/components/BrandLogo';
 import { useAuth } from '../../../common/auth/useAuth';
 import { routes } from '../../../routes';
@@ -8,6 +8,9 @@ const groups = [
   { label: 'Overview', links: [{ label: 'Dashboard', to: routes.service.dashboard, icon: Grid2X2 }] },
   { label: 'In-House Services', links: [
     { label: 'Overview', to: '/service/in-house', icon: BriefcaseBusiness },
+    { label: 'Service Master', to: '/service/master', icon: Table2 },
+    { label: 'Bulk Import & Update', to: '/service/master-import', icon: FileSpreadsheet },
+    { label: 'Pricing History', to: '/service/master-history', icon: History },
     { label: 'Categories', to: '/service/catalog/categories', icon: List },
     { label: 'Services', to: '/service/catalog/services', icon: Layers },
     { label: 'Variants', to: '/service/catalog/variants', icon: Tags },

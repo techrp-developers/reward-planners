@@ -2000,6 +2000,8 @@ class ServiceOrderController {
         data: {
           ...order,
           documents,
+          // Order-time GST breakdown (Service Master). Never recalculated from the catalogue.
+          pricing_breakdown: await orderPricingBreakdown(parentOrderId),
         },
       });
     } catch (error) {
@@ -2009,6 +2011,22 @@ class ServiceOrderController {
       });
     }
   }
+}
+
+async function orderPricingBreakdown(parentOrderId) {
+  const { masterSchemaReady } = require("../utils/serviceMasterSchema");
+  if (!(await masterSchemaReady(db))) return [];
+  const [rows] = await db.execute(
+    `SELECT so.id, so.order_ref, s.name AS service_name, so.pricing_mode, so.pricing_version, so.variant_code, so.hsn_sac,
+       so.professional_fee, so.effective_professional_fee, so.promo_discount, so.reward_redemption_amount, so.reward_coins_used,
+       so.taxable_amount, so.gst_rate, so.gst_amount, so.cgst_amount, so.sgst_amount, so.igst_amount,
+       so.govt_fee_type, so.govt_fee_amount, so.follow_up_fee_type, so.follow_up_fee_amount,
+       so.final_payable_amount, so.reward_gain_amount, so.has_additional_fees, so.price
+     FROM service_orders so JOIN services s ON s.id = so.service_id
+     WHERE so.parent_order_id = ? AND so.pricing_mode = 'fixed_price' ORDER BY so.id`,
+    [parentOrderId],
+  );
+  return rows;
 }
 
 module.exports = new ServiceOrderController();

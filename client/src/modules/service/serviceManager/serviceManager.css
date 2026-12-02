@@ -226,3 +226,8 @@
 .cr-detail .sm-list-row { align-items: flex-start; }
 .cr-detail .sm-list-row img { display: inline-block; border-radius: 8px; margin: 6px 8px 0 0; }
 @media (max-width: 700px) { .cr-search { max-width: none; } .cr-heading { flex-wrap: wrap; } }
+
+/* Service Master */
+.sm-error-text { display: block; color: #b42318; font-size: 11px; }
+.sm-preview-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 18px; }
+.sm-table td small + small { margin-top: 2px; }
