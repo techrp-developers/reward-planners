@@ -17,4 +17,16 @@ async function masterSchemaReady(conn) {
   return cached;
 }
 function resetMasterSchemaCache() { cached = null; cachedAt = 0; }
-module.exports = { masterSchemaReady, resetMasterSchemaCache };
+
+/**
+ * SQL condition for a service a customer may see or buy: active, published (once the
+ * Service Master columns exist) and in an active category. Existing services were
+ * migrated as 'published', so legacy catalogue behaviour is unchanged; only drafts
+ * and archived services drop out. `alias` is a trusted table alias, never input.
+ */
+async function liveServiceSql(conn, alias) {
+  if (!/^[a-z_][a-z0-9_]*$/i.test(alias)) throw new Error('invalid alias');
+  const published = await masterSchemaReady(conn) ? ` AND ${alias}.publication_status = 'published'` : '';
+  return `${alias}.status = 1${published} AND ${alias}.category_id IN (SELECT live_c.id FROM service_categories live_c WHERE live_c.status = 1)`;
+}
+module.exports = { masterSchemaReady, resetMasterSchemaCache, liveServiceSql };

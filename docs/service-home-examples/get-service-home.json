@@ -1,0 +1,815 @@
+{
+  "success": true,
+  "data": [
+    {
+      "section_id": 2,
+      "title": "Home Banners",
+      "section_key": "home_banners",
+      "layout_type": "carousel",
+      "section_type": "banners",
+      "items": [
+        {
+          "banner_id": 1,
+          "title": "Pancard ",
+          "image_url": "https://cdn.rewardplanners.com/public/service-banners/1/1780252974375-ssmltz.png?v=2026-12-02%2013%3A42%3A55",
+          "redirect_type": "service",
+          "redirect_id": 1,
+          "redirect_url": null,
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "banner_id": 2,
+          "title": "Car Insurance",
+          "image_url": "https://cdn.rewardplanners.com/public/service-banners/2/1780253022470-da3v17.png?v=2026-12-02%2013%3A42%3A55",
+          "redirect_type": "service",
+          "redirect_id": 10,
+          "redirect_url": null,
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "banner_id": 3,
+          "title": "Health Insurance",
+          "image_url": "https://cdn.rewardplanners.com/public/service-banners/3/1780253035033-byjzb6.png?v=2026-12-02%2013%3A42%3A55",
+          "redirect_type": "service",
+          "redirect_id": 12,
+          "redirect_url": null,
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "banner_id": 4,
+          "title": "Two wheeler Insurance",
+          "image_url": "https://cdn.rewardplanners.com/public/service-banners/4/1780253044733-ll0xwy.png?v=2026-12-02%2013%3A42%3A56",
+          "redirect_type": "service",
+          "redirect_id": 11,
+          "redirect_url": null,
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "banner_id": 5,
+          "title": "Income Tax Return",
+          "image_url": "https://cdn.rewardplanners.com/public/service-banners/5/1780253051705-ckeblk.png?v=2026-12-02%2013%3A42%3A56",
+          "redirect_type": "service",
+          "redirect_id": 13,
+          "redirect_url": null,
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        }
+      ]
+    },
+    {
+      "section_id": 1,
+      "title": "Quick Picks",
+      "section_key": "quick_services",
+      "layout_type": "grid",
+      "section_type": "services",
+      "items": [
+        {
+          "service_id": 2,
+          "variant_id": 11,
+          "name": "Aadhaar Update & Correction",
+          "title": "New Aadhaar Card",
+          "description": "Name, address, DOB updates with document verification",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 300,
+          "mrp": 350,
+          "discount_percent": 14,
+          "coins": 30,
+          "service_image": "https://cdn.rewardplanners.com/public/services/2/service-1778823765061-udpp11.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/11/1780288921282-romxui-Aadhar.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 1,
+          "variant_id": 14,
+          "name": "PAN Card Services",
+          "title": "New PAN Card",
+          "description": "New PAN, correction, reprint and end-to-end assistance",
+          "enquiry": false,
+          "rating": 4,
+          "review_count": 1,
+          "total_orders": 0,
+          "price": 250,
+          "mrp": 350,
+          "discount_percent": 29,
+          "coins": 25,
+          "service_image": "https://cdn.rewardplanners.com/public/services/1/service-1778823750142-2dwgjc.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/14/1780288939616-6ae7fi-Pan.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 3,
+          "variant_id": 17,
+          "name": "Two-Wheeler Driving License",
+          "title": "Two-Wheeler Driving License",
+          "description": "Apply or update a driving license for bikes and scooters only.",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 3000,
+          "mrp": 3750,
+          "discount_percent": 20,
+          "coins": 300,
+          "service_image": "https://cdn.rewardplanners.com/public/services/3/service-1778821562712-q6blhw.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/17/1780288971236-vnlv1l-2 wheel license.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 10,
+          "variant_id": 8,
+          "name": "Car Insurance",
+          "title": "Car Insurance Made Easy",
+          "description": "Guided support from document submission to policy completion",
+          "enquiry": true,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 3000,
+          "mrp": 3000,
+          "discount_percent": 0,
+          "coins": 300,
+          "service_image": "https://cdn.rewardplanners.com/public/services/10/service-1778820874789-52jwnz.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/8/1780288456792-5bj68h-car insurance.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 13,
+          "variant_id": 1,
+          "name": "Income Tax Return Filing",
+          "title": "Salary and / or House Rent Income",
+          "description": "From collecting documents to filing, we manage the entire process",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 850,
+          "mrp": 1250,
+          "discount_percent": 32,
+          "coins": 85,
+          "service_image": "https://cdn.rewardplanners.com/public/services/13/service-1778821843121-coi2sv.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/1/1780288364231-yxbdi7-ITR.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 6,
+          "variant_id": 21,
+          "name": "Passport",
+          "title": "Consultancy For Passport Application",
+          "description": "Fresh passport, renewal, Tatkal assistance with appointment support",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 6000,
+          "mrp": 7000,
+          "discount_percent": 14,
+          "coins": 600,
+          "service_image": "https://cdn.rewardplanners.com/public/services/6/service-1778821608384-z0rhst.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/21/1780289019323-y3ve8q-passport.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        }
+      ]
+    },
+    {
+      "section_id": 5,
+      "title": "Featured Services",
+      "section_key": "featured_services",
+      "layout_type": "carousel",
+      "section_type": "services",
+      "items": [
+        {
+          "service_id": 13,
+          "variant_id": 1,
+          "name": "Income Tax Return Filing",
+          "title": "Salary and / or House Rent Income",
+          "description": "From collecting documents to filing, we manage the entire process",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 850,
+          "mrp": 1250,
+          "discount_percent": 32,
+          "coins": 85,
+          "service_image": "https://cdn.rewardplanners.com/public/services/13/service-1778821843121-coi2sv.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/1/1780288364231-yxbdi7-ITR.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 3,
+          "variant_id": 17,
+          "name": "Two-Wheeler Driving License",
+          "title": "Two-Wheeler Driving License",
+          "description": "Apply or update a driving license for bikes and scooters only.",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 3000,
+          "mrp": 3750,
+          "discount_percent": 20,
+          "coins": 300,
+          "service_image": "https://cdn.rewardplanners.com/public/services/3/service-1778821562712-q6blhw.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/17/1780288971236-vnlv1l-2 wheel license.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        },
+        {
+          "service_id": 9,
+          "variant_id": 23,
+          "name": "Rent Agreement",
+          "title": "Rent Agreement Services",
+          "description": "Drafted, stamped, and registered agreements with legal validity.",
+          "enquiry": false,
+          "rating": 0,
+          "review_count": 0,
+          "total_orders": 0,
+          "price": 1000,
+          "mrp": 1500,
+          "discount_percent": 33,
+          "coins": 100,
+          "service_image": "https://cdn.rewardplanners.com/public/services/9/service-1778821646585-dcr5uq.png?v=2026-12-02%2011%3A04%3A01",
+          "variant_image": "https://cdn.rewardplanners.com/public/service_variants/23/1780289036321-in6vbl-Rent.png",
+          "offer_price": null,
+          "regular_price": null,
+          "content_id": null,
+          "campaign_id": null,
+          "is_offer": false
+        }
+      ]
+    }
+  ],
+  "layout": {
+    "schema_version": 1,
+    "version": 27,
+    "published_at": "2026-12-02T12:16:11.000Z",
+    "sections": [
+      {
+        "section_key": "home_banners",
+        "renderer": "banner_carousel",
+        "title": "Home Banners",
+        "subtitle": null,
+        "columns": null,
+        "aspect_ratio": "16:7",
+        "see_all": {
+          "enabled": false
+        },
+        "items": [
+          {
+            "item_type": "banner",
+            "banner_id": 1,
+            "title": "Pancard ",
+            "subtitle": "Pancard",
+            "cta_label": null,
+            "text_in_artwork": true,
+            "image_url": "https://cdn.rewardplanners.com/public/service-banners/1/1780252974375-ssmltz.png?v=1796199175000",
+            "navigation": {
+              "type": "service",
+              "service_id": 1
+            },
+            "redirect_type": "service",
+            "redirect_id": 1,
+            "redirect_url": null
+          },
+          {
+            "item_type": "banner",
+            "banner_id": 2,
+            "title": "Car Insurance",
+            "subtitle": "Insurance",
+            "cta_label": null,
+            "text_in_artwork": true,
+            "image_url": "https://cdn.rewardplanners.com/public/service-banners/2/1780253022470-da3v17.png?v=1796199175000",
+            "navigation": {
+              "type": "service",
+              "service_id": 10
+            },
+            "redirect_type": "service",
+            "redirect_id": 10,
+            "redirect_url": null
+          },
+          {
+            "item_type": "banner",
+            "banner_id": 3,
+            "title": "Health Insurance",
+            "subtitle": "Health",
+            "cta_label": null,
+            "text_in_artwork": true,
+            "image_url": "https://cdn.rewardplanners.com/public/service-banners/3/1780253035033-byjzb6.png?v=1796199175000",
+            "navigation": {
+              "type": "service",
+              "service_id": 12
+            },
+            "redirect_type": "service",
+            "redirect_id": 12,
+            "redirect_url": null
+          },
+          {
+            "item_type": "banner",
+            "banner_id": 4,
+            "title": "Two wheeler Insurance",
+            "subtitle": "Two wheeler",
+            "cta_label": null,
+            "text_in_artwork": true,
+            "image_url": "https://cdn.rewardplanners.com/public/service-banners/4/1780253044733-ll0xwy.png?v=1796199176000",
+            "navigation": {
+              "type": "service",
+              "service_id": 11
+            },
+            "redirect_type": "service",
+            "redirect_id": 11,
+            "redirect_url": null
+          },
+          {
+            "item_type": "banner",
+            "banner_id": 5,
+            "title": "Income Tax Return",
+            "subtitle": "ITR",
+            "cta_label": null,
+            "text_in_artwork": true,
+            "image_url": "https://cdn.rewardplanners.com/public/service-banners/5/1780253051705-ckeblk.png?v=1796199176000",
+            "navigation": {
+              "type": "service",
+              "service_id": 13
+            },
+            "redirect_type": "service",
+            "redirect_id": 13,
+            "redirect_url": null
+          }
+        ]
+      },
+      {
+        "section_key": "explore_services",
+        "renderer": "category_grid",
+        "title": "Explore Services",
+        "subtitle": null,
+        "columns": 3,
+        "aspect_ratio": "1:1",
+        "see_all": {
+          "enabled": false
+        },
+        "items": [
+          {
+            "item_type": "category",
+            "category_id": 5,
+            "title": "MSEB Name Change",
+            "icon_url": "https://cdn.rewardplanners.com/public/service-category/5/icon-1778761455567-lvrlcd.png",
+            "background_color": null,
+            "navigation": {
+              "type": "service",
+              "service_id": 16,
+              "category_id": 5
+            }
+          },
+          {
+            "item_type": "category",
+            "category_id": 4,
+            "title": "Mutual Fund",
+            "icon_url": "https://cdn.rewardplanners.com/public/service-category/4/icon-1778761439294-2j5knq.png",
+            "background_color": null,
+            "navigation": {
+              "type": "service_category",
+              "category_id": 4,
+              "display_type": "content"
+            }
+          },
+          {
+            "item_type": "category",
+            "category_id": 3,
+            "title": "Government Documents",
+            "icon_url": "https://cdn.rewardplanners.com/public/service-category/3/icon-1778761391869-abfr57.png",
+            "background_color": null,
+            "navigation": {
+              "type": "service_category",
+              "category_id": 3,
+              "display_type": "list"
+            }
+          },
+          {
+            "item_type": "category",
+            "category_id": 2,
+            "title": "Insurance",
+            "icon_url": "https://cdn.rewardplanners.com/public/service-category/2/icon-1778761370235-dgpenb.png",
+            "background_color": null,
+            "navigation": {
+              "type": "service_category",
+              "category_id": 2,
+              "display_type": "list"
+            }
+          },
+          {
+            "item_type": "category",
+            "category_id": 1,
+            "title": "Tax Filing",
+            "icon_url": "https://cdn.rewardplanners.com/public/service-category/1/icon-1778761330702-p4npei.png",
+            "background_color": null,
+            "navigation": {
+              "type": "service_category",
+              "category_id": 1,
+              "display_type": "list"
+            }
+          }
+        ]
+      },
+      {
+        "section_key": "quick_services",
+        "renderer": "quick_picks_grid",
+        "title": "Quick Picks",
+        "subtitle": null,
+        "columns": 3,
+        "aspect_ratio": "1:1",
+        "see_all": {
+          "enabled": true,
+          "destination": {
+            "type": "section",
+            "section_key": "quick_services"
+          },
+          "total_items": 6
+        },
+        "items": [
+          {
+            "item_type": "service",
+            "service_id": 2,
+            "variant_id": 11,
+            "title": "Aadhaar Update & Correction",
+            "subtitle": null,
+            "service_name": "Aadhaar Update & Correction",
+            "variant_title": "New Aadhaar Card",
+            "category_name": "Government Documents",
+            "image_url": "https://cdn.rewardplanners.com/public/services/2/service-1778823765061-udpp11.png?v=1796189641000",
+            "background_color": null,
+            "background": null,
+            "cta_label": "Book Now",
+            "rating": 0,
+            "total_orders": 0,
+            "pricing": {
+              "pricing_mode": "legacy",
+              "pricing_version": 1,
+              "enquiry_only": false,
+              "cta": "book",
+              "payable": "300.00",
+              "regular_payable": "300.00",
+              "offer_payable": null,
+              "discount_percent": null,
+              "payable_with_max_redemption": "250.00",
+              "max_reward_redemption": "50.00",
+              "max_redemption_is_conditional": true,
+              "gst_included": true,
+              "gst_rate": null,
+              "gst_amount": null,
+              "has_additional_fees": false,
+              "additional_fee_notice": null,
+              "reward_gain": "50.00",
+              "can_redeem": true,
+              "can_earn": true,
+              "offer": null
+            },
+            "navigation": {
+              "type": "service",
+              "service_id": 2
+            }
+          },
+          {
+            "item_type": "service",
+            "service_id": 1,
+            "variant_id": 14,
+            "title": "PAN Card Services",
+            "subtitle": null,
+            "service_name": "PAN Card Services",
+            "variant_title": "New PAN Card",
+            "category_name": "Government Documents",
+            "image_url": "https://cdn.rewardplanners.com/public/services/1/service-1778823750142-2dwgjc.png?v=1796189641000",
+            "background_color": null,
+            "background": null,
+            "cta_label": "Book Now",
+            "rating": 4,
+            "total_orders": 0,
+            "pricing": {
+              "pricing_mode": "legacy",
+              "pricing_version": 1,
+              "enquiry_only": false,
+              "cta": "book",
+              "payable": "250.00",
+              "regular_payable": "250.00",
+              "offer_payable": null,
+              "discount_percent": null,
+              "payable_with_max_redemption": "200.00",
+              "max_reward_redemption": "50.00",
+              "max_redemption_is_conditional": true,
+              "gst_included": true,
+              "gst_rate": null,
+              "gst_amount": null,
+              "has_additional_fees": false,
+              "additional_fee_notice": null,
+              "reward_gain": "50.00",
+              "can_redeem": true,
+              "can_earn": true,
+              "offer": null
+            },
+            "navigation": {
+              "type": "service",
+              "service_id": 1
+            }
+          },
+          {
+            "item_type": "service",
+            "service_id": 3,
+            "variant_id": 17,
+            "title": "Two-Wheeler Driving License",
+            "subtitle": null,
+            "service_name": "Two-Wheeler Driving License",
+            "variant_title": "Two-Wheeler Driving License",
+            "category_name": "Government Documents",
+            "image_url": "https://cdn.rewardplanners.com/public/services/3/service-1778821562712-q6blhw.png?v=1796189641000",
+            "background_color": null,
+            "background": null,
+            "cta_label": "Book Now",
+            "rating": 0,
+            "total_orders": 0,
+            "pricing": {
+              "pricing_mode": "legacy",
+              "pricing_version": 1,
+              "enquiry_only": false,
+              "cta": "book",
+              "payable": "3000.00",
+              "regular_payable": "3000.00",
+              "offer_payable": null,
+              "discount_percent": null,
+              "payable_with_max_redemption": "2600.00",
+              "max_reward_redemption": "400.00",
+              "max_redemption_is_conditional": true,
+              "gst_included": true,
+              "gst_rate": null,
+              "gst_amount": null,
+              "has_additional_fees": false,
+              "additional_fee_notice": null,
+              "reward_gain": "400.00",
+              "can_redeem": true,
+              "can_earn": true,
+              "offer": null
+            },
+            "navigation": {
+              "type": "service",
+              "service_id": 3
+            }
+          },
+          {
+            "item_type": "service",
+            "service_id": 10,
+            "variant_id": 8,
+            "title": "Car Insurance",
+            "subtitle": null,
+            "service_name": "Car Insurance",
+            "variant_title": "Car Insurance Made Easy",
+            "category_name": "Insurance",
+            "image_url": "https://cdn.rewardplanners.com/public/services/10/service-1778820874789-52jwnz.png?v=1796189641000",
+            "background_color": null,
+            "background": null,
+            "cta_label": "Book Now",
+            "rating": 0,
+            "total_orders": 0,
+            "pricing": {
+              "pricing_mode": "legacy",
+              "pricing_version": 1,
+              "enquiry_only": false,
+              "cta": "book",
+              "payable": "3000.00",
+              "regular_payable": "3000.00",
+              "offer_payable": null,
+              "discount_percent": null,
+              "payable_with_max_redemption": "3000.00",
+              "max_reward_redemption": "0.00",
+              "max_redemption_is_conditional": true,
+              "gst_included": true,
+              "gst_rate": null,
+              "gst_amount": null,
+              "has_additional_fees": false,
+              "additional_fee_notice": null,
+              "reward_gain": "0.00",
+              "can_redeem": false,
+              "can_earn": false,
+              "offer": null
+            },
+            "navigation": {
+              "type": "service",
+              "service_id": 10
+            }
+          },
+          {
+            "item_type": "service",
+            "service_id": 13,
+            "variant_id": 1,
+            "title": "Income Tax Return Filing",
+            "subtitle": null,
+            "service_name": "Income Tax Return Filing",
+            "variant_title": "Salary and / or House Rent Income",
+            "category_name": "Tax Filing",
+            "image_url": "https://cdn.rewardplanners.com/public/services/13/service-1778821843121-coi2sv.png?v=1796189641000",
+            "background_color": null,
+            "background": null,
+            "cta_label": "Book Now",
+            "rating": 0,
+            "total_orders": 0,
+            "pricing": {
+              "pricing_mode": "legacy",
+              "pricing_version": 1,
+              "enquiry_only": false,
+              "cta": "book",
+              "payable": "850.00",
+              "regular_payable": "850.00",
+              "offer_payable": null,
+              "discount_percent": null,
+              "payable_with_max_redemption": "650.00",
+              "max_reward_redemption": "200.00",
+              "max_redemption_is_conditional": true,
+              "gst_included": true,
+              "gst_rate": null,
+              "gst_amount": null,
+              "has_additional_fees": false,
+              "additional_fee_notice": null,
+              "reward_gain": "200.00",
+              "can_redeem": true,
+              "can_earn": true,
+              "offer": null
+            },
+            "navigation": {
+              "type": "service",
+              "service_id": 13
+            }
+          },
+          {
+            "item_type": "service",
+            "service_id": 6,
+            "variant_id": 21,
+            "title": "Passport",
+            "subtitle": null,
+            "service_name": "Passport",
+            "variant_title": "Consultancy For Passport Application",
+            "category_name": "Government Documents",
+            "image_url": "https://cdn.rewardplanners.com/public/services/6/service-1778821608384-z0rhst.png?v=1796189641000",
+            "background_color": null,
+            "background": null,
+            "cta_label": "Book Now",
+            "rating": 0,
+            "total_orders": 0,
+            "pricing": {
+              "pricing_mode": "legacy",
+              "pricing_version": 1,
+              "enquiry_only": false,
+              "cta": "book",
+              "payable": "6000.00",
+              "regular_payable": "6000.00",
+              "offer_payable": null,
+              "discount_percent": null,
+              "payable_with_max_redemption": "5400.00",
+              "max_reward_redemption": "600.00",
+              "max_redemption_is_conditional": true,
+              "gst_included": true,
+              "gst_rate": null,
+              "gst_amount": null,
+              "has_additional_fees": false,
+              "additional_fee_notice": null,
+              "reward_gain": "600.00",
+              "can_redeem": true,
+              "can_earn": true,
+              "offer": null
+            },
+            "navigation": {
+              "type": "service",
+              "service_id": 6
+            }
+          }
+        ]
+      },
+      {
+        "section_key": "popular_offers",
+        "renderer": "bundle_horizontal_cards",
+        "title": "Popular Offers",
+        "subtitle": null,
+        "columns": null,
+        "aspect_ratio": "280:150",
+        "see_all": {
+          "enabled": false
+        },
+        "items": [
+          {
+            "item_type": "bundle",
+            "bundle_id": 1,
+            "bundle_type": "custom",
+            "title": "New Home Set Up Pack",
+            "subtitle": "Rent Agreement | MSEB Name Change | Property tax Name Change | Aadhar Card | PAN Card",
+            "label": "BUNDLE SERVICES",
+            "image_url": "https://cdn.rewardplanners.com/public/service-bundles/1/1780257565656-u895p1.png?v=1791180529000",
+            "background_color": null,
+            "service_count": 5,
+            "services": [
+              "Rent Agreement",
+              "MSEB Name Change",
+              "Property Tax Name Change",
+              "Aadhaar Update & Correction",
+              "PAN Card Services"
+            ],
+            "navigation": {
+              "type": "bundle",
+              "bundle_id": 1
+            },
+            "cta_label": "View Pack",
+            "pricing": {
+              "enquiry_only": false,
+              "from_price": "3800.00",
+              "price_basis": "all_services_selected",
+              "individual_total": "3800.00",
+              "discount_percent": null,
+              "is_offer": false,
+              "listed_bundle_price": "2999.00"
+            }
+          },
+          {
+            "item_type": "bundle",
+            "bundle_id": 2,
+            "bundle_type": "custom",
+            "title": "Newly Married Pack",
+            "subtitle": "Marriage Certificate | Aadhaar Card Update | PAN Card Update | Passport | Health Insurance",
+            "label": "BUNDLE SERVICES",
+            "image_url": "https://cdn.rewardplanners.com/public/service-bundles/2/1780257604556-t02frf.png?v=1791180555000",
+            "background_color": null,
+            "service_count": 5,
+            "services": [
+              "Marriage Certificate",
+              "Aadhaar Update & Correction",
+              "PAN Card Services",
+              "Passport",
+              "Health Insurance"
+            ],
+            "navigation": {
+              "type": "bundle",
+              "bundle_id": 2
+            },
+            "cta_label": "View Pack",
+            "pricing": {
+              "enquiry_only": false,
+              "from_price": "12050.00",
+              "price_basis": "all_services_selected",
+              "individual_total": "12050.00",
+              "discount_percent": null,
+              "is_offer": false,
+              "listed_bundle_price": "6499.00"
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

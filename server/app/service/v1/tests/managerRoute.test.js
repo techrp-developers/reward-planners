@@ -36,6 +36,18 @@ test('protected service management routes enforce authentication, role and migra
       schemaReady=true;
       const response=await fetch(`${address}/catalog/eusers`,{headers:{authorization:'Bearer manager'}});assert.equal(response.status,400);
     });
+    await t.test('home screen management is protected by the same authentication and role guard',async()=>{
+      for (const [method,suffix] of [['GET','/home/config'],['PUT','/home/draft'],['POST','/home/publish'],['POST','/home/banners/1/publish'],['GET','/home/cms']]) {
+        assert.equal((await fetch(`${address}${suffix}`,{method})).status,401,`${method} ${suffix} anonymous`);
+        assert.equal((await fetch(`${address}${suffix}`,{method,headers:{authorization:'Bearer other'}})).status,403,`${method} ${suffix} vendor manager`);
+      }
+    });
+    await t.test('home management exposes no write route for Vendor Manager CMS content',async()=>{
+      for (const method of ['POST','PUT','PATCH','DELETE']) {
+        const response=await fetch(`${address}/home/cms`,{method,headers:{authorization:'Bearer manager'}});
+        assert.equal(response.status,404,`${method} /home/cms must not exist`);
+      }
+    });
     await t.test('service managers cannot approve business classification through either prefix',async()=>{
       for (const prefix of ['/v1','/api/crm/v1']) {
         const response=await fetch(`http://127.0.0.1:${server.address().port}${prefix}/service-manager/classification/services/1`,{method:'PATCH',headers:{authorization:'Bearer manager','content-type':'application/json'},body:JSON.stringify({service_scope:'partner'})});

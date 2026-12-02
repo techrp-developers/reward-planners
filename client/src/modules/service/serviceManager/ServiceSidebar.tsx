@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { Activity, BarChart3, BriefcaseBusiness, ChevronDown, CircleDollarSign, ClipboardList, Coins, FileSpreadsheet, Grid2X2, History, Inbox, Layers, List, LockKeyhole, LogOut, Settings, ShoppingBag, Table2, Tags, UserRound, UsersRound, XCircle } from 'lucide-react';
+import { Activity, BarChart3, BriefcaseBusiness, ChevronDown, CircleDollarSign, ClipboardList, Coins, FileSpreadsheet, GalleryHorizontal, Gift, Grid2X2, History, LayoutGrid, LayoutTemplate, Megaphone, TrendingUp, Zap, Inbox, Layers, List, LockKeyhole, LogOut, Package, Settings, ShoppingBag, Table2, Tags, UserRound, UsersRound, XCircle } from 'lucide-react';
 import BrandLogo from '../../../common/components/BrandLogo';
 import { useAuth } from '../../../common/auth/useAuth';
 import { routes } from '../../../routes';
@@ -11,6 +11,7 @@ const groups = [
     { label: 'Service Master', to: '/service/master', icon: Table2 },
     { label: 'Bulk Import & Update', to: '/service/master-import', icon: FileSpreadsheet },
     { label: 'Pricing History', to: '/service/master-history', icon: History },
+    { label: 'Bundle Pricing', to: '/service/bundles/pricing', icon: Package },
     { label: 'Categories', to: '/service/catalog/categories', icon: List },
     { label: 'Services', to: '/service/catalog/services', icon: Layers },
     { label: 'Variants', to: '/service/catalog/variants', icon: Tags },
@@ -19,6 +20,15 @@ const groups = [
     { label: 'Enquiries', to: routes.service.enquiries, icon: Inbox },
     { label: 'Orders', to: routes.service.orders, icon: ShoppingBag },
     { label: 'Cancellations & Refunds', to: routes.service.cancellations, icon: XCircle },
+  ] },
+  { label: 'Home Screen Management', links: [
+    { label: 'Home Layout & Preview', to: '/service/home/layout', icon: LayoutTemplate },
+    { label: 'Main Banners', to: '/service/home/banners', icon: GalleryHorizontal },
+    { label: 'Explore Services', to: '/service/home/explore', icon: LayoutGrid },
+    { label: 'Quick Picks', to: '/service/home/quick-picks', icon: Zap },
+    { label: 'Most Booked Services', to: '/service/home/most-booked', icon: TrendingUp },
+    { label: 'Popular Offers', to: '/service/home/popular-offers', icon: Gift },
+    { label: 'Promotional Placements', to: '/service/home/promotions', icon: Megaphone },
   ] },
   { label: 'Partner Services', links: [
     { label: 'Clean and Restoration', to: '/service/external-enquiries', icon: Inbox },

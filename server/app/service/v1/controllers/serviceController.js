@@ -21,6 +21,50 @@ const {
   serviceOfferRewards,
 } = require("../utils/serviceOffers");
 const { UPLOAD_BASE } = require("../../../../config/path");
+const homeCache = require("../utils/serviceHomeCache");
+// Reversible switch for the Home Screen Management layout. On by default; set
+// SERVICE_HOME_DYNAMIC_LAYOUT=false (and restart) to return the legacy response only.
+const dynamicHomeLayoutEnabled = () => !/^(false|0|off|no)$/i.test(String(process.env.SERVICE_HOME_DYNAMIC_LAYOUT ?? "").trim());
+const { resolveLayout } = require("../utils/serviceHomeResolver");
+
+/** Last published Home Screen Management layout, resolved for customers (null until installed/seeded). */
+async function publishedHomeLayout() {
+  const [[table]] = await db.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='service_home_layout_versions'");
+  if (!Number(table.n)) return null;
+  const [[row]] = await db.query("SELECT id, version_no, UNIX_TIMESTAMP(published_at) AS published_epoch, snapshot FROM service_home_layout_versions WHERE state='published' ORDER BY id DESC LIMIT 1");
+  if (!row) return null;
+  const { sections } = await resolveLayout(JSON.parse(row.snapshot), { conn: db });
+  return { schema_version: 1, version: Number(row.version_no), published_at: new Date(Number(row.published_epoch) * 1000).toISOString(), sections };
+}
+
+/**
+ * Next moment the home response can change on its own: the earliest future start or end of
+ * a campaign, a service CMS entry, a banner or a scheduled home section/item. The cache
+ * entry expires then, so scheduled content appears and expires on time.
+ */
+async function nextScheduleBoundary() {
+  const parts = [
+    "SELECT start_at AS t FROM campaigns WHERE start_at > NOW()", "SELECT end_at FROM campaigns WHERE end_at > NOW()",
+    "SELECT start_at FROM content_zone_entries WHERE module='service' AND start_at > NOW()", "SELECT end_at FROM content_zone_entries WHERE module='service' AND end_at > NOW()",
+  ];
+  const [[managed]] = await db.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='start_at' AND TABLE_NAME IN ('service_banners','service_home_sections','service_home_section_items')");
+  if (Number(managed.n) === 3) for (const table of ["service_banners", "service_home_sections", "service_home_section_items"]) parts.push(`SELECT start_at FROM ${table} WHERE start_at > NOW()`, `SELECT end_at FROM ${table} WHERE end_at > NOW()`);
+  const [[row]] = await db.query(`SELECT UNIX_TIMESTAMP(MIN(t)) AS next_epoch FROM (${parts.join(" UNION ALL ")}) boundaries`);
+  return row?.next_epoch ? new Date(Number(row.next_epoch) * 1000 + 1000) : null;
+}
+
+/** Full eligible item list for a section's See All (same resolution, no max_items cap). */
+async function publishedSectionItems(sectionKey) {
+  const [[row]] = await db.query("SELECT snapshot FROM service_home_layout_versions WHERE state='published' ORDER BY id DESC LIMIT 1");
+  if (!row) return null;
+  const snapshot = JSON.parse(row.snapshot);
+  const section = snapshot.sections.find((item) => item.section_key === sectionKey);
+  if (!section) return null;
+  const { SECTIONS } = require("../utils/serviceHomeRegistry");
+  const { sections } = await resolveLayout({ sections: [{ ...section, max_items: SECTIONS[sectionKey]?.max_items }] }, { conn: db });
+  // Switched off, outside its schedule or empty: same as the home response (omitted).
+  return sections[0] || null;
+}
 const sharp = require("sharp");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
@@ -332,7 +376,7 @@ class ServiceController {
     try {
       const { id } = req.params;
 
-      const service = await ServiceModel.findById(id);
+      const service = await ServiceModel.findLiveById(id);
 
       if (!service) {
         return res.status(404).json({
@@ -480,7 +524,10 @@ class ServiceController {
     try {
       const { id } = req.params;
 
-      const service = await ServiceModel.findById(id);
+      const service = await ServiceModel.findLiveById(id);
+      if (!service) {
+        return res.status(404).json({ success: false, message: "Service not found" });
+      }
 
       const variants = await ServiceVariantModel.getVariantsByService(id);
       const offers = await getBestServiceOffers(variants.map((v) => v.id));
@@ -903,21 +950,42 @@ class ServiceController {
   // advertisement pov
   async getHomeSections(req, res) {
     try {
-      const sections = await ServiceModel.getHomeSections();
-      await attachServiceOffers(
-        sections.flatMap((section) => section.items || []),
-        "service_id",
-      );
-
-      res.json({
-        success: true,
-        data: sections,
+      // `data` is the legacy shape read by installed apps (by section_key). `layout` is the
+      // ordered, published Home Screen Management configuration for newer app versions.
+      const body = await homeCache.getOrBuild(async () => {
+        const sections = await ServiceModel.getHomeSections();
+        await attachServiceOffers(
+          sections.flatMap((section) => section.items || []),
+          "service_id",
+        );
+        return { data: sections, layout: dynamicHomeLayoutEnabled() ? await publishedHomeLayout() : undefined, expires_at: await nextScheduleBoundary() };
       });
+
+      res.set("Cache-Control", "public, max-age=60");
+      // Kill switch: SERVICE_HOME_DYNAMIC_LAYOUT=false returns exactly the legacy response.
+      res.json(dynamicHomeLayoutEnabled()
+        ? { success: true, data: body.data, layout: body.layout ?? null }
+        : { success: true, data: body.data });
     } catch (err) {
       res.status(500).json({
         success: false,
         message: err.message,
       });
+    }
+  }
+
+  // See All for a home section (e.g. Quick Picks): every eligible item, published data only.
+  async getHomeSectionItems(req, res) {
+    try {
+      if (!dynamicHomeLayoutEnabled()) return res.status(404).json({ success: false, message: "Section not found." });
+      const key = String(req.params.sectionKey || "");
+      if (!/^[a-z_]{3,40}$/.test(key)) return res.status(400).json({ success: false, message: "Invalid section." });
+      const section = await publishedSectionItems(key);
+      if (!section) return res.status(404).json({ success: false, message: "Section not found." });
+      res.set("Cache-Control", "public, max-age=60");
+      res.json({ success: true, data: section });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
     }
   }
 

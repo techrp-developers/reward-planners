@@ -160,6 +160,8 @@ const ServiceMasterPage = lazy(() => import('./modules/service/serviceManager/ma
 const ServiceMasterEditor = lazy(() => import('./modules/service/serviceManager/master/ServiceMasterEditor'));
 const ServiceImportPage = lazy(() => import('./modules/service/serviceManager/master/ServiceImportPage'));
 const PricingHistoryPage = lazy(() => import('./modules/service/serviceManager/master/PricingHistoryPage'));
+const HomeScreenPage = lazy(() => import('./modules/service/serviceManager/home/HomeScreenPage'));
+const BundlePricingPage = lazy(() => import('./modules/service/serviceManager/bundles/BundlePricingPage'));
 
 // Service Partner self-service portal
 const ServicePartnerDashboard = lazy(() => import("./modules/service/servicePartner/dashboard/pages/ServicePartnerDashboard.tsx"));
@@ -487,6 +489,9 @@ export default function App() {
         <Route path="/service/master/:serviceId" element={<ServiceMasterEditor />} />
         <Route path="/service/master-import" element={<ServiceImportPage />} />
         <Route path="/service/master-history" element={<PricingHistoryPage />} />
+        <Route path="/service/home" element={<Navigate to="/service/home/layout" replace />} />
+        <Route path="/service/home/:tab" element={<HomeScreenPage />} />
+        <Route path="/service/bundles/pricing" element={<BundlePricingPage />} />
         <Route path="/service/pricing" element={<CommercialPage key="pricing" />} />
         <Route path="/service/rewards" element={<CommercialPage key="rewards" rewards />} />
         <Route path="/service/activity" element={<ServiceActivityPage />} />

@@ -4,6 +4,7 @@ const ServiceOrderModel = require("../models/serviceOrderModel");
 const crypto = require("crypto");
 const ServiceMoney=require("../utils/serviceMoney");
 const {lockCheckoutAddress,lockCheckoutVariant,lockCheckoutBundle}=require('../utils/checkoutGuards');
+const { liveServiceSql } = require("../utils/serviceMasterSchema");
 const { allocateRedeemedCoins } = require("../utils/serviceRewards");
 const {
   getBestServiceOffer,
@@ -738,7 +739,7 @@ class ServiceCheckoutController {
       JOIN services s ON s.id = sv.service_id
       LEFT JOIN service_documents sd ON sd.service_id = s.id
 
-      WHERE sv.id = ? AND sv.service_id = ?
+      WHERE sv.id = ? AND sv.service_id = ? AND sv.status = 1 AND ${await liveServiceSql(db, "s")}
       `,
         [variant_id, service_id],
       );

@@ -18,6 +18,11 @@ const serviceCampaignRoute = require("./serviceCampaignRoute");
 const insuranceRoute = require("./insuranceRoute");
 const mfRoute = require("./mfRoute");
 
+// Catalogue writes outside Service Manager (legacy admin routes) also clear the Service
+// Home cache. Cart, checkout and order routes are deliberately excluded.
+const { invalidateOnWrite: clearServiceHome } = require("../utils/serviceHomeCache");
+for (const path of ["/category", "/service", "/service-variant", "/service-bundle", "/service-banner", "/service-campaign"]) router.use(path, clearServiceHome(`catalogue ${path}`));
+
 router.use("/category", serviceCategoryRoute);
 router.use("/service", serviceRoute);
 router.use("/service-document",serviceDocumentRoute)

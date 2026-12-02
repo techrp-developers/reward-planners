@@ -2,6 +2,7 @@ const db = require("../../../../config/database");
 const CartModel = require("../models/serviceCartModel");
 const { getBestServiceOffer, getBestBundleOffer } = require("../utils/serviceOffers");
 const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
+const { liveServiceSql } = require("../utils/serviceMasterSchema");
 
 class ServiceCartController {
   async addToCart(req, res) {
@@ -29,8 +30,7 @@ class ServiceCartController {
       const [[variant]] = await db.execute(
         `SELECT v.price, s.name AS service_name FROM service_variants v
          JOIN services s ON s.id = v.service_id
-         JOIN service_categories c ON c.id = s.category_id
-         WHERE v.id = ? AND v.service_id = ? AND v.status = 1 AND s.status = 1 AND c.status = 1`,
+         WHERE v.id = ? AND v.service_id = ? AND v.status = 1 AND ${await liveServiceSql(db, "s")}`,
         [variant_id, service_id],
       );
 
