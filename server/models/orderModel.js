@@ -820,7 +820,7 @@ class OrderModel {
       `SELECT payment_id, razorpay_order_id, razorpay_payment_id, amount
      FROM order_payments
      WHERE order_id = ?
-       AND status = 'success'
+       AND status IN ('success', 'partially_refunded')
      LIMIT 1
      FOR UPDATE`,
       [orderId],
@@ -834,6 +834,7 @@ class OrderModel {
       const [[existingRefund]] = await conn.execute(
         `SELECT refund_id FROM order_refunds
        WHERE order_id = ?
+         AND order_item_id IS NULL AND shipment_id IS NULL
          AND refund_method = 'original'
          AND status IN ('initiated', 'completed')
        LIMIT 1`,
@@ -852,9 +853,33 @@ class OrderModel {
       `UPDATE product_variants pv
      JOIN eorder_items oi ON pv.variant_id = oi.variant_id
      SET pv.stock = pv.stock + oi.quantity
-     WHERE oi.order_id = ?`,
+     WHERE oi.order_id = ? AND oi.fulfillment_status <> 'cancelled'`,
       [orderId],
     );
+
+    // Lines cancelled earlier already had their coins and money returned.
+    const [[returned]] = await conn.execute(
+      `SELECT COALESCE(SUM(reward_coins_used), 0) AS coins
+       FROM eorder_items
+       WHERE order_id = ? AND fulfillment_status = 'cancelled'`,
+      [orderId],
+    );
+    const outstandingCoins = Math.max(
+      0,
+      Number(order.reward_coins_used || 0) - Number(returned.coins || 0),
+    );
+    if (payment) {
+      const [[earlier]] = await conn.execute(
+        `SELECT COALESCE(SUM(refund_amount), 0) AS amount
+         FROM order_refunds
+         WHERE order_id = ? AND refund_method = 'original'`,
+        [orderId],
+      );
+      payment.amount = Math.max(
+        0,
+        Number((Number(payment.amount) - Number(earlier.amount || 0)).toFixed(2)),
+      );
+    }
 
     // ==========================
     // 4. REVERSE REWARD COINS
@@ -862,7 +887,7 @@ class OrderModel {
     // ==========================
     const returnedUsedCoins = await addWalletAdjustment(conn, {
       userId: order.user_id,
-      coins: order.reward_coins_used,
+      coins: outstandingCoins,
       orderId,
       transactionType: "credit",
       reasonCode: "ORDER_REFUND",
@@ -874,7 +899,7 @@ class OrderModel {
         `INSERT INTO order_refunds
           (order_id, refund_amount, refund_method, status, refund_key)
          VALUES (?, ?, 'wallet', 'completed', ?)`,
-        [orderId, order.reward_coins_used, `wallet_order_${orderId}_refund`],
+        [orderId, outstandingCoins, `wallet_order_${orderId}_refund`],
       );
     }
 

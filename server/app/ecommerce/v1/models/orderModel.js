@@ -551,6 +551,7 @@ class orderModel {
       rr.request_id AS return_request_id,
       rr.request_type AS return_request_type,
       rr.status AS return_request_status,
+      rr.stage AS return_request_stage,
       rr.vendor_note AS return_vendor_note,
       ic.status AS item_cancellation_status,
       ic.refund_status AS item_refund_status,
@@ -663,6 +664,7 @@ class orderModel {
           request_id: i.return_request_id || null,
           request_type: i.return_request_type || null,
           status: i.return_request_status || null,
+          stage: i.return_request_stage || null,
           vendor_note: i.return_vendor_note || null,
         },
         feedback: {

@@ -147,6 +147,13 @@ app.post(
   webhook.handleWebhook,
 );
 
+// courier webhook (raw body, signature checked in the handler)
+app.post(
+  "/courier/ekart/webhook/:topic",
+  express.raw({ type: "*/*", limit: "100kb" }),
+  require("./utils/ekartWebhook").handleEkartWebhook,
+);
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 

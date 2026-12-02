@@ -14,6 +14,20 @@ router.get("/manager/return-requests", authenticateToken, authorizeRoles("vendor
 router.get("/manager/return-requests/:id", authenticateToken, authorizeRoles("vendor_manager", "admin"), returnRequests.detail);
 router.patch("/manager/return-requests/:id", authenticateToken, authorizeRoles("vendor_manager", "admin"), returnRequests.review);
 
+// Return journey after approval: vendors act on their own parcels, managers on all
+const courierTools = require("../controllers/courierToolsController");
+for (const [base, roles] of [
+  ["/return-requests", ["vendor"]],
+  ["/manager/return-requests", ["vendor_manager", "admin"]],
+]) {
+  const guard = [authenticateToken, authorizeRoles(...roles)];
+  router.post(`${base}/:id/received`, ...guard, returnRequests.markReceived);
+  router.post(`${base}/:id/inspect`, ...guard, returnRequests.inspect);
+  router.post(`${base}/:id/rebook`, ...guard, returnRequests.rebook);
+  router.post(`${base}/:id/refund`, ...guard, returnRequests.convertToRefund);
+  router.get(`${base}/:id/label`, ...guard, courierTools.returnLabel);
+}
+
 // Get all orders
 router.get(
   "/order-list",

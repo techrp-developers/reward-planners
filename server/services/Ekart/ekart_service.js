@@ -1,7 +1,9 @@
 const axios = require("axios");
 const {
   buildEkartAddress,
+  buildEkartEstimatePayload,
   buildEkartNdrPayload,
+  buildEkartReversePayload,
   buildEkartServiceabilityPayload,
   buildEkartShipmentPayload,
   normalizeEkartOption,
@@ -230,14 +232,14 @@ async function generateManifestUrl(trackingId) {
   }
 }
 
-async function bookShipment(context, serviceType) {
+async function createShipment(context, payload) {
   try {
     await ensurePickupAddress(buildEkartAddress(context));
 
     const response = await requestWithEkartToken({
       method: "put",
       url: `${EKART_BASE_URL}/api/v1/package/create`,
-      data: buildEkartShipmentPayload(context, serviceType),
+      data: payload,
     });
 
     console.log(
@@ -269,6 +271,145 @@ async function bookShipment(context, serviceType) {
     if (isBookingUnconfirmed(error)) throw bookingUnconfirmedError("Ekart");
     throw new Error(getErrorMessage(error, "Shipment booking failed"));
   }
+}
+
+function bookShipment(context, serviceType) {
+  return createShipment(context, buildEkartShipmentPayload(context, serviceType));
+}
+
+// Customer to seller. Used for returns and for the pickup half of an exchange.
+function bookReverseShipment(context, serviceType, options) {
+  return createShipment(context, buildEkartReversePayload(context, serviceType, options));
+}
+
+// ==========================
+// DOCUMENTS AND ACCOUNT APIS
+// ==========================
+async function callEkart(config, fallback) {
+  try {
+    const response = await requestWithEkartToken(config);
+    return response.data;
+  } catch (error) {
+    const body = Buffer.isBuffer(error.response?.data)
+      ? error.response.data.toString("utf8").slice(0, 500)
+      : error.response?.data;
+    console.error(`${fallback}:`, body || error.message);
+    const failure = new Error(getErrorMessage(error, fallback));
+    failure.code = "EKART_REQUEST_FAILED";
+    failure.httpStatus = error.response?.status || null;
+    throw failure;
+  }
+}
+
+async function downloadLabels(trackingIds, { jsonOnly = false } = {}) {
+  const data = await callEkart(
+    {
+      method: "post",
+      url: `${EKART_BASE_URL}/api/v1/package/label`,
+      params: { json_only: jsonOnly },
+      data: { ids: trackingIds },
+      ...(jsonOnly ? {} : { responseType: "arraybuffer" }),
+    },
+    "Ekart label download failed",
+  );
+
+  return jsonOnly ? data : Buffer.from(data);
+}
+
+function generateManifest(trackingIds) {
+  return callEkart(
+    { method: "post", url: `${EKART_BASE_URL}/data/v2/generate/manifest`, data: { ids: trackingIds } },
+    "Ekart manifest generation failed",
+  );
+}
+
+// Batch acknowledgements: one refused id must not read as success.
+function assertAcknowledged(body, fallback) {
+  const rows = Array.isArray(body?.data) ? body.data : [body];
+  const refused = rows.find((row) => !row?.status);
+  if (!refused) return rows;
+
+  const error = new Error(refused?.remark || fallback);
+  error.code = "EKART_REQUEST_FAILED";
+  throw error;
+}
+
+async function setDispatchDate(trackingIds, dispatchDate) {
+  const body = await callEkart(
+    { method: "post", url: `${EKART_BASE_URL}/data/shipment/dispatch-date`, data: { ids: trackingIds, dispatchDate } },
+    "Ekart dispatch date update failed",
+  );
+  return assertAcknowledged(body, "Ekart dispatch date update failed");
+}
+
+async function updateEwbn(trackingId, ewbn) {
+  const body = await callEkart(
+    { method: "post", url: `${EKART_BASE_URL}/data/shipment/ewbn`, data: { id: trackingId, ewbn } },
+    "Ekart e-way bill update failed",
+  );
+  return assertAcknowledged(body, "Ekart e-way bill update failed");
+}
+
+function checkPincode(pincode) {
+  return callEkart(
+    { method: "get", url: `${EKART_BASE_URL}/api/v2/serviceability/${encodeURIComponent(pincode)}` },
+    "Ekart pincode check failed",
+  );
+}
+
+function getBulkServiceability(type = "NON_LARGE", format = "JSON") {
+  return callEkart(
+    {
+      method: "get",
+      url: `${EKART_BASE_URL}/data/serviceability/bulk/${encodeURIComponent(type)}`,
+      params: { format },
+      timeout: 60000,
+      ...(format === "EXCEL" ? { responseType: "arraybuffer" } : {}),
+    },
+    "Ekart bulk serviceability failed",
+  );
+}
+
+function getDetailedTracking(trackingId) {
+  return callEkart(
+    { method: "get", url: `${EKART_BASE_URL}/data/v1/elite/track/${encodeURIComponent(trackingId)}` },
+    "Ekart detailed tracking failed",
+  );
+}
+
+function getEstimate(input) {
+  return callEkart(
+    { method: "post", url: `${EKART_BASE_URL}/data/pricing/estimate`, data: buildEkartEstimatePayload(input) },
+    "Ekart estimate failed",
+  );
+}
+
+function listAddresses() {
+  return callEkart(
+    { method: "get", url: `${EKART_BASE_URL}/api/v2/addresses` },
+    "Ekart address list failed",
+  );
+}
+
+function listWebhooks() {
+  return callEkart(
+    { method: "get", url: `${EKART_BASE_URL}/api/v2/webhook` },
+    "Ekart webhook list failed",
+  );
+}
+
+function addWebhook(webhook) {
+  return callEkart(
+    { method: "post", url: `${EKART_BASE_URL}/api/v2/webhook`, data: webhook },
+    "Ekart webhook registration failed",
+  );
+}
+
+function updateWebhook(webhookId, webhook) {
+  return callEkart(
+    { method: "put", url: `${EKART_BASE_URL}/api/v2/webhook/${encodeURIComponent(webhookId)}`, data: webhook },
+    "Ekart webhook update failed",
+  );
 }
 
 // ==========================
@@ -348,10 +489,23 @@ async function applyNdrAction({ action, trackingId, address }) {
 }
 
 module.exports = {
+  addWebhook,
   applyNdrAction,
+  bookReverseShipment,
   bookShipment,
   cancelShipment,
+  checkPincode,
   checkServiceability,
+  downloadLabels,
+  generateManifest,
+  getBulkServiceability,
+  getDetailedTracking,
+  getEstimate,
   isEkartConfigured,
+  listAddresses,
+  listWebhooks,
+  setDispatchDate,
   trackShipment,
+  updateEwbn,
+  updateWebhook,
 };

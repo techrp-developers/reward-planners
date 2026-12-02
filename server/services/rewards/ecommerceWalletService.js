@@ -179,9 +179,18 @@ async function creditDeliveredOrderRewards(orderId) {
     }
 
     const [[reward]] = await conn.query(
-      `SELECT COALESCE(SUM(reward_coins_earned), 0) AS coins
-       FROM eorder_items
-       WHERE order_id = ? AND fulfillment_status <> 'cancelled'`,
+      `SELECT COALESCE(SUM(oi.reward_coins_earned), 0) AS coins
+       FROM eorder_items oi
+       WHERE oi.order_id = ? AND oi.fulfillment_status <> 'cancelled'
+         AND NOT EXISTS (
+           SELECT 1 FROM order_shipments os
+           WHERE os.vendor_order_id = oi.vendor_order_id
+             AND os.shipping_status = 'rto'
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM product_return_requests r
+           WHERE r.order_item_id = oi.order_item_id AND r.refunded_at IS NOT NULL
+         )`,
       [orderId],
     );
     order.reward_coins_earned = Number(reward.coins || 0);

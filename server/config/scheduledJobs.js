@@ -87,6 +87,7 @@ function startScheduledJobs(
   if (String(env.RUN_SCHEDULED_JOBS ?? "true").toLowerCase() === "true") {
     jobs.unshift(
       "../services/ExpressBees/cron/shipmentCron",
+      "../services/returns/returnCron",
       "../services/Status/statusCleanupCron",
       "../services/rewards/transactionRewardCron",
       PROMOTION_WORKER_JOB,
