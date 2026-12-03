@@ -69,6 +69,6 @@ router.post('/reward-rules/preview',handle(async(req,res)=>{
 router.use((error,_req,res,_next)=>{
   const status=error.status|| (error instanceof multer.MulterError?400:500);
   if(status===500)console.error('[service-manager]',error.code||error.message);
-  res.status(status).json({success:false,message:status===500?'Unable to complete the service operation. Please retry.':error.message});
+  res.status(status).json({success:false,message:status===500?'Unable to complete the service operation. Please retry.':error.message,...(status<500&&error.code&&/^[A-Z_]+$/.test(error.code)?{code:error.code}:{}),...(status<500&&Array.isArray(error.errors)?{errors:error.errors,warnings:error.warnings||[]}:{})});
 });
 module.exports=router;

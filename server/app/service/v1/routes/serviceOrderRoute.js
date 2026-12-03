@@ -129,4 +129,34 @@ router.get(
   ServiceOrderController.getSupportRequestsByOrderId,
 );
 
+// ================================ Booking journey: manager order actions ================================
+const ServiceOrderManagerController = require("../controllers/serviceOrderManagerController");
+router.get(
+  "/admin-orders/assignable-staff",
+  authenticateToken,
+  authorizeRoles("admin", "vendor_manager", "service_manager"),
+  ServiceOrderManagerController.staff,
+);
+router.post(
+  "/admin-orders/:parentOrderId/documents/:documentKey/verify",
+  authenticateToken,
+  authorizeRoles("admin", "vendor_manager", "service_manager"),
+  managerScope('parent'),
+  ServiceOrderManagerController.verifyDocument,
+);
+router.post(
+  "/admin-orders/:parentOrderId/notes",
+  authenticateToken,
+  authorizeRoles("admin", "vendor_manager", "service_manager"),
+  managerScope('parent'),
+  ServiceOrderManagerController.addNote,
+);
+router.put(
+  "/admin-orders/item/:id/assignee",
+  authenticateToken,
+  authorizeRoles("admin", "vendor_manager", "service_manager"),
+  managerScope('order'),
+  ServiceOrderManagerController.assign,
+);
+
 module.exports = router;

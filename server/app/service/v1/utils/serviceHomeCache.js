@@ -13,6 +13,13 @@
 //   start or end), so timed content appears and disappears on time;
 // - otherwise expires after SERVICE_HOME_CACHE_SECONDS (default 60), which bounds
 //   staleness on other server instances.
+//
+// Multiple processes (PM2 cluster mode, several hosts): the cache is per process and an
+// invalidation only clears the process that handled the write. Other workers serve the
+// previous response for at most SERVICE_HOME_CACHE_SECONDS; schedule boundaries are exact
+// in every worker because each computes them from the database. If instant cross-worker
+// changes are required, lower SERVICE_HOME_CACHE_SECONDS (each miss costs one home build)
+// or move this entry to a shared store (Redis). Mobile clients also cache for max-age=60.
 let entry = null;
 const ttl = () => Math.max(0, Number(process.env.SERVICE_HOME_CACHE_SECONDS ?? 60)) * 1000;
 

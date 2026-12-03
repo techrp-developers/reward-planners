@@ -1,0 +1,45 @@
+// Detects migrations 20261204_01 + 20261204_02 (service readiness). Until it is installed every caller keeps
+// the 20261203 behaviour, so the code can be deployed ahead of the reviewed schema change.
+const REQUIRED = [
+  'service_documents.is_active', 'service_documents.subject', 'service_order_booking_details.applicant_ref',
+  'service_document_versions.id', 'service_order_document_slots.slot_ref', 'service_order_document_requirements.slot_id',
+  'service_support_contacts.id', 'service_trust_claims.id',
+  'service_document_versions.review_state', 'service_support_contacts.approval_status', // 20261204_02
+];
+let cached = null, cachedAt = 0;
+async function readinessSchemaReady(conn) {
+  if (cached === true) return true;
+  if (cached === false && Date.now() - cachedAt < 60000) return false;
+  const [rows] = await conn.query(`SELECT CONCAT(TABLE_NAME,'.',COLUMN_NAME) AS name FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND CONCAT(TABLE_NAME,'.',COLUMN_NAME) IN (?)`, [REQUIRED]);
+  cached = rows.length === REQUIRED.length; cachedAt = Date.now();
+  return cached;
+}
+function resetReadinessSchemaCache() { cached = null; cachedAt = 0; }
+
+/**
+ * What the service reward wallet can actually do right now. Redemption (reserve/consume at
+ * payment) and earning (credit on completion) both go through assertServiceSettlementReady,
+ * so both are unavailable while SERVICE_WALLET_SETTLEMENT_ENABLED is not 'true' or the
+ * wallet schema is not compatible. Configured variant rewards are never advertised then.
+ */
+async function walletCapability(conn) {
+  const { assertServiceSettlementReady } = require('../../../../services/rewards/serviceLedger');
+  try {
+    await assertServiceSettlementReady(conn);
+    return { settlement_enabled: true, redemption_enabled: true, earning_enabled: true, unavailable_reason: null };
+  } catch (error) {
+    const reason = error.code === 'SERVICE_SETTLEMENT_DISABLED' ? 'Reward points are not available for services right now.' : 'Reward points are temporarily unavailable for services.';
+    return { settlement_enabled: false, redemption_enabled: false, earning_enabled: false, unavailable_reason: reason, unavailable_code: error.code || 'SERVICE_SETTLEMENT_UNAVAILABLE' };
+  }
+}
+
+/** Zero-payable settlement needs its own approval switch in addition to wallet settlement. */
+const zeroPayableEnabled = () => process.env.SERVICE_ZERO_PAYABLE_ENABLED === 'true';
+
+/** SQL fragment limiting service_documents to active rows once the column exists. */
+async function activeDocumentsSql(conn, alias = '') {
+  return (await readinessSchemaReady(conn)) ? ` AND ${alias ? `${alias}.` : ''}is_active = 1` : '';
+}
+
+module.exports = { readinessSchemaReady, resetReadinessSchemaCache, walletCapability, zeroPayableEnabled, activeDocumentsSql };

@@ -5,11 +5,12 @@ import { api } from '../../../../common/api/api';
 import { inr, workspaceError } from '../shared/workspaceApi';
 import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../shared/WorkspaceUI';
 import { PublicationDialog } from './ServiceMasterPage';
+import BookingFormTab from './BookingFormTab';
 import { feeLabel, getMasterService, masterApi, masterCategories, modeLabel, previewPricing, type MasterRow, type PreviewResult, type Quote, type ServiceDetail, type Variant } from './masterApi';
 
-const sections = ['basic', 'pricing', 'information', 'documents', 'enquiry', 'visibility'] as const;
+const sections = ['basic', 'pricing', 'information', 'booking', 'documents', 'enquiry', 'visibility'] as const;
 type Section = typeof sections[number];
-const sectionLabel: Record<Section, string> = { basic: 'Basic information', pricing: 'Pricing, GST & rewards', information: 'Service information', documents: 'Documents', enquiry: 'Enquiry form', visibility: 'App visibility' };
+const sectionLabel: Record<Section, string> = { basic: 'Basic information', pricing: 'Pricing, GST & rewards', information: 'Service information', booking: 'Booking form', documents: 'Documents', enquiry: 'Enquiry form', visibility: 'App visibility' };
 
 export default function ServiceMasterEditor() {
   const { serviceId } = useParams();
@@ -38,6 +39,7 @@ export default function ServiceMasterEditor() {
     {section === 'basic' && <BasicForm data={data} categories={categories} onSaved={message => { setNotice(message); void load(); }} />}
     {section === 'pricing' && data.variants.map(variant => <VariantPricing key={variant.id} service={data.service} variant={variant} onSaved={message => { setNotice(message); void load(); }} />)}
     {section === 'information' && <InformationView data={data} />}
+    {section === 'booking' && <BookingFormTab serviceId={service.id} />}
     {section === 'documents' && <section className="sm-panel"><div className="sm-toolbar"><strong>Document requirements</strong><Link className="sm-btn" to={`/service/documents/${service.id}`}>Manage documents</Link></div><div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Document</th><th>Key</th><th>Requirement</th><th>Condition</th></tr></thead><tbody>{data.documents.map(doc => <tr key={doc.id}><td>{doc.document_name}</td><td>{doc.document_key}</td><td>{doc.requirement_type}</td><td>{doc.condition_note || '—'}</td></tr>)}</tbody></table>{!data.documents.length && <EmptyState title="No documents" />}</div></section>}
     {section === 'enquiry' && <section className="sm-panel"><div className="sm-notice">Enquiry-only services show Enquire Now instead of Add to Cart. Customer name, mobile, email and city are always collected; the fields below are additional.</div><div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Label</th><th>Field name</th><th>Type</th><th>Required</th></tr></thead><tbody>{data.enquiry_fields.map(field => <tr key={field.id}><td>{field.label}</td><td>{field.field_name}</td><td>{field.field_type}</td><td>{Number(field.is_required) ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!data.enquiry_fields.length && <EmptyState title="No additional enquiry fields" />}</div></section>}
     {section === 'visibility' && <VisibilityForm data={data} onSaved={message => { setNotice(message); void load(); }} />}

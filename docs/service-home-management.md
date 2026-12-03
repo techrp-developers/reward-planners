@@ -136,3 +136,42 @@ The 38 imported services are unchanged: 20 draft variants, 18 staged price chang
 | All service suites incl. P0 (cart/checkout/wallet), Service Master, Home unit (12) and Home DB (9 steps: draft isolation, invalid targets, publish rules, pricing parity, banners, distinct variants kept, legacy writes blocked, ranking, restore) | 109/109 |
 | Dashboard vitest | 114/120. The 6 failures: my Home preview test (fixed; Service Manager suite now 16/16) and the 5 unrelated failures in item 8 |
 | Dashboard type check | clean |
+
+## 13. Final corrections (2026-12-02, third pass)
+
+| # | Item | Result |
+|---|---|---|
+| 1 | Published layout and responses | A manager (user 23) published local v25 at 16:29. It schedules Most Booked for 16:28–17:28 with max 1 item and a gradient card, so after 17:28 the section correctly drops out of `layout` and `data`. The UAT run below published v26 and then v27 (= v25 content). Example responses are refreshed in `docs/service-home-examples/`. |
+| 2 | Draft services FP015/FP018 | One shared filter, `liveServiceSql()` in `serviceMasterSchema.js`, requires active + `publication_status='published'` + active category. It's applied to `all-services`, `by-category` (list and direct), `find/:id`, `details/:id` (new `findLiveById`; admin edit keeps `findById`), search suggestions, top picks, related, value-added, legacy home items, cart add, buy-now preview, the checkout lock (`checkoutGuards.js`, used by cart checkout, buy-now and bundle checkout), customer campaign service lists and CMS service lists. Existing services were migrated as `published`, so legacy behaviour is unchanged. Orders are untouched. Locally FP015/FP018 now return 404 / are absent everywhere; service 9 still works. |
+| 3 | Loans | Still not placed in Explore Services (v27). |
+| 4 | Exclusive Offers and CMS placements | Kept in the layout and switched off. Shown working in the UAT run. |
+| 5 | Status checks | The home resolver, legacy home, listings, details, cart and checkout now use the same rule (service active + published + category active; variant active). Bundle detail lists its items without the filter, but no bundle contains a non-live service and checkout refuses one. |
+| 6 | Feature flag | `SERVICE_HOME_DYNAMIC_LAYOUT` (default on). `false` returns exactly `{ success, data }` and See All returns 404. Toggling it needs a restart and no deploy. |
+| 7 | Figma | No screenshots were supplied in this conversation, so the preview wasn't compared against Figma. It is still pending. |
+| 8 | Most Booked cards | Managers can already edit the subtitle, artwork upload, solid or gradient background and CTA label (now covered by a dashboard test). New rule: enquiry-only services always show "Enquire Now". |
+| 9 | Bundle prices | Unchanged. Listed ₹2,999 / ₹6,499; checkout ₹3,800 / ₹12,050. Waiting for business approval. |
+| 10 | Price consistency | For all six Quick Picks services, home `payable` = details = buy-now preview (checkout pricing): 300, 250, 3000, 3000, 850, 6000. For bundles, home `from_price` = bundle detail `bundle_price` = checkout sum (3800 / 12050); only the unused `listed_bundle_price` differs (item 9). |
+| 11 | Multiple processes | No PM2 or Redis configuration is in the repo, so cluster mode couldn't be confirmed. The cache is per process: other workers refresh within `SERVICE_HOME_CACHE_SECONDS` (60 s), and schedule boundaries are exact in every worker. Documented in `serviceHomeCache.js` and `.env.example`. |
+| 12 | Local UAT promotions | Used existing, previously published CMS artwork (content 15 "Festivals Navratri" → promotional_banner, 16 "Navratri Festival" → offers_banner) with a 2-hour window. Published v26 with Exclusive Offers, Most Booked and both placements on, captured the responses, then restored the CMS windows and the v25 layout (as v27). A check after restore found the legacy data, layout sections and CMS windows identical to before. Brand promotional had no content and was correctly omitted. |
+| 13 | Unrelated failures and lint | See §14. |
+| 14 | 38 imported services | Still unpublished: 14 draft and off, 2 draft and on (FP015/FP018, now blocked), 18 staged changes pending. The 7 "published" rows with codes are pre-existing legacy services that the import matched; their staged changes are still pending. |
+
+Also fixed: See All returned `200` with an empty list for a section that was off or outside its schedule. It now returns `404`, matching the home response.
+
+## 14. Tests and review (third pass)
+
+| Suite | Result |
+|---|---|
+| Server `npm test` (full list) | 391 pass, 3 env-gated skips, 0 fail |
+| `test:service-p0` (cart, checkout, wallet, refunds; MariaDB) | 18/18. The test sandbox now allows `serviceMasterSchema`. |
+| `test:service-manager` | 38/38 |
+| `test:service-master` | 25/25 |
+| `test:service-home` (unit + route guard; adds the visibility filter and enquiry CTA tests) | 23/23 |
+| `test:service-api-contract` | 17/17 |
+| `test:service-home:db` (new script: Home DB + new `serviceVisibility.db.test.js` for draft visibility across listings, details, home, cart, buy-now preview, checkout lock and the feature flag); needs `SERVICE_HOME_DB_TEST=true` | 16/16 |
+| Dashboard, service module | 17/17 (adds the Most Booked card editor test) |
+| Dashboard type check | clean |
+
+**Five unrelated dashboard failures (reviewed separately).** `splashManager` passes when run alone (15/15). The four `rm/notifications` failures (ComposeTab ×2, sendButtons ×2) are 5-second timeouts on this machine; neighbouring tests already take 4–5 s. With `--testTimeout=30000` all 20 pass. The "clears the subtype" assertion failure is a knock-on from the timed-out test before it. These are speed problems, not code defects. Fix: raise `testTimeout` for those suites, or speed up their fixtures.
+
+**ESLint (whole dashboard, reviewed separately).** 129 errors and 20 warnings in 42 files, all in modules this work didn't touch: `no-explicit-any` (most), `react-hooks/set-state-in-effect`, `static-components`, `immutability`, `refs`, `purity`, `no-unused-vars`, `no-empty`, `no-irregular-whitespace` and one `ban-ts-comment`. This corrects §11 item 8, which counted only the service-manager pages. The files changed here (App, ServiceSidebar, BundlePricingPage, HomeScreenPage, homeApi) have 0 errors and 0 warnings.

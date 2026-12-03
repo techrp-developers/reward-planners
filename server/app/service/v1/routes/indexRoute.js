@@ -37,6 +37,7 @@ router.use('/service-bundle',serviceBundleRoute)
 router.use('/service-banner',serviceBannerRoute)
 router.use('/service-campaign',serviceCampaignRoute)
 router.use("/service-order-documents",serviceOrderDocumentRoute)
+router.use("/service-booking",require("./serviceBookingRoute"))
 router.use("/mutual-fund",mfRoute)
 
 module.exports = router;

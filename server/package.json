@@ -43,7 +43,10 @@
     "test:service-master": "node --test --test-force-exit app/service/v1/tests/servicePricing.test.js app/service/v1/tests/serviceMasterSheet.test.js",
     "migrate:service-home": "node scripts/migrate-service-home-cms.js",
     "test:service-home": "node --test --test-force-exit app/service/v1/tests/serviceHome.test.js app/service/v1/tests/managerRoute.test.js",
-    "test:service-home:db": "node --test --test-force-exit app/service/v1/tests/serviceHome.db.test.js app/service/v1/tests/serviceVisibility.db.test.js"
+    "test:service-home:db": "node --test --test-force-exit app/service/v1/tests/serviceHome.db.test.js app/service/v1/tests/serviceVisibility.db.test.js",
+    "migrate:service-booking": "node scripts/migrate-service-booking.js",
+    "test:service-booking": "node --test --test-force-exit app/service/v1/tests/serviceBooking.test.js",
+    "test:service-booking:db": "node --test --test-force-exit app/service/v1/tests/serviceBooking.db.test.js"
   },
   "keywords": [
     "rewards",

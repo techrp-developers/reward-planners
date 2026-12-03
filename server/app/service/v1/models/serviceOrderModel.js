@@ -1021,6 +1021,7 @@ class ServiceOrderModel {
   async processRefund(data) {
     const run=createServiceRefundRunner({db,
       gateway:{fetch:id=>razorpay.refunds.fetch(id),create:async(paymentId,payload)=>{
+        require('../../../../utils/razorpayModeGuard').assertRazorpayMoneyMovementAllowed('payments.refund');
         const response=await axios.post('https://api.razorpay.com/v1/payments/'+paymentId+'/refund',payload,
           {auth:{username:process.env.RAZOR_API_KEY,password:process.env.RAZOR_SECRET_KEY},timeout:15000});
         return response.data;

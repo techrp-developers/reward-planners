@@ -25,6 +25,20 @@ const {
   orderSnapshot,
   assertExpectedPayable,
 } = require("../utils/checkoutPricing");
+const { createServiceBookingModel } = require("../models/serviceBookingModel");
+const { activeDocumentsSql } = require("../utils/serviceReadinessSchema");
+const Booking = createServiceBookingModel(db);
+
+// Booking details per checkout line (see docs/service-booking-flow-integration.md).
+const cartLines = (items) => items.map((item) => ({ service_id: item.service_id, variant_id: item.variant_id, cart_item_id: item.id, service_name: item.service_name }));
+const bookingRefs = (source) => source?.booking_refs ?? source?.booking_ref;
+const publicBooking = (state) => ({
+  available: state.available !== false,
+  enforced: state.enforced,
+  ready: state.ready,
+  required_address_type: state.address_requirement,
+  items: state.items,
+});
 
 function checkoutError(res, err) {
   res.status(err.status || 500).json({
@@ -32,6 +46,7 @@ function checkoutError(res, err) {
     code: err.code,
     message: err.message,
     ...(err.code === "SERVICE_PRICE_CHANGED" ? { data: { payable: err.payable } } : {}),
+    ...(err.items ? { data: { items: err.items } } : {}),
   });
 }
 
@@ -222,6 +237,11 @@ class ServiceCheckoutController {
           message: `${unavailable.service_name}: ${unavailable.unavailable_reason}`,
         });
       }
+      // Booking details are re-validated against the current form, variant and availability.
+      const cartBookingLines = cartLines(checkoutItems);
+      const bookingState = await Booking.forCheckout(conn, userId, cartBookingLines, { refs: bookingRefs(req.body) });
+      Booking.assertCheckoutReady(bookingState);
+      const placed = [];
       const walletBalance = await getWalletBalance(conn, userId, true);
       const redemption = allocateRedeemedCoins(
         checkoutItems,
@@ -253,6 +273,7 @@ class ServiceCheckoutController {
         }, conn);
 
         createdOrders.push(order);
+        placed.push({ order, line: cartLines([item])[0] });
       }
 
       //  2. Handle bundles
@@ -277,8 +298,11 @@ class ServiceCheckoutController {
           }, conn);
 
           createdOrders.push(order);
+          placed.push({ order, line: cartLines([item])[0] });
         }
       }
+
+      await Booking.snapshotOrders(conn, { userId, parentOrderId, placed, booking: bookingState });
 
       await reserveServiceCoins(conn, {
         parentOrderId,
@@ -363,6 +387,9 @@ class ServiceCheckoutController {
         });
       }
 
+      const buyNowLine = { service_id: Number(service_id), variant_id: Number(variant_id), service_name: variant.service_name };
+      const bookingState = await Booking.forCheckout(conn, userId, [buyNowLine], { refs: bookingRefs(req.body) });
+      Booking.assertCheckoutReady(bookingState);
       const parentOrderId = crypto.randomUUID();
       // Resolved inside the transaction so an offer that ends mid-checkout
       // charges the normal price rather than a stale preview price.
@@ -405,6 +432,7 @@ class ServiceCheckoutController {
         reward_coins_used: redemption.redeem_coins,
         pricing_snapshot_columns: await orderSnapshot(conn, rewardItem, states),
       }, conn);
+      await Booking.snapshotOrders(conn, { userId, parentOrderId, placed: [{ order, line: buyNowLine }], booking: bookingState });
       await reserveServiceCoins(conn, {
         parentOrderId,
         userId,
@@ -550,6 +578,12 @@ class ServiceCheckoutController {
       const parentOrderId = crypto.randomUUID();
 
       const createdOrders = [];
+      const bundleLines = items
+        .filter((item) => bundle.type !== "custom" || item.is_required !== 0 || selectedSet.has(item.id))
+        .map((item) => ({ service_id: item.service_id, variant_id: item.variant_id, bundle_item_id: item.id }));
+      const bookingState = await Booking.forCheckout(conn, userId, bundleLines, { refs: bookingRefs(req.body) });
+      Booking.assertCheckoutReady(bookingState);
+      const placed = [];
 
       const offer = await resolveBundleOffer(
         bundle_id, bundle.type, isFullBundleSelected, items, conn,
@@ -558,6 +592,7 @@ class ServiceCheckoutController {
       let redeemRemaining = Math.max(0, Math.floor(Number(req.body?.redeem_coins || 0)));
       let walletRemaining = walletBalance;
       let totalRedeemed = 0;
+      const placedPrices = [];
 
       // 7 create orders
       for (let item of items) {
@@ -607,9 +642,16 @@ class ServiceCheckoutController {
           reward_coins_used: redeemed,
           pricing_snapshot_columns: await orderSnapshot(conn, finalizeLines([{ price: finalPrice, redeem_coins: redeemed }])[0], states),
         }, conn);
+        placedPrices.push(finalPrice);
 
         createdOrders.push(order);
+        placed.push({ order, line: { service_id: item.service_id, variant_id: item.variant_id, bundle_item_id: item.id } });
       }
+
+      // Same price-change guard as cart and buy-now: payable = prices − redeemed coins.
+      // One reward coin = ₹1 (service_orders.price − reward_coins_used = amount paid).
+      assertExpectedPayable(req.body?.expected_payable, ServiceMoney.payable(ServiceMoney.sum(placedPrices), totalRedeemed));
+      await Booking.snapshotOrders(conn, { userId, parentOrderId, placed, booking: bookingState });
 
       await reserveServiceCoins(conn, {
         parentOrderId,
@@ -684,6 +726,8 @@ class ServiceCheckoutController {
         summary,
       );
 
+      const booking = publicBooking(await Booking.forCheckout(db, userId, cartLines(all_items), { refs: bookingRefs(req.query) }));
+
       res.json({
         success: true,
         data: {
@@ -692,6 +736,7 @@ class ServiceCheckoutController {
           individual_items,
           items: all_items,
           summary,
+          booking,
         },
       });
     } catch (err) {
@@ -737,7 +782,7 @@ class ServiceCheckoutController {
 
       FROM service_variants sv
       JOIN services s ON s.id = sv.service_id
-      LEFT JOIN service_documents sd ON sd.service_id = s.id
+      LEFT JOIN service_documents sd ON sd.service_id = s.id${await activeDocumentsSql(db, "sd")}
 
       WHERE sv.id = ? AND sv.service_id = ? AND sv.status = 1 AND ${await liveServiceSql(db, "s")}
       `,
@@ -809,12 +854,15 @@ class ServiceCheckoutController {
         summary,
       );
 
+      const booking = publicBooking(await Booking.forCheckout(db, userId, [{ service_id: Number(service_id), variant_id: Number(variant_id), service_name: firstRow.service_name }], { refs: bookingRefs(req.query) }));
+
       res.json({
         success: true,
         data: {
           type: "buy_now",
           items,
           summary,
+          booking,
         },
       });
     } catch (err) {
@@ -996,12 +1044,15 @@ class ServiceCheckoutController {
         summary,
       );
 
+      const booking = publicBooking(await Booking.forCheckout(db, userId, selectedItems.map((item) => ({ service_id: item.service_id, variant_id: item.variant_id, bundle_item_id: item.id, service_name: item.service_name })), { refs: bookingRefs(req.query) }));
+
       res.json({
         success: true,
         data: {
           type: "buy_now_bundle",
           bundle: bundleData,
           summary,
+          booking,
         },
       });
     } catch (err) {

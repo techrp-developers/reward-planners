@@ -30,6 +30,9 @@ function getServiceCancellationEventLabel(event) {
   return SERVICE_CANCELLATION_EVENT_LABELS[event] || event;
 }
 const { notifyUser } = require("../../../common/utils/notification");
+const { requirementsForParent } = require("../utils/serviceOrderRequirements");
+const { bookingSchemaReady } = require("../utils/serviceBookingSchema");
+const DocumentSlots = require("../utils/serviceDocumentSlots");
 const { creditCompletedServiceReward } = require("../utils/serviceRewards");
 const {
   releaseServiceCoins,
@@ -246,6 +249,7 @@ class ServiceOrderController {
         await connection.rollback();
       }
 
+      if (err.code === "RAZORPAY_LIVE_BLOCKED") return res.status(503).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({
         success: false,
         message: err.message,
@@ -374,11 +378,14 @@ class ServiceOrderController {
         );
       }
 
+      const next = await paidOrderNextAction(parent_order_id, userId);
       res.json({
         success: true,
         message: "Payment successful",
         data: {
           redirect_to: `/service-order-documents/parent-documents/${parent_order_id}`,
+          parent_order_id,
+          ...next,
         },
       });
 
@@ -389,8 +396,9 @@ class ServiceOrderController {
             module: "service",
             type: "service_order_paid",
             title: "Service order confirmed",
-            message:
-              "Your service order is confirmed. Please submit the required documents.",
+            message: next.next_action === "upload_documents"
+              ? "Your service order is confirmed. Please submit the required documents."
+              : "Your service order is confirmed. We will start working on it shortly.",
             icon: "briefcase",
             reference_type: "service_order",
             reference_id: parent_order_id,
@@ -990,25 +998,17 @@ class ServiceOrderController {
         });
       }
 
+      // Multi-applicant orders (migration 20261204_01) upload per applicant slot.
+      if (await DocumentSlots.slotMode(db, parentOrderId)) return await submitSlotDocuments(req, res, parentOrderId, userId);
+
       // ===================================
       // Get Required Documents
       // ===================================
 
-      const [requiredDocs] = await db.execute(
-        `
-      SELECT DISTINCT
-        document_key,
-        document_name,
-        is_mandatory
-      FROM service_documents sd
-
-      JOIN service_orders so
-        ON so.service_id = sd.service_id
-
-      WHERE so.parent_order_id = ?
-      `,
-        [parentOrderId],
-      );
+      // Frozen order-time requirements (or the live list for older orders).
+      const verification = await bookingSchemaReady(db);
+      const { documents: requirements } = await requirementsForParent(db, parentOrderId, { userId });
+      const requiredDocs = requirements.map((doc) => ({ ...doc, is_mandatory: doc.requirement === "mandatory" }));
 
       // ===================================
       // Existing Uploaded Documents
@@ -1018,7 +1018,7 @@ class ServiceOrderController {
         `
       SELECT
         document_key,
-        uploaded
+        uploaded${verification ? ", verification_status" : ""}
       FROM parent_order_documents
       WHERE parent_order_id = ?
       `,
@@ -1028,8 +1028,26 @@ class ServiceOrderController {
       const uploadedMap = {};
 
       uploadedDocs.forEach((doc) => {
-        uploadedMap[doc.document_key] = doc;
+        // A rejected document counts as missing until it is uploaded again.
+        if (doc.uploaded && doc.verification_status !== "rejected") uploadedMap[doc.document_key] = doc;
       });
+
+      // Document number / expiry date sent alongside each file:
+      // document_number_<document_key>, expiry_date_<document_key> (YYYY-MM-DD).
+      const detailsFor = (doc) => documentDetails(req.body, doc, doc.document_key);
+      for (const requiredDoc of requiredDocs) {
+        const file = req.files?.find((f) => f.fieldname === requiredDoc.document_key);
+        if (!file) continue;
+        const details = detailsFor(requiredDoc);
+        if (details.error) {
+          for (const upload of req.files || []) if (upload?.path && fs.existsSync(upload.path)) fs.unlinkSync(upload.path);
+          return res.status(400).json({ success: false, message: details.error, document_key: requiredDoc.document_key });
+        }
+        requiredDoc.submitted = details;
+      }
+      const uploadedNow = [];
+      // partial=true: save what was sent now and finish the rest later (order stays Documents Pending).
+      const partial = ["true", "1"].includes(String(req.body?.partial ?? "").toLowerCase());
 
       // ===================================
       // Validate & Upload
@@ -1046,7 +1064,7 @@ class ServiceOrderController {
         // Mandatory document check
         // ===================================
 
-        if (requiredDoc.is_mandatory && !file && !existingDoc) {
+        if (requiredDoc.is_mandatory && !file && !existingDoc && !partial) {
           return res.status(400).json({
             success: false,
             message: `${requiredDoc.document_name} is required`,
@@ -1090,8 +1108,12 @@ class ServiceOrderController {
         await ServiceOrderDocumentModel.uploadOrUpdateParentDocument({
           parent_order_id: parentOrderId,
           document_key: requiredDoc.document_key,
+          document_name: requiredDoc.document_name,
           file_path: r2Path,
+          expiry_date: requiredDoc.submitted?.expiry ?? null,
+          document_number: requiredDoc.submitted?.number ?? null,
         });
+        uploadedNow.push(requiredDoc.document_key);
       }
 
       // ===================================
@@ -1102,7 +1124,7 @@ class ServiceOrderController {
         `
       SELECT
         document_key,
-        uploaded
+        uploaded${verification ? ", verification_status" : ""}
       FROM parent_order_documents
       WHERE parent_order_id = ?
       `,
@@ -1112,7 +1134,7 @@ class ServiceOrderController {
       const finalMap = {};
 
       finalDocs.forEach((doc) => {
-        finalMap[doc.document_key] = doc;
+        if (doc.uploaded && doc.verification_status !== "rejected") finalMap[doc.document_key] = doc;
       });
 
       const missingDocs = [];
@@ -1129,6 +1151,17 @@ class ServiceOrderController {
         }
       }
 
+      if (missingDocs.length && partial) {
+        if (verification && uploadedNow.length) {
+          await db.execute("INSERT INTO service_order_events (parent_order_id,event_type,actor_type,actor_id,metadata) VALUES (?,'documents_saved','customer',?,?)", [parentOrderId, userId, JSON.stringify({ documents: uploadedNow })]);
+        }
+        return res.json({
+          success: true,
+          message: "Documents saved. Upload the remaining required documents to start your service.",
+          data: { status: "documents_pending", saved_documents: uploadedNow, missing_documents: missingDocs },
+        });
+      }
+
       if (missingDocs.length) {
         return res.status(400).json({
           success: false,
@@ -1141,7 +1174,7 @@ class ServiceOrderController {
       // Update Status
       // ===================================
 
-      await db.execute(
+      const [statusUpdate] = await db.execute(
         `
       UPDATE service_orders
       SET status = 'documents_uploaded'
@@ -1150,30 +1183,38 @@ class ServiceOrderController {
       `,
         [parentOrderId],
       );
+      if (verification && (statusUpdate.affectedRows || uploadedNow.length)) {
+        await db.execute("INSERT INTO service_order_events (parent_order_id,event_type,actor_type,actor_id,metadata) VALUES (?,'documents_submitted','customer',?,?)", [parentOrderId, userId, JSON.stringify({ documents: uploadedNow })]);
+      }
 
-      notifyUser(
-        {
-          userId,
-          module: "service",
-          type: "service_documents_submitted",
-          title: "Documents submitted",
-          message: "Your service documents were submitted successfully.",
-          icon: "file-check",
-          reference_type: "service_order",
-          reference_id: parentOrderId,
-          action_url: `/service-orders/${parentOrderId}`,
-        },
-        "service documents submitted notification",
-      );
+      // One notification per real submission (a repeated request with nothing new is silent).
+      if (statusUpdate.affectedRows || uploadedNow.length) {
+        notifyUser(
+          {
+            userId,
+            module: "service",
+            type: "service_documents_submitted",
+            title: "Documents submitted",
+            message: "Your service documents were submitted successfully.",
+            icon: "file-check",
+            reference_type: "service_order",
+            reference_id: parentOrderId,
+            action_url: `/service-orders/${parentOrderId}`,
+            idempotency_key: `${userId}:service:service_documents_submitted:${parentOrderId}:${[...uploadedNow].sort().join(",")}:${Date.now() - (Date.now() % 60000)}`,
+          },
+          "service documents submitted notification",
+        );
 
-      runNonBlocking(
-        () => sendServiceParentStatusEmail(parentOrderId, "documents_uploaded"),
-        "service documents uploaded email",
-      );
+        runNonBlocking(
+          () => sendServiceParentStatusEmail(parentOrderId, "documents_uploaded"),
+          "service documents uploaded email",
+        );
+      }
 
       return res.json({
         success: true,
         message: "Documents submitted successfully",
+        data: { status: statusUpdate.affectedRows ? "documents_uploaded" : undefined, saved_documents: uploadedNow },
       });
     } catch (err) {
       if (req.files?.length) {
@@ -1198,7 +1239,7 @@ class ServiceOrderController {
         const result = await require('../utils/managerOrderStatus').updateManagerOrderStatus(db,req.user.user_id,req.params.id,req.body.status,{inHouseOnly:req.user.role==='service_manager'});
         if(result.changed) {
           runNonBlocking(() => sendServiceOrderStatusEmail(req.params.id, req.body.status), 'service manager status email');
-          notifyUser({userId:result.user_id,module:'service',type:`service_order_${req.body.status}`,title:'Service order updated',message:`Your service order status is now ${req.body.status.replace(/_/g,' ')}.`,icon:'briefcase',reference_type:'service_order',reference_id:result.parent_order_id||req.params.id,action_url:`/service-orders/${result.parent_order_id||req.params.id}`,metadata:{status:req.body.status,service_order_id:req.params.id}},'service manager order status notification');
+          notifyUser({userId:result.user_id,module:'service',type:`service_order_${req.body.status}`,title:({in_progress:'Service in progress',completed:'Service completed'})[req.body.status]||'Service order updated',message:({in_progress:'Our team has started working on your service.',completed:'Your service has been completed. Thank you for choosing Reward Planners.'})[req.body.status]||`Your service order status is now ${req.body.status.replace(/_/g,' ')}.`,idempotency_key:`${result.user_id}:service:service_order_${req.body.status}:${req.params.id}`,icon:'briefcase',reference_type:'service_order',reference_id:result.parent_order_id||req.params.id,action_url:`/service-orders/${result.parent_order_id||req.params.id}`,metadata:{status:req.body.status,service_order_id:req.params.id}},'service manager order status notification');
         }
         return res.json({success:true,message:'Service status updated'});
       } catch(error) {
@@ -1909,6 +1950,7 @@ class ServiceOrderController {
         await connection.rollback();
       }
 
+      if (err.code === "RAZORPAY_LIVE_BLOCKED") return res.status(503).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({
         success: false,
         message: err.message,
@@ -2002,6 +2044,8 @@ class ServiceOrderController {
           documents,
           // Order-time GST breakdown (Service Master). Never recalculated from the catalogue.
           pricing_breakdown: await orderPricingBreakdown(parentOrderId),
+          // Booking journey: applicant, answers, frozen documents, verification, timeline.
+          booking: await managerBookingView(parentOrderId),
         },
       });
     } catch (error) {
@@ -2011,6 +2055,227 @@ class ServiceOrderController {
       });
     }
   }
+}
+
+/**
+ * Document number / expiry date sent alongside a file: document_number_<suffix>,
+ * expiry_date_<suffix> (YYYY-MM-DD). suffix is the multipart field name (document_key for
+ * legacy uploads, slot_ref for applicant slots).
+ */
+function documentDetails(body, doc, suffix) {
+  const number = String(body?.[`document_number_${suffix}`] ?? "").trim();
+  const expiry = String(body?.[`expiry_date_${suffix}`] ?? "").trim();
+  if (doc.requires_document_number && !number) return { error: `Enter the ${doc.number_label || `${doc.document_name} number`}.` };
+  if (number && (number.length > 50 || !/^[A-Za-z0-9/ -]+$/.test(number))) return { error: `${doc.number_label || `${doc.document_name} number`} can contain letters, numbers, spaces, / and - (up to 50).` };
+  if (doc.is_expirable && !expiry) return { error: `Enter the expiry date of ${doc.document_name}.` };
+  if (expiry) {
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(expiry) && !Number.isNaN(Date.parse(expiry)) && new Date(expiry).toISOString().slice(0, 10) === expiry;
+    const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+    if (!valid) return { error: `Enter a valid expiry date for ${doc.document_name} (YYYY-MM-DD).` };
+    if (expiry < today) return { error: `${doc.document_name} has expired. Upload a valid document.` };
+  }
+  return { number: number || null, expiry: expiry || null };
+}
+
+/**
+ * Upload for multi-applicant orders. Each file's multipart field is the slot_ref
+ * (upload_field from GET parent-documents). An older app sending a document_key is accepted
+ * only when exactly one slot has that key; otherwise 409 DOCUMENT_SLOT_AMBIGUOUS, so one
+ * applicant's file can never replace another's. Order items move to documents_uploaded only
+ * when their own mandatory slots are complete.
+ */
+async function submitSlotDocuments(req, res, parentOrderId, userId) {
+  const cleanup = () => { for (const file of req.files || []) if (file?.path && fs.existsSync(file.path)) fs.unlinkSync(file.path); };
+  const partial = ["true", "1"].includes(String(req.body?.partial ?? "").toLowerCase());
+  const slots = await DocumentSlots.listSlots(db, parentOrderId);
+  const chosen = new Map();
+  for (const file of req.files || []) {
+    let slot;
+    try { slot = DocumentSlots.slotForField(slots, file.fieldname); } catch (error) {
+      cleanup();
+      return res.status(error.status || 409).json({ success: false, code: error.code, message: error.message, document_key: error.document_key });
+    }
+    if (!slot) continue; // unknown field: ignored, as before
+    if (chosen.has(slot.id)) { cleanup(); return res.status(400).json({ success: false, message: `Upload one file for ${slot.document_name}.`, slot_ref: slot.slot_ref }); }
+    if (!slot.items.some((item) => !["completed", "cancelled"].includes(item.status))) {
+      cleanup();
+      return res.status(409).json({ success: false, code: "DOCUMENT_SLOT_CLOSED", message: `${slot.document_name} is no longer needed for this order.`, slot_ref: slot.slot_ref });
+    }
+    const details = documentDetails(req.body, slot, file.fieldname);
+    if (details.error) { cleanup(); return res.status(400).json({ success: false, message: details.error, document_key: slot.document_key, slot_ref: slot.slot_ref }); }
+    chosen.set(slot.id, { slot, file, details });
+  }
+  const describe = (slot) => ({ slot_ref: slot.slot_ref, document_key: slot.document_key, document_name: slot.document_name, applicant: slot.applicant });
+  const missing = slots.filter((slot) => slot.requirement === "mandatory" && !chosen.has(slot.id) && !DocumentSlots.usable(slot)
+    && slot.items.some((item) => !["completed", "cancelled"].includes(item.status)));
+  if (missing.length && !partial) { cleanup(); return res.status(400).json({ success: false, message: "Please upload all required documents", missing_documents: missing.map(describe) }); }
+
+  const saved = [];
+  for (const { slot, file } of chosen.values()) {
+    const r2Path = `private/service-order-documents/${parentOrderId}/${slot.slot_ref}_${Date.now()}${path.extname(file.originalname)}`;
+    await uploadToR2(fs.readFileSync(file.path), r2Path, file.mimetype);
+    if (fs.existsSync(file.path)) fs.unlinkSync(file.path);
+    saved.push({ slot, r2Path });
+  }
+  cleanup();
+
+  const conn = await db.getConnection();
+  let moved;
+  try {
+    await conn.beginTransaction();
+    for (const { slot, r2Path } of saved) {
+      const { details } = chosen.get(slot.id);
+      await conn.execute(`UPDATE service_order_document_slots SET file_path=?, uploaded=1, uploaded_at=NOW(), document_number=?, expiry_date=?,
+        verification_status='pending', verified_by=NULL, verified_at=NULL, rejection_reason=NULL WHERE id=?`, [r2Path, details.number, details.expiry, slot.id]);
+    }
+    moved = await DocumentSlots.refreshItemStatuses(conn, parentOrderId);
+    if (saved.length || moved.uploaded.length) {
+      await conn.execute("INSERT INTO service_order_events (parent_order_id,event_type,actor_type,actor_id,metadata) VALUES (?,?,'customer',?,?)",
+        [parentOrderId, missing.length ? "documents_saved" : "documents_submitted", userId, JSON.stringify({ slots: saved.map(({ slot }) => slot.slot_ref), service_orders: moved.uploaded })]);
+    }
+    await conn.commit();
+  } catch (error) {
+    await conn.rollback().catch(() => {});
+    throw error;
+  } finally {
+    conn.release();
+  }
+
+  const [orders] = await db.execute("SELECT status FROM service_orders WHERE parent_order_id = ? AND user_id = ?", [parentOrderId, userId]);
+  const allUploaded = orders.every((order) => order.status !== "documents_pending");
+  if (saved.length || moved.uploaded.length) {
+    notifyUser({
+      userId, module: "service", type: "service_documents_submitted",
+      title: missing.length ? "Documents saved" : "Documents submitted",
+      message: missing.length ? "Your documents were saved. Upload the remaining required documents to start your service." : "Your service documents were submitted successfully.",
+      icon: "file-check", reference_type: "service_order", reference_id: parentOrderId, action_url: `/service-orders/${parentOrderId}`,
+      idempotency_key: `${userId}:service:service_documents_submitted:${parentOrderId}:${saved.map(({ slot }) => slot.slot_ref).sort().join(",")}:${Date.now() - (Date.now() % 60000)}`,
+    }, "service documents submitted notification");
+    if (moved.uploaded.length) runNonBlocking(() => sendServiceParentStatusEmail(parentOrderId, "documents_uploaded"), "service documents uploaded email");
+  }
+  return res.json({
+    success: true,
+    message: missing.length ? "Documents saved. Upload the remaining required documents to start your service." : "Documents submitted successfully",
+    data: {
+      status: allUploaded ? "documents_uploaded" : "documents_pending",
+      saved_documents: [...new Set(saved.map(({ slot }) => slot.document_key))],
+      saved_slots: saved.map(({ slot }) => slot.slot_ref),
+      missing_documents: missing.map(describe),
+    },
+  });
+}
+
+// After verified payment: booking references, order status and what the customer does next.
+async function paidOrderNextAction(parentOrderId, userId) {
+  const [orders] = await db.execute(
+    "SELECT order_ref, status, payment_status FROM service_orders WHERE parent_order_id = ? AND user_id = ? ORDER BY id",
+    [parentOrderId, userId],
+  );
+  // Multi-applicant orders count upload slots (one per applicant and document).
+  const documents = (await DocumentSlots.slotMode(db, parentOrderId))
+    ? await DocumentSlots.listSlots(db, parentOrderId)
+    : (await requirementsForParent(db, parentOrderId, { userId })).documents;
+  const mandatory = documents.filter((doc) => doc.requirement === "mandatory");
+  // Items can differ (one needs documents, another not): any pending item means upload.
+  const status = orders.find((order) => order.status === "documents_pending")?.status || orders[0]?.status || null;
+  return {
+    booking_references: orders.map((order) => order.order_ref).filter(Boolean),
+    status,
+    // upload_documents: mandatory documents outstanding (status documents_pending)
+    // upload_optional_documents_or_track: only optional documents exist
+    // track_service: nothing to upload
+    next_action: status === "documents_pending" ? "upload_documents" : documents.length ? "upload_optional_documents_or_track" : "track_service",
+    documents_required: mandatory.length,
+    documents_optional: documents.length - mandatory.length,
+  };
+}
+
+/**
+ * Booking journey details for the manager order view: applicant, answers (with field
+ * labels from the frozen form), document requirements with verification, timeline and
+ * assignee. Shown only through the authenticated, scoped admin order endpoint.
+ */
+async function managerBookingView(parentOrderId) {
+  if (!(await bookingSchemaReady(db))) return { available: false };
+  const parse = (value) => { if (value == null || typeof value === "object") return value; try { return JSON.parse(value); } catch { return null; } };
+  const [rows] = await db.execute(
+    `SELECT so.id AS service_order_id, so.order_ref, so.status, so.assigned_to, u.name AS assigned_to_name, s.name AS service_name, v.title AS variant_title,
+            bd.booking_ref, bd.form_version_no, bd.form_snapshot, bd.applicant_type, bd.applicant_json, bd.answers_json, bd.document_requirements, bd.created_at AS booked_at
+     FROM service_orders so JOIN services s ON s.id = so.service_id LEFT JOIN service_variants v ON v.id = so.variant_id
+     LEFT JOIN service_order_booking_details bd ON bd.service_order_id = so.id LEFT JOIN eusers u ON u.user_id = so.assigned_to
+     WHERE so.parent_order_id = ? ORDER BY so.id`,
+    [parentOrderId],
+  );
+  const items = rows.map((row) => {
+    const fields = parse(row.form_snapshot) || [];
+    const answers = parse(row.answers_json) || {};
+    const label = (field, value) => {
+      if (Array.isArray(value)) return value.map((item) => field.options?.find((option) => option.value === item)?.label || item).join(", ");
+      if (typeof value === "boolean") return value ? "Yes" : "No";
+      return field.options?.find((option) => option.value === String(value))?.label || String(value);
+    };
+    return {
+      service_order_id: row.service_order_id, order_ref: row.order_ref, status: row.status, service_name: row.service_name, variant_title: row.variant_title,
+      assigned_to: row.assigned_to ? { user_id: row.assigned_to, name: row.assigned_to_name } : null,
+      has_booking_details: Boolean(row.booking_ref), booking_ref: row.booking_ref, form_version: row.form_version_no, booked_at: row.booked_at,
+      applicant: parse(row.applicant_json),
+      answers: fields.filter((field) => answers[field.key] !== undefined).map((field) => ({ key: field.key, label: field.label, value: answers[field.key], display: label(field, answers[field.key]) })),
+      document_requirements: parse(row.document_requirements),
+    };
+  });
+  const [events] = await db.execute(
+    `SELECT e.id, e.service_order_id, e.event_type, e.actor_type, e.note, e.metadata, e.created_at, u.name AS actor_name
+     FROM service_order_events e LEFT JOIN eusers u ON u.user_id = e.actor_id AND e.actor_type = 'manager'
+     WHERE e.parent_order_id = ? ORDER BY e.created_at, e.id`,
+    [parentOrderId],
+  );
+  const timeline = events.map((row) => ({ ...row, metadata: parse(row.metadata) }));
+  if (await DocumentSlots.slotMode(db, parentOrderId)) {
+    // One row per applicant slot; verify/reject with document_ref = slot_ref.
+    const slots = await DocumentSlots.listSlots(db, parentOrderId);
+    const [verifiers] = await db.execute(
+      "SELECT s.id, u.name FROM service_order_document_slots s JOIN eusers u ON u.user_id = s.verified_by WHERE s.parent_order_id = ?", [parentOrderId]);
+    const verifiedBy = new Map(verifiers.map((row) => [Number(row.id), row.name]));
+    const [refs] = await db.execute("SELECT service_order_id, applicant_ref FROM service_order_booking_details WHERE parent_order_id = ?", [parentOrderId]);
+    const refByOrder = new Map(refs.map((row) => [Number(row.service_order_id), row.applicant_ref]));
+    return {
+      available: true,
+      document_mode: "applicant_slots",
+      items: items.map((item) => ({ ...item, applicant_ref: refByOrder.get(Number(item.service_order_id)) || null })),
+      documents: slots.map((slot) => ({
+        document_ref: slot.slot_ref, slot_ref: slot.slot_ref, document_key: slot.document_key, document_name: slot.document_name,
+        requirement: slot.requirement, subject: slot.subject, applicant: slot.applicant,
+        for_services: [...new Set(slot.items.map((link) => link.service_name))],
+        service_orders: slot.items.map((link) => ({ service_order_id: link.service_order_id, order_ref: link.order_ref, status: link.status, requirement: link.requirement })),
+        uploaded: Boolean(slot.uploaded), uploaded_at: slot.uploaded_at || null,
+        verification_status: slot.uploaded ? slot.verification_status : null, rejection_reason: slot.rejection_reason || null,
+        verified_at: slot.verified_at || null, verified_by: verifiedBy.get(Number(slot.id)) || null,
+      })),
+      timeline,
+    };
+  }
+  const { documents } = await requirementsForParent(db, parentOrderId);
+  const [uploads] = await db.execute(
+    `SELECT pod.document_key, pod.uploaded, pod.uploaded_at, pod.verification_status, pod.rejection_reason, pod.verified_at, u.name AS verified_by_name
+     FROM parent_order_documents pod LEFT JOIN eusers u ON u.user_id = pod.verified_by WHERE pod.parent_order_id = ?`,
+    [parentOrderId],
+  );
+  const byKey = new Map(uploads.map((row) => [row.document_key, row]));
+  return {
+    available: true,
+    document_mode: "legacy",
+    items,
+    documents: documents.map((doc) => {
+      const upload = byKey.get(doc.document_key) || {};
+      return {
+        document_ref: doc.document_key, document_key: doc.document_key, document_name: doc.document_name, requirement: doc.requirement, for_services: doc.services,
+        uploaded: Boolean(upload.uploaded), uploaded_at: upload.uploaded_at || null,
+        verification_status: upload.uploaded ? upload.verification_status : null, rejection_reason: upload.rejection_reason || null,
+        verified_at: upload.verified_at || null, verified_by: upload.verified_by_name || null,
+      };
+    }),
+    timeline,
+  };
 }
 
 async function orderPricingBreakdown(parentOrderId) {

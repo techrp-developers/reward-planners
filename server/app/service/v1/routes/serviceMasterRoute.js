@@ -10,6 +10,8 @@ const { PRICING_COLUMNS, INFO_COLUMNS } = require('../utils/serviceMasterSheet')
 const { createServiceMasterModel } = require('../models/serviceMasterModel');
 
 const master = createServiceMasterModel(db);
+const booking = require('../models/serviceBookingModel').createServiceBookingModel(db);
+const documents = require('../models/serviceDocumentVersionModel').createDocumentVersionModel(db);
 const router = express.Router();
 const handle = fn => async (req, res, next) => { try { await fn(req, res); } catch (error) { next(error); } };
 const SHEET_TYPES = ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel', 'text/csv', 'application/csv', 'text/plain', 'application/octet-stream'];
@@ -33,6 +35,28 @@ router.post('/services/:id/unpublish', handle(async (req, res) => ok(res, await 
 router.post('/services/:id/archive', handle(async (req, res) => ok(res, await master.setPublication(P.id(req.params.id), 'archived', req.body, req.user.user_id))));
 router.post('/services/:id/discard-staged', handle(async (req, res) => ok(res, await master.discardStaging(P.id(req.params.id), req.body, req.user.user_id))));
 router.get('/pricing-history', handle(async (req, res) => ok(res, await master.pricingHistory(req.query))));
+
+// Booking Form Configuration (paid bookings; enquiry forms are separate). Draft -> publish.
+router.get('/services/:id/booking-form', handle(async (req, res) => ok(res, await booking.getFormConfig(P.id(req.params.id)))));
+router.put('/services/:id/booking-form/draft', handle(async (req, res) => ok(res, await booking.saveFormDraft(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.post('/services/:id/booking-form/publish', handle(async (req, res) => ok(res, await booking.publishForm(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.post('/services/:id/booking-form/discard', handle(async (req, res) => ok(res, await booking.discardFormDraft(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.get('/services/:id/booking-form/versions', handle(async (req, res) => ok(res, await booking.formVersions(P.id(req.params.id)))));
+router.post('/services/:id/booking-form/versions/:versionId/restore', handle(async (req, res) => ok(res, await booking.restoreFormVersion(P.id(req.params.id), P.id(req.params.versionId), req.body || {}, req.user.user_id))));
+// Document configuration: Draft -> Preview -> Approval -> Publish -> History -> Rollback (20261204_01/02).
+// Publishing affects future bookings only; existing orders keep their frozen requirements.
+router.get('/services/:id/documents', handle(async (req, res) => ok(res, await documents.getConfig(P.id(req.params.id)))));
+router.put('/services/:id/documents/draft', handle(async (req, res) => ok(res, await documents.saveDraft(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.post('/services/:id/documents/preview', handle(async (req, res) => ok(res, await documents.preview(P.id(req.params.id), req.body || {}))));
+router.post('/services/:id/documents/submit', handle(async (req, res) => ok(res, await documents.submit(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.post('/services/:id/documents/approve', handle(async (req, res) => ok(res, await documents.approve(P.id(req.params.id), req.body || {}, req.user.user_id, req.user.role))));
+router.post('/services/:id/documents/send-back', handle(async (req, res) => ok(res, await documents.reject(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.post('/services/:id/documents/publish', handle(async (req, res) => ok(res, await documents.publish(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.post('/services/:id/documents/discard', handle(async (req, res) => ok(res, await documents.discard(P.id(req.params.id), req.body || {}, req.user.user_id))));
+router.get('/services/:id/documents/versions', handle(async (req, res) => ok(res, await documents.versions(P.id(req.params.id)))));
+router.post('/services/:id/documents/versions/:versionId/rollback', handle(async (req, res) => ok(res, await documents.rollback(P.id(req.params.id), P.id(req.params.versionId), req.body || {}, req.user.user_id))));
+// Superseded by the workflow above once 20261204_01/02 is installed (returns 409 DOCUMENT_PUBLICATION_REQUIRED).
+router.patch('/documents/:id/booking-rules', handle(async (req, res) => ok(res, await booking.updateDocumentRules(P.id(req.params.id), req.body || {}, req.user.user_id))));
 
 router.get('/import/template', handle(async (_req, res) => {
   const workbook = XLSX.utils.book_new();

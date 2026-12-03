@@ -16,7 +16,7 @@ Recommended migration: if `layout` is present and `layout.schema_version === 1`,
 | Purpose | Request | Auth |
 |---|---|---|
 | Home (legacy `data` + new `layout`) | `GET {API_BASE}/service/home` (`/v1/service/home`; production prefix `/api/crm/v1/service/home`) | None. Same as today; the response is identical for every customer. |
-| See All for a section | `GET {API_BASE}/service/home/sections/:sectionKey` → `{ success, data: section }` with every eligible item (no visible-items cap) | None |
+| See All for a section | `GET {API_BASE}/service/home/sections/:sectionKey` → `{ success, data: section }` with every eligible item (no visible-items cap). `404` when the section is switched off, outside its schedule, empty, or the layout is disabled. | None |
 | CMS placements (unchanged) | `GET /content/resolved/service` | Unchanged |
 
 Responses send `Cache-Control: public, max-age=60`; the server also caches for 60 seconds and clears the cache when a manager publishes.
@@ -162,11 +162,20 @@ Every item's `navigation` has already been checked: it never points to a draft, 
   - sections a manager switches off (Exclusive Offers in this layout) are absent from `data`, so the current `ExclusiveOffers` component renders nothing, which it already handles.
 - **Promotions:** CMS content isn't audience-specific, so the public response is shared and cached. If personalised CMS targeting is added later, it'll come from a separate authenticated endpoint.
 
-## 10. Real responses (local development API, layout version 24)
+## 10. Real responses (local development API)
 
-Full responses: [get-service-home.json](service-home-examples/get-service-home.json), [See All: quick_services](service-home-examples/get-see-all-quick_services.json), [See All: popular_services](service-home-examples/get-see-all-popular_services.json).
+The full responses were refreshed on 2026-12-02 at 17:47, from local layout version 27:
+- [get-service-home.json](service-home-examples/get-service-home.json) is the current response. Most Booked isn't in it because a manager scheduled that section for 16:28–17:28 in version 25 and the window has closed.
+- [See All: quick_services](service-home-examples/get-see-all-quick_services.json).
+- [See All: popular_services](service-home-examples/get-see-all-popular_services.json) and [uat-temporary-promotions-v26.json](service-home-examples/uat-temporary-promotions-v26.json) come from the temporary local UAT layout. That layout had every promotional placement switched on, including CMS `promotional_banner` and `offers_banner` content.
 
-`layout` trimmed to one item per section:
+Changes since the second handoff:
+- **Kill switch:** `SERVICE_HOME_DYNAMIC_LAYOUT=false` on the server returns `{ success, data }` with no `layout` key, and See All returns `404`. The app must already fall back to the hard-coded screen when `layout` is missing (§1).
+- **See All:** returns `404` for a section that's off, outside its schedule or empty. Hide the See All link if that happens.
+- **Enquiry-only services** always have `cta_label: "Enquire Now"`, whatever CTA a manager typed.
+- **Draft or archived services** now return `404` from `/service/details/:id` and `/service/find/:id`. They're also left out of `/service/all-services`, `/service/by-category/:id`, `/service/search/suggestions`, top picks, related and value-added results, service campaign lists and CMS service lists. The cart and checkout refuse them. Handle a `404` on details as "service unavailable", for example from an old deep link.
+
+`layout` trimmed to one item per section (version 24; the item shapes haven't changed):
 
 ```json
 {

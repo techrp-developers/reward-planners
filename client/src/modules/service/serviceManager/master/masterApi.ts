@@ -73,3 +73,64 @@ export async function downloadFile(path: string, fileName: string) {
 }
 export const modeLabel: Record<PricingMode, string> = { legacy: 'Legacy (GST incl.)', fixed_price: 'Fixed + GST', enquiry_only: 'Enquiry only' };
 export const feeLabel = (type?: FeeType, amount?: string | null) => type === 'fixed' ? amount ?? '—' : type === 'at_actual' ? 'At actual' : type === 'enquiry' ? 'On enquiry' : type === 'none' ? 'Nil' : '—';
+
+// ---------------------------------------------------------------- Booking Form Configuration
+export type BookingInputType = 'text' | 'number' | 'email' | 'mobile' | 'date' | 'dropdown' | 'radio' | 'checkbox' | 'textarea';
+export interface BookingRule { field: string; op: 'equals' | 'not_equals' | 'in' | 'not_in' | 'filled' | 'empty'; value?: string | string[] }
+export interface BookingField {
+  key: string; label: string; input_type: BookingInputType; placeholder: string | null; help_text: string | null;
+  options: { value: string; label: string }[] | null; is_required: boolean; visible_when: BookingRule | null; required_when: BookingRule | null;
+  validation: Record<string, string | number>; prefill: 'name' | 'mobile' | 'email' | null; variant_ids: number[] | null; sort_order: number; is_active: boolean;
+}
+export interface BookingDefinition { fields: BookingField[]; settings: { address_requirement: 'billing' | 'service_location'; allow_someone_else: boolean } }
+export interface BookingFormVersion { id: number; version_no: number | null; state: string; definition: BookingDefinition; note: string | null; updated_at: string; published_at: string | null; token: string }
+export interface BookingDocument {
+  id: number; document_name: string; document_key: string; requirement_type: string; is_mandatory: number; condition_note: string | null;
+  condition_rule: BookingRule | null; applies_to_variant_ids: number[] | null; instructions: string | null; is_expirable: number; requires_document_number: number; number_label: string | null;
+}
+export interface BookingFormConfig {
+  service: { id: number; name: string; pricing_mode: PricingMode; publication_status: Publication };
+  variants: { id: number; title: string; variant_name: string; variant_code: string | null; status: number; pricing_mode: PricingMode | null }[];
+  input_types: BookingInputType[]; rule_ops: BookingRule['op'][]; formats: string[]; prefill: ('name' | 'mobile' | 'email')[]; address_requirements: string[];
+  published: BookingFormVersion | null; draft: BookingFormVersion | null; documents: BookingDocument[]; orders_with_snapshot: number; enquiry_only: boolean;
+}
+const bookingForm = (id: number) => `${masterApi}/services/${id}/booking-form`;
+export const getBookingForm = async (id: number) => (await api.get<{ data: BookingFormConfig }>(bookingForm(id))).data.data;
+export const saveBookingFormDraft = async (id: number, body: { definition: BookingDefinition; token?: string }) => (await api.put<{ data: { draft: BookingFormVersion; warnings: string[] } }>(`${bookingForm(id)}/draft`, body)).data.data;
+export const bookingFormAction = async (id: number, action: 'publish' | 'discard', body: { reason?: string; token?: string }) => (await api.post<{ data: { version_no?: number; warnings?: string[]; discarded?: boolean } }>(`${bookingForm(id)}/${action}`, body)).data.data;
+export const bookingFormVersions = async (id: number) => (await api.get<{ data: { id: number; version_no: number; state: string; note: string | null; published_at: string | null; updated_at: string; published_by_name: string | null }[] }>(`${bookingForm(id)}/versions`)).data.data;
+export const restoreBookingForm = async (id: number, versionId: number, reason: string) => (await api.post(`${bookingForm(id)}/versions/${versionId}/restore`, { reason })).data.data;
+
+// ---------------------------------------------------------------- Document configuration (Draft -> Approval -> Publish)
+export interface DocumentDefinitionItem {
+  document_key: string; document_name: string; document_type: string | null; subject: 'applicant' | 'order';
+  requirement_type: 'mandatory' | 'optional' | 'conditional'; condition_rule: BookingRule | null; condition_note: string | null;
+  applies_to_variant_ids: number[] | null; instructions: string | null; requires_document_number: boolean; number_label: string | null;
+  is_expirable: boolean; sort_order: number;
+}
+export interface DocumentVersion {
+  id: number; version_no: number | null; state: string; review_state: 'editing' | 'submitted' | 'approved'; source: string | null; note: string | null;
+  definition: { documents: DocumentDefinitionItem[] }; updated_by_name: string | null; submitted_by: number | null; submitted_by_name: string | null; submitted_at: string | null;
+  approved_by_name: string | null; approved_at: string | null; published_by_name: string | null; published_at: string | null; updated_at: string; token: string;
+}
+export interface DocumentConfig {
+  service: { id: number; name: string; publication_status: Publication };
+  variants: { id: number; title: string; variant_code: string | null; status: number }[];
+  condition_fields: { key: string; label: string; input_type: string; options: { value: string; label: string }[] | null }[];
+  rule_ops: BookingRule['op'][];
+  live: { version_no: number | null; documents: DocumentDefinitionItem[] };
+  draft: (DocumentVersion & { validation: { errors: string[]; warnings: string[] } }) | null;
+  orders_with_frozen_requirements: number; orders_to_freeze_on_publish: number;
+}
+export interface DocumentPreview {
+  source: 'draft' | 'live'; variant_id: number | null;
+  documents: { document_key: string; document_name: string; requirement: string; requirement_type: string; condition_note: string | null; instructions: string | null; requires_document_number: boolean; number_label: string | null; is_expirable: boolean; subject: string }[];
+  excluded: { document_key: string; document_name: string; reason: string }[];
+}
+const documentsPath = (id: number) => `${masterApi}/services/${id}/documents`;
+export const getDocumentConfig = async (id: number) => (await api.get<{ data: DocumentConfig }>(documentsPath(id))).data.data;
+export const saveDocumentDraft = async (id: number, body: { definition: { documents: DocumentDefinitionItem[] }; token?: string }) => (await api.put<{ data: { draft: DocumentVersion; warnings: string[] } }>(`${documentsPath(id)}/draft`, body)).data.data;
+export const documentAction = async (id: number, action: 'submit' | 'approve' | 'send-back' | 'publish' | 'discard', body: { token?: string; note?: string; reason?: string }) => (await api.post<{ data: Record<string, unknown> }>(`${documentsPath(id)}/${action}`, body)).data.data;
+export const previewDocuments = async (id: number, body: { source: 'draft' | 'live'; variant_id: number | null; answers: Record<string, unknown> }) => (await api.post<{ data: DocumentPreview }>(`${documentsPath(id)}/preview`, body)).data.data;
+export const documentVersions = async (id: number) => (await api.get<{ data: (DocumentVersion & { documents: number })[] }>(`${documentsPath(id)}/versions`)).data.data;
+export const rollbackDocuments = async (id: number, versionId: number, body: { reason: string; use?: 'definition' | 'before_publish' }) => (await api.post(`${documentsPath(id)}/versions/${versionId}/rollback`, body)).data.data;

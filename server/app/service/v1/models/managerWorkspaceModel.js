@@ -202,6 +202,7 @@ function createWorkspaceModel(db) {
     return {service,rows};
   }
   async function saveDocument(serviceId,documentId,body,actor) {
+    await require('./serviceDocumentVersionModel').assertNoDirectDocumentWrites(db);
     return transaction(async conn=>{
       const service=await record(conn,'services',serviceId);
       if(service.service_scope!=='in_house')throw P.invalid('Classify this service before configuring documents.',409);

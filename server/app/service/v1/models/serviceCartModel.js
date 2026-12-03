@@ -7,6 +7,7 @@ const {
   splitBundleOffer,
 } = require("../utils/serviceOffers");
 const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
+const { activeDocumentsSql } = require("../utils/serviceReadinessSchema");
 
 // helper function
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
@@ -122,7 +123,7 @@ class ServiceCartModel {
       LEFT JOIN service_bundle_items bi ON bi.bundle_id = ci.bundle_id
         AND bi.service_id = ci.service_id
         AND bi.variant_id = ci.variant_id
-      LEFT JOIN service_documents sd ON sd.service_id = s.id
+      LEFT JOIN service_documents sd ON sd.service_id = s.id${await activeDocumentsSql(conn, "sd")}
 
       WHERE ci.cart_id = ?
       ${conn!==db?'FOR UPDATE':''}

@@ -1,4 +1,5 @@
 import ServiceStatusSelect from "./ServiceStatusSelect";
+import ServiceOrderBookingPanel, { type BookingView } from "./ServiceOrderBookingPanel";
 import OfferTag, { type OrderOffer } from "../components/OfferTag";
 import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -69,6 +70,7 @@ interface ServiceOrderDetails {
   documents: OrderDocument[];
   total_amount: number;
   pricing_breakdown?: OrderPricingLine[];
+  booking?: BookingView;
 }
 
 /** Order-time snapshot of a GST-priced line (amounts are decimal strings). */
@@ -122,6 +124,7 @@ const getParentStatus = (items: ServiceItem[], bundles: Bundle[]) => {
   if (statuses.some((status) => status === "in_progress")) return "in_progress";
   if (statuses.some((status) => status === "documents_uploaded")) return "documents_uploaded";
   if (statuses.some((status) => status === "documents_pending")) return "documents_pending";
+  if (statuses.some((status) => status === "payment_done")) return "payment_done";
   return "pending_payment";
 };
 
@@ -485,6 +488,9 @@ const ServiceOrderView: React.FC = () => {
         )}
       </div>
 
+      {/* BOOKING DETAILS, VERIFICATION, ASSIGNMENT, TIMELINE */}
+      <ServiceOrderBookingPanel parentOrderId={data.parent_order_id} booking={data.booking} onChanged={() => void fetchOrder()} />
+
       {/* SERVICE ITEMS */}
       <div className="mb-5 rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
         <h3 className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-5">
@@ -558,7 +564,7 @@ const ServiceOrderView: React.FC = () => {
                       <span className={getStatusBadge(item.status)}>
                         {item.status.replaceAll("_", " ")}
                       </span>
-                      <ServiceStatusSelect value={item.status} options={user?.role === 'service_manager' ? item.status === 'documents_uploaded' ? ['in_progress'] : item.status === 'in_progress' ? ['completed'] : [] : STATUS_OPTIONS}
+                      <ServiceStatusSelect value={item.status} options={user?.role === 'service_manager' ? ['documents_uploaded', 'payment_done'].includes(item.status) ? ['in_progress'] : item.status === 'in_progress' ? ['completed'] : [] : STATUS_OPTIONS}
                         busy={updatingStatus} disabled={item.status === "completed" || item.status === "cancelled"}
                         label={`Change status for ${item.service_name}`}
                         onChange={status => void updateServiceStatus(item.id, status)} />
