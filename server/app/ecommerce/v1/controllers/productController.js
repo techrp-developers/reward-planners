@@ -1,3 +1,4 @@
+const { discoverySeed } = require("../utils/productDiscovery");
 const ProductModel = require("../models/productModel");
 const RewardModel = require("../../../../models/rewardModel");
 const db = require("../../../../config/database");
@@ -32,20 +33,6 @@ function nonNegativeInt(value, fallback = 0, max = 10000) {
 
 function getProductId(product) {
   return Number(product.product_id || product.id);
-}
-
-function shuffleProducts(products) {
-  const shuffled = [...products];
-
-  for (let index = shuffled.length - 1; index > 0; index -= 1) {
-    const randomIndex = Math.floor(Math.random() * (index + 1));
-    [shuffled[index], shuffled[randomIndex]] = [
-      shuffled[randomIndex],
-      shuffled[index],
-    ];
-  }
-
-  return shuffled;
 }
 
 async function addWishlistStatus(products, userId) {
@@ -1098,6 +1085,7 @@ class ProductController {
       // const userId = 1;
       const limit = positiveInt(req.query.limit, 10, 50);
       const offset = nonNegativeInt(req.query.offset);
+      const seed = discoverySeed(req.query.seed);
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
       if (!userId) {
@@ -1112,6 +1100,7 @@ class ProductController {
         limit,
         offset,
         search,
+        seed,
       );
 
       await addWishlistStatus(products, userId);
@@ -1120,7 +1109,8 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        seed,
+        products,
       });
     } catch (error) {
       console.error("Recommendation error:", error);
@@ -1136,9 +1126,10 @@ class ProductController {
     try {
       const limit = positiveInt(req.query.limit, 10, 50);
       const offset = nonNegativeInt(req.query.offset);
+      const seed = discoverySeed(req.query.seed);
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
-      const products = await ProductModel.getNewArrivals(limit, offset, search);
+      const products = await ProductModel.getNewArrivals(limit, offset, search, seed);
 
       await addWishlistStatus(products, req.user?.user_id);
 
@@ -1146,7 +1137,8 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        seed,
+        products,
       });
     } catch (error) {
       console.error("New arrivals error:", error);
@@ -1183,7 +1175,7 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        products,
       });
     } catch (error) {
       console.error("Customers also bought error:", error);
@@ -1214,7 +1206,7 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        products,
       });
     } catch (error) {
       console.error("Trending products error:", error);
@@ -1242,7 +1234,7 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        products,
       });
     } catch (error) {
       console.error("Best sellers error:", error);
@@ -1275,7 +1267,7 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        products,
       });
     } catch (error) {
       console.error("Most viewed products error:", error);
@@ -1302,7 +1294,7 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        products,
       });
     } catch (error) {
       console.error("Top rated products error:", error);
@@ -1417,6 +1409,7 @@ class ProductController {
       const productId = Number(req.params.productId);
       const limit = positiveInt(req.query.limit, 10, 50);
       const offset = nonNegativeInt(req.query.offset);
+      const seed = discoverySeed(req.query.seed);
 
       if (!productId) {
         return res.status(400).json({
@@ -1427,6 +1420,7 @@ class ProductController {
 
       const products = await ProductModel.getSimilarProducts({
         productId,
+        seed,
         limit,
         offset,
       });
@@ -1437,7 +1431,8 @@ class ProductController {
         success: true,
         total: products.length,
         hasMore: products.length === limit,
-        products: shuffleProducts(products),
+        seed,
+        products,
       });
     } catch (error) {
       console.error("Get similar products error:", error);

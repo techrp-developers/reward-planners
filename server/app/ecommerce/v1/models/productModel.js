@@ -1,3 +1,4 @@
+const { discoveryOrder } = require("../utils/productDiscovery");
 const db = require("../../../../config/database");
 const RewardModel = require("../../../../models/rewardModel");
 const fs = require("fs");
@@ -1724,7 +1725,7 @@ class ProductModel {
     });
   }
 
-  async getSimilarProducts({ productId, limit = 10, offset = 0 }) {
+  async getSimilarProducts({ productId, limit = 10, offset = 0, seed }) {
     try {
       /* -------------------------------
        1 Get category hierarchy
@@ -1831,7 +1832,7 @@ class ProductModel {
         )
 
       GROUP BY p.product_id
-      ORDER BY p.created_at DESC
+      ORDER BY ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
     `;
 
@@ -1945,7 +1946,7 @@ class ProductModel {
   }
 
   // Get User Recommendations
-  async getUserRecommendations(userId, limit = 10, offset = 0, search = '') {
+  async getUserRecommendations(userId, limit = 10, offset = 0, search = '', seed) {
     try {
       const query = `
       SELECT 
@@ -2044,7 +2045,7 @@ class ProductModel {
 
       GROUP BY p.product_id
       HAVING total_score > 0
-      ORDER BY total_score DESC
+      ORDER BY total_score DESC, ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
       `;
 
@@ -2156,7 +2157,7 @@ class ProductModel {
   }
 
   // New Arrivals
-  async getNewArrivals(limit = 10, offset = 0, search = '') {
+  async getNewArrivals(limit = 10, offset = 0, search = '', seed) {
     try {
       const query = `
       SELECT
@@ -2235,7 +2236,10 @@ class ProductModel {
         AND (ssc.sub_subcategory_id IS NULL OR ssc.status = 1)
         AND (? = '' OR p.product_name LIKE CONCAT('%', ?, '%'))
 
-      ORDER BY p.created_at DESC, p.product_id DESC
+        AND p.created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY)
+        AND p.created_at <= UTC_TIMESTAMP()
+
+      ORDER BY ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
     `;
 
@@ -2418,7 +2422,7 @@ class ProductModel {
         AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
 
       GROUP BY p.product_id
-      ORDER BY frequency DESC
+      ORDER BY frequency DESC, p.product_id ASC
       LIMIT ? OFFSET ?
     `;
 
@@ -2596,7 +2600,7 @@ class ProductModel {
         AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
 
       GROUP BY p.product_id
-      ORDER BY total_sold DESC
+      ORDER BY total_sold DESC, p.product_id ASC
       LIMIT ? OFFSET ?
     `;
 
