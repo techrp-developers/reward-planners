@@ -5,6 +5,7 @@
   "main": "app.js",
   "scripts": {
     "migrate:store-sections": "node scripts/migrate-store-sections.js",
+    "migrate:section-content": "node scripts/migrate-section-content.js",
     "test:store-sections": "node --test tests/storeSections.test.js tests/vendorProductSections.test.js",
     "test:service-api-contract": "node --test tests/serviceManagerApiContract.test.js tests/serviceRouteMount.test.js app/service/v1/tests/managerRoute.test.js",
     "migrate:celebrations": "node scripts/migrate-celebrations.js",

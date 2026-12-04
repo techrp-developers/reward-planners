@@ -4,6 +4,7 @@ const ProductController = require("../controllers/productController");
 const optionalAuth = require("../../../common/middlewares/optionalAuth");
 const { sectionSlug } = require("../../../../utils/storeSections");
 router.get("/sections", require("../../../../controllers/storeSectionController").list);
+router.get("/sections/:slug/content", require("../../../../controllers/storeSectionController").resolvedContent);
 // Reject malformed filters before existing controllers turn errors into 500s.
 router.use((req, res, next) => {
   if (req.query.section === undefined) return next();

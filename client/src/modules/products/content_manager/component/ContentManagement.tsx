@@ -14,8 +14,9 @@ import { isGradientConfig, isValidHexColor } from "../utils/cmsColor";
 import ContentForm from "./ContentForm";
 import ContentTable from "./ContentTable";
 import LivePreviewPanel from "./LivePreviewPanel";
+import StoreSectionsCms from "./StoreSectionsCms";
 
-type View = "table" | "form";
+type View = "table" | "form" | "sections";
 
 interface ApiErrorBody {
   message?: string;
@@ -236,6 +237,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
           <p className="mt-1 text-sm text-slate-500">Manage the navbar, promotional banner and offers banner shown on the {moduleLabel} home screen.</p>
         </div>
           <div className="flex w-fit gap-1 rounded-lg border border-gray-200 bg-white p-1">
+            {module === "product" && <button onClick={() => setView("sections")} className={`rounded-md px-3 py-2 text-sm font-medium ${view === "sections" ? "bg-[#852BAF] text-white" : "text-slate-600"}`}>Sections</button>}
             <button
               onClick={() => setView("table")}
               className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition ${view === "table" ? "bg-[#852BAF] text-white" : "text-slate-600 hover:bg-purple-50"}`}
@@ -251,7 +253,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
           </div>
       </header>
 
-      {view === "table" ? (
+      {view === "sections" && module === "product" ? <StoreSectionsCms /> : view === "table" ? (
         <ContentTable
           entries={entries}
           now={now}

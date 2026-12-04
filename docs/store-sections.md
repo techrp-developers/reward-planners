@@ -1,5 +1,29 @@
 # Store sections API
 
+## CMS section content
+
+Vendor Manager → Product content → Sections manages visibility, label, image URL,
+and display order. Select a section to arrange banners, product rows, and new-arrival
+rows. Blocks can be hidden, removed, or reordered; product rows support grid or
+carousel layouts and a 1–50 product count. Settings and content have separate save
+buttons, and each save publishes immediately. Hiding every section removes all
+section choices from the public list. Product assignments remain intact.
+
+Run `npm run migrate:section-content` from `server` after the base sections migration.
+Admin GET/PUT `/api/crm/store-sections/:sectionId/content` reads/writes `{blocks:[]}`.
+These endpoints use the existing admin/vendor-manager permissions.
+
+Mobile: first call `GET /v1/product/sections`, then
+`GET /v1/product/sections/men/content` (substitute the returned slug). The response
+contains `data.section_id`, `name`, `slug`, `image`, and ordered `blocks`.
+Each block has `id`, `type`, `title`, `visible`, and `layout`; banners include an
+HTTPS `image`, while product blocks include `limit` and `products_url`. Fetch
+that relative URL against the API host to load products, preserving its section
+filter when paginating. Hidden blocks are omitted. Hidden/unknown sections return
+404. A section without saved content defaults to a product grid; a saved empty
+array intentionally produces no content. The mobile UI must implement this block
+rendering contract; CMS changes alone cannot change a hardcoded mobile layout.
+
 Run `npm run migrate:store-sections` from `server` before using the new APIs.
 The repeatable migration creates separate section and assignment tables and seeds
 Men (`men`), Women (`women`), and Kids (`kids`). It does not classify existing products.

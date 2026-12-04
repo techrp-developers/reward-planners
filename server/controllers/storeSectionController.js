@@ -1,5 +1,12 @@
 const db = require("../config/database");
 const { sectionSlug } = require("../utils/storeSections");
+const { validateBlocks, mobileBlocks } = require("../utils/sectionContent");
+
+const defaultBlocks = [{ id: "products", type: "products", title: "Shop products", visible: true, layout: "grid", limit: 20 }];
+async function readBlocks(sectionId) {
+  const [[row]] = await db.execute("SELECT blocks FROM store_section_content WHERE section_id=?", [sectionId]);
+  return row ? JSON.parse(row.blocks) : defaultBlocks;
+}
 
 function badRequest(message, status = 400) {
   return Object.assign(new Error(message), { status });
@@ -28,6 +35,27 @@ exports.list = handler(async (req, res) => {
 exports.listAdmin = handler(async (req, res) => {
   const [data] = await db.execute("SELECT * FROM store_sections ORDER BY sort_order, section_id");
   res.json({ success: true, data });
+});
+
+exports.getContent = handler(async (req, res) => {
+  const sectionId = id(req.params.sectionId);
+  const [[section]] = await db.execute("SELECT section_id FROM store_sections WHERE section_id=?", [sectionId]);
+  if (!section) throw badRequest("Section not found", 404);
+  res.json({ success: true, data: { blocks: await readBlocks(sectionId) } });
+});
+exports.saveContent = handler(async (req, res) => {
+  const sectionId = id(req.params.sectionId);
+  const blocks = validateBlocks(req.body.blocks);
+  const [[section]] = await db.execute("SELECT section_id FROM store_sections WHERE section_id=?", [sectionId]);
+  if (!section) throw badRequest("Section not found", 404);
+  await db.execute("INSERT INTO store_section_content (section_id, blocks) VALUES (?, ?) ON DUPLICATE KEY UPDATE blocks=VALUES(blocks)", [sectionId, JSON.stringify(blocks)]);
+  res.json({ success: true, data: { blocks } });
+});
+exports.resolvedContent = handler(async (req, res) => {
+  const slug = sectionSlug(req.params.slug);
+  const [[section]] = await db.execute("SELECT section_id, name, slug, image FROM store_sections WHERE slug=? AND is_active=1", [slug]);
+  if (!section) throw badRequest("Section not found", 404);
+  res.json({ success: true, data: { ...section, blocks: mobileBlocks(await readBlocks(section.section_id), slug) } });
 });
 
 // PUT replaces section metadata. Deactivate instead of deleting assignments.
