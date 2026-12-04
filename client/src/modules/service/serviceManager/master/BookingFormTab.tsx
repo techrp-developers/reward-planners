@@ -11,7 +11,6 @@ const blankField = (index: number): BookingField => ({ key: '', label: '', input
 const OPTION_TYPES = ['dropdown', 'radio', 'checkbox'];
 const optionsText = (field: BookingField) => (field.options || []).map(option => option.value === option.label ? option.value : `${option.value}|${option.label}`).join('\n');
 const parseOptions = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean).map(line => { const [value, label] = line.split('|'); return { value: value.trim(), label: (label ?? value).trim() }; });
-const ruleText = (rule: BookingRule | null) => rule ? `${rule.field} ${rule.op.replace('_', ' ')}${rule.value == null ? '' : ` ${Array.isArray(rule.value) ? rule.value.join(', ') : rule.value}`}` : '';
 
 /**
  * Booking Form Configuration — the details collected after Book Now / Continue Booking for

@@ -3,8 +3,6 @@ const ServiceBundleModel = require("../models/serviceBundleModel");
 const ServiceFormModel = require("../models/serviceFormModel");
 const fs = require("fs");
 const path = require("path");
-const { UPLOAD_BASE } = require("../../../../config/path");
-const sharp = require("sharp");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
 const {

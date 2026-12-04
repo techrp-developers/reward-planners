@@ -12,6 +12,8 @@ dist
 !.env.*.example
 firebase-service-account*.json
 **/*-firebase-adminsdk-*.json
+/.backend-*.log
+/backup_*.sql
 
 # SRDV request/response logs (contain booking data)
 logs/

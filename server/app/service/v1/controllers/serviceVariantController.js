@@ -1,12 +1,7 @@
-const db = require("../../../../config/database");
 const fs = require("fs");
-const path = require("path");
 const ServiceVariantModel = require("../models/serviceVariantModel");
-const { UPLOAD_BASE } = require("../../../../config/path");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
-const sharp = require("sharp");
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 
 class ServiceVariantController {
   // create variant

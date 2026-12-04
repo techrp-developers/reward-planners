@@ -1,15 +1,12 @@
 const ServiceOrderModel = require("../models/serviceOrderModel");
 const ServiceMoney=require('../utils/serviceMoney');
-const ServiceEnquiryModel = require("../models/serviceEnquiryModel");
 const ServiceOrderDocumentModel = require("../models/serviceOrderDocumentModel");
-const { UPLOAD_BASE } = require("../../../../config/path");
 const fs = require("fs");
 const path = require("path");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const razorpay = require("../middlewares/razorpay");
 const db = require("../../../../config/database");
 const crypto = require("crypto");
-const sharp = require("sharp");
 const InvoiceService = require("../../../../services/Invoice/service-invoice");
 const {
   finalizePaidServiceOrder,
@@ -71,39 +68,6 @@ const ALLOWED_STATUSES = [
   "cancelled",
 ];
 
-// Helper function
-//calculate summary utility function
-function calculateSummary({ bundles = [], individual_items = [] }) {
-  // 1 Individual items total
-  const individual_total=Number(ServiceMoney.sum(individual_items.map(item=>ServiceMoney.line(item.price,item.quantity||1))));
-  const bundle_total=Number(ServiceMoney.sum(bundles.map(bundle=>bundle.bundle_total)));
-  const item_total=Number(ServiceMoney.sum([individual_total,bundle_total]));
-
-  // 4 Other fields (same as before)
-  const discount = 0;
-  const reward_discount = 0;
-  const delivery_fee = 0;
-  const handling_fee = 0;
-
-  const total =
-    item_total - discount - reward_discount + delivery_fee + handling_fee;
-
-  return {
-    item_total,
-    discount,
-    reward_discount,
-    delivery_fee,
-    handling_fee,
-    total,
-
-    //  extra clarity (optional but useful)
-    breakdown: {
-      individual_total,
-      bundle_total,
-    },
-  };
-}
-
 class ServiceOrderController {
   // create razorpay order
   async createPaymentOrder(req, res) {
@@ -111,7 +75,6 @@ class ServiceOrderController {
 
     try {
       const userId = req.user?.user_id;
-      // const userId = 1;
 
       if (!userId) {
         return res.status(401).json({

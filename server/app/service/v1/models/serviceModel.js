@@ -1,6 +1,4 @@
 const db = require("../../../../config/database");
-const fs = require("fs");
-const path = require("path");
 const { liveServiceSql } = require("../utils/serviceMasterSchema");
 const live = (alias) => liveServiceSql(db, alias);
 

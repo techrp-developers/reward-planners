@@ -20,7 +20,6 @@ const {
   getBestServiceOffers,
   serviceOfferRewards,
 } = require("../utils/serviceOffers");
-const { UPLOAD_BASE } = require("../../../../config/path");
 const homeCache = require("../utils/serviceHomeCache");
 // Reversible switch for the Home Screen Management layout. On by default; set
 // SERVICE_HOME_DYNAMIC_LAYOUT=false (and restart) to return the legacy response only.
@@ -65,7 +64,6 @@ async function publishedSectionItems(sectionKey) {
   // Switched off, outside its schedule or empty: same as the home response (omitted).
   return sections[0] || null;
 }
-const sharp = require("sharp");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
 
@@ -120,12 +118,6 @@ function formatVariantSections(sections) {
   });
 
   return formatted;
-}
-
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
 }
 
 function positiveInt(value, fallback, max = 100) {

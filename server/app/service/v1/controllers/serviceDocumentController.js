@@ -1,9 +1,6 @@
 const db = require("../../../../config/database");
-const fs = require("fs");
-const path = require("path");
 const ServiceDocumentModel = require("../models/serviceDocumentModel");
 const { assertNoDirectDocumentWrites } = require("../models/serviceDocumentVersionModel");
-const { UPLOAD_BASE } = require("../../../../config/path");
 
 class ServiceDocumentController {
   // Add a Document

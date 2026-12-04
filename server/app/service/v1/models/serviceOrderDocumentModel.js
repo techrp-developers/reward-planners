@@ -1,13 +1,6 @@
 const db = require("../../../../config/database");
 const { getPrivateFileUrl } = require("../../../../utils/r2SignedUrl");
 
-// helper function
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
-
 class ServiceOrderDocumentModel {
   // upload or update parent order document
   async uploadOrUpdateParentDocument(data) {

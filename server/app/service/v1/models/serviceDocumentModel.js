@@ -1,6 +1,4 @@
 const db = require("../../../../config/database");
-const fs = require("fs");
-const path = require("path");
 const { activeDocumentsSql, readinessSchemaReady } = require("../utils/serviceReadinessSchema");
 
 class ServiceDocumentModel {
