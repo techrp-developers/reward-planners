@@ -27,6 +27,21 @@ router.use('/home',require('./serviceHomeRoute'));
   router.get('/bundles/pricing',handle(async(_req,res)=>res.json({success:true,data:await bundles.list()})));
   router.patch('/bundles/:id/pricing',handle(async(req,res)=>res.json({success:true,data:await bundles.update(P.id(req.params.id),req.body||{},req.user.user_id)})));
 }
+{
+  // Support contacts and trust statistics: saved as drafts, shown to customers only once approved.
+  const st=require('../models/serviceSupportTrustModel').createSupportTrustModel(db);
+  router.get('/support-contacts',handle(async(_req,res)=>res.json({success:true,data:await st.listSupport()})));
+  router.put('/support-contacts',handle(async(req,res)=>res.json({success:true,data:await st.saveSupport(req.body||{},req.user.user_id)})));
+  router.post('/support-contacts/:id/approve',handle(async(req,res)=>res.json({success:true,data:await st.approveSupport(req.params.id,req.body||{},req.user.user_id,req.user.role)})));
+  router.get('/trust-claims',handle(async(_req,res)=>res.json({success:true,data:await st.listClaims()})));
+  router.post('/trust-claims',handle(async(req,res)=>res.status(201).json({success:true,data:await st.saveClaim(null,req.body||{},req.user.user_id)})));
+  router.patch('/trust-claims/:id',handle(async(req,res)=>res.json({success:true,data:await st.saveClaim(P.id(req.params.id),req.body||{},req.user.user_id)})));
+  router.post('/trust-claims/:id/:decision(approve|reject|retire)',handle(async(req,res)=>res.json({success:true,data:await st.reviewClaim(req.params.id,{approve:'approved',reject:'rejected',retire:'retired'}[req.params.decision],req.body||{},req.user.user_id,req.user.role)})));
+  // Read-only diagnostics.
+  const diag=require('../models/serviceDiagnosticsModel').createDiagnosticsModel(db);
+  router.get('/diagnostics/content-duplicates',handle(async(req,res)=>res.json({success:true,data:await diag.contentDuplicates({serviceId:req.query.service_id||null})})));
+  router.get('/diagnostics/pricing',handle(async(req,res)=>res.json({success:true,data:await diag.pricingAudit({variantId:req.query.variant_id,actor:req.user.user_id})})));
+}
 router.get('/dashboard/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/in-house/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/audit-logs',handle(async(req,res)=>res.json({success:true,data:await workspace.history(req.query)})));

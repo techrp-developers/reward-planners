@@ -26,7 +26,8 @@ const {
   assertExpectedPayable,
 } = require("../utils/checkoutPricing");
 const { createServiceBookingModel } = require("../models/serviceBookingModel");
-const { activeDocumentsSql } = require("../utils/serviceReadinessSchema");
+const { activeDocumentsSql, walletCapability } = require("../utils/serviceReadinessSchema");
+const { customerRp, attachLineCatalogPricing } = require("../utils/customerCheckoutPricing");
 const Booking = createServiceBookingModel(db);
 
 // Booking details per checkout line (see docs/service-booking-flow-integration.md).
@@ -127,20 +128,58 @@ function calculateSummary({ bundles = [], individual_items = [] }) {
   };
 }
 
-async function applyRedemptionPreview(userId, items, requestedCoins, summary) {
+/** Optional address for the GST split in previews (owned by the customer; ignored otherwise). */
+const addressOf = req => (/^\d+$/.test(String(req.query?.address_id || '')) ? Number(req.query.address_id) : null);
+
+/** Place Order: coins are refused (503 SERVICE_SETTLEMENT_DISABLED) unless the wallet capability is enabled. */
+async function assertRedemptionAllowed(conn, requestedCoins) {
+  if (!(Math.floor(Number(requestedCoins || 0)) > 0)) return;
+  const { assertServiceSettlementReady } = require("../../../../services/rewards/serviceLedger");
+  await assertServiceSettlementReady(conn);
+}
+
+async function applyRedemptionPreview(userId, items, requestedCoins, summary, { addressId = null } = {}) {
   const walletBalance = await getWalletBalance(db, userId);
-  const redemption = allocateRedeemedCoins(items, requestedCoins, walletBalance);
+  // Only what the wallet can actually do is quoted: while service settlement is disabled the
+  // preview never applies coins (Place Order would refuse them) and never promises earnings.
+  const capability = await walletCapability(db);
+  // Customer-specific RP quote (same allocation and finalisation as Place Order, on a copy).
+  const rp = customerRp(items, walletBalance, capability);
+  await attachLineCatalogPricing(items, db, capability);
+  const requested = capability.redemption_enabled ? requestedCoins : 0;
+  const redemption = allocateRedeemedCoins(items, requested, walletBalance);
   redemption.items.forEach((quoted, index) => {
     items[index].redeem_coins = quoted.redeem_coins;
     items[index].final_price = quoted.final_price;
   });
   // GST-priced lines are re-quoted with their coins (redemption lowers taxable value).
   finalizeLines(items);
-  const pricing = pricingSummary(items);
+  // GST split (CGST+SGST or IGST) only when the customer's address and the supplier state are known.
+  const [[ownAddress]] = addressId ? await db.execute('SELECT address_id FROM customer_addresses WHERE address_id=? AND user_id=?', [addressId, userId]) : [[null]];
+  const states = ownAddress ? await supplyStates(db, addressId) : null;
+  const pricing = pricingSummary(items, states);
+  const configuredEarn = Number(summary.earn_coins || 0), configuredRedeem = Number(summary.max_redeem_coins || 0);
+  const maxRedeem = capability.redemption_enabled ? Math.min(configuredRedeem, Math.max(0, Math.floor(Number(walletBalance) || 0))) : 0;
   return {
     ...summary,
+    configured_earn_coins: configuredEarn,
+    configured_max_redeem_coins: configuredRedeem,
+    earn_coins: capability.earning_enabled ? configuredEarn : 0,
+    max_redeem_coins: capability.redemption_enabled ? configuredRedeem : 0,
+    wallet_capabilities: {
+      settlement_enabled: capability.settlement_enabled,
+      redemption_enabled: capability.redemption_enabled,
+      earning_enabled: capability.earning_enabled,
+      unavailable_reason: capability.unavailable_reason,
+      available_coins: Number(walletBalance) || 0,
+      max_redeem_coins: maxRedeem,
+      applied_redeem_coins: redemption.redeem_coins,
+      earn_coins: capability.earning_enabled ? configuredEarn : 0,
+    },
+    rp,
     wallet_balance: walletBalance,
-    requested_redeem_coins: redemption.requested_coins,
+    requested_redeem_coins: Number(requestedCoins || 0) && !capability.redemption_enabled ? Math.max(0, Math.floor(Number(requestedCoins) || 0)) : redemption.requested_coins,
+    redemption_refused_reason: Number(requestedCoins || 0) > 0 && !capability.redemption_enabled ? capability.unavailable_reason : null,
     redeem_coins: redemption.redeem_coins,
     reward_discount: redemption.redeem_coins,
     total: pricing.payable_total,
@@ -148,6 +187,7 @@ async function applyRedemptionPreview(userId, items, requestedCoins, summary) {
     tax_breakdown: pricing.tax_breakdown,
     has_additional_fees: pricing.has_additional_fees,
     additional_fee_notices: pricing.additional_fee_notices,
+    bill: { ...pricing.bill, totals: { ...pricing.bill.totals, earn_coins: capability.earning_enabled ? configuredEarn : 0 }, earning_enabled: capability.earning_enabled, redemption_enabled: capability.redemption_enabled },
   };
 }
 
@@ -242,6 +282,7 @@ class ServiceCheckoutController {
       const bookingState = await Booking.forCheckout(conn, userId, cartBookingLines, { refs: bookingRefs(req.body) });
       Booking.assertCheckoutReady(bookingState);
       const placed = [];
+      await assertRedemptionAllowed(conn, req.body?.redeem_coins);
       const walletBalance = await getWalletBalance(conn, userId, true);
       const redemption = allocateRedeemedCoins(
         checkoutItems,
@@ -406,6 +447,7 @@ class ServiceCheckoutController {
       rewardItem.rewards = serviceOfferRewards(rewardItem.price, variant, offerPrice !== null);
       await priceStandaloneLines([rewardItem], conn);
       const rewards = rewardItem.rewards;
+      await assertRedemptionAllowed(conn, req.body?.redeem_coins);
       const walletBalance = await getWalletBalance(conn, userId, true);
       const redemption = allocateRedeemedCoins(
         [rewardItem],
@@ -588,6 +630,7 @@ class ServiceCheckoutController {
       const offer = await resolveBundleOffer(
         bundle_id, bundle.type, isFullBundleSelected, items, conn,
       );
+      await assertRedemptionAllowed(conn, req.body?.redeem_coins);
       const walletBalance = await getWalletBalance(conn, userId, true);
       let redeemRemaining = Math.max(0, Math.floor(Number(req.body?.redeem_coins || 0)));
       let walletRemaining = walletBalance;
@@ -723,7 +766,7 @@ class ServiceCheckoutController {
         userId,
         all_items,
         req.query?.redeem_coins,
-        summary,
+        summary, { addressId: addressOf(req) }
       );
 
       const booking = publicBooking(await Booking.forCheckout(db, userId, cartLines(all_items), { refs: bookingRefs(req.query) }));
@@ -851,7 +894,7 @@ class ServiceCheckoutController {
         userId,
         items,
         req.query?.redeem_coins,
-        summary,
+        summary, { addressId: addressOf(req) }
       );
 
       const booking = publicBooking(await Booking.forCheckout(db, userId, [{ service_id: Number(service_id), variant_id: Number(variant_id), service_name: firstRow.service_name }], { refs: bookingRefs(req.query) }));
@@ -1041,7 +1084,7 @@ class ServiceCheckoutController {
         userId,
         selectedItems,
         req.query?.redeem_coins,
-        summary,
+        summary, { addressId: addressOf(req) }
       );
 
       const booking = publicBooking(await Booking.forCheckout(db, userId, selectedItems.map((item) => ({ service_id: item.service_id, variant_id: item.variant_id, bundle_item_id: item.id, service_name: item.service_name })), { refs: bookingRefs(req.query) }));

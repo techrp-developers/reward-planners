@@ -3,12 +3,13 @@
 //   node scripts/migrate-service-readiness.js --apply   apply them
 // Idempotent and additive: adds only missing columns and tables. On staging/production,
 // apply the reviewed migrations/20261204_01_service_readiness.sql and
-// 20261204_02_service_document_approval.sql (in that order) through the release process.
+// 20261204_02_service_document_approval.sql and 20261205_01_service_pricing_mrp_payment_closure.sql
+// (in that order) through the release process.
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '../.env'), quiet: true });
 const { parsePlan } = require('./migrate-service-home-cms');
-const SQL_FILES = ['20261204_01_service_readiness.sql', '20261204_02_service_document_approval.sql'].map(name => path.join(__dirname, '../migrations', name));
+const SQL_FILES = ['20261204_01_service_readiness.sql', '20261204_02_service_document_approval.sql', '20261205_01_service_pricing_mrp_payment_closure.sql'].map(name => path.join(__dirname, '../migrations', name));
 
 async function main() {
   const host = process.env.DB_HOST || 'localhost';

@@ -7,6 +7,7 @@ const path = require("path");
 const { bookingSchemaReady } = require("./serviceBookingSchema");
 const { requirementsForParent, statusAfterPayment } = require("./serviceOrderRequirements");
 const { slotMode, settleItemsWithoutDocuments } = require("./serviceDocumentSlots");
+const { latePaymentGate } = require("./paymentClosure");
 
 async function statusForPaidParent(conn, parentOrderId) {
   if (!(await bookingSchemaReady(conn))) return "documents_pending";
@@ -28,6 +29,16 @@ async function finalizePaidServiceOrder({
   razorpayOrderId,
   rawResponse,
 }) {
+  // A payment for an order that was closed (expired or cancelled) is never dropped silently:
+  // an expired order is reopened with its coins re-reserved, otherwise it is kept for review.
+  const late = await latePaymentGate(conn, parentOrderId, { paymentId });
+  if (late && !late.proceed) {
+    if (razorpayOrderId) await conn.execute(
+      "UPDATE razorpay_orders SET razorpay_payment_id = ?, status = 'success', raw_response = ? WHERE razorpay_order_id = ?",
+      [paymentId, JSON.stringify(rawResponse), razorpayOrderId],
+    );
+    return 0;
+  }
   await consumeServiceCoins(conn, parentOrderId);
   // Orders placed with the booking snapshot go straight to payment_done when nothing
   // mandatory is required; every other order keeps the existing documents_pending step.

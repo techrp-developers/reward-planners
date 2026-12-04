@@ -9,11 +9,14 @@ const Sheet = require('../utils/serviceMasterSheet');
 const Map_ = require('../utils/serviceMasterMapping');
 const { resolveConfig, quoteLine, catalogueFields, MODES, FEE_TYPES, rateBp } = require('../utils/servicePricing');
 const { masterSchemaReady } = require('../utils/serviceMasterSchema');
+const { pricingPresentationReady, walletCapability } = require('../utils/serviceReadinessSchema');
+const { pricingFromConfig, validApprovedMrp } = require('../utils/catalogPricing');
 
 const PRICING_FIELDS = ['price', 'original_price', 'pricing_mode', 'gst_rate', 'govt_fee', 'govt_fee_type', 'govt_fee_gst_applicable',
   'follow_up_fee', 'follow_up_fee_type', 'can_earn_reward', 'earn_reward_type', 'earn_reward_value', 'max_earn_reward',
   'can_redeem_reward', 'redemption_type', 'redemption_value', 'max_redemption_amount',
-  'mps_listed_price_reference', 'mps_professional_fee_reference', 'mps_govt_fee_reference', 'pricing_input_status', 'sheet_payable_reference'];
+  'mps_listed_price_reference', 'mps_professional_fee_reference', 'mps_govt_fee_reference', 'pricing_input_status', 'sheet_payable_reference',
+  'approved_mrp', 'price_includes_gst'];
 const SERVICE_MASTER_FIELDS = ['service_code', 'sub_category', 'hsn_sac', 'gst_rate', 'customer_segment', 'fee_basis', 'tat_text', 'provider_type', 'provider_name'];
 const json = value => (value == null ? null : JSON.stringify(value));
 const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
@@ -128,6 +131,9 @@ function createServiceMasterModel(db) {
       if (finalType === 'fixed' && finalAmount == null) throw P.invalid(`${label} amount is required when the fee is fixed.`);
     }
     if ('govt_fee_gst_applicable' in body) out.govt_fee_gst_applicable = P.status(body.govt_fee_gst_applicable);
+    // Approved MRP: customer-facing comparison price, same basis as the payable (GST + fixed fees).
+    if ('approved_mrp' in body) out.approved_mrp = body.approved_mrp === '' || body.approved_mrp == null ? null : P.money(body.approved_mrp);
+    if ('price_includes_gst' in body) out.price_includes_gst = P.status(body.price_includes_gst);
     for (const key of ['mps_listed_price_reference', 'mps_professional_fee_reference']) if (key in body) out[key] = body[key] === '' || body[key] == null ? null : P.money(body[key]);
     if ('mps_govt_fee_reference' in body) out.mps_govt_fee_reference = P.text(body.mps_govt_fee_reference ?? '', 'MPS govt fee reference', 50, false) || null;
     if ('rewards' in body) Object.assign(out, P.rewards(body.rewards));
@@ -195,9 +201,18 @@ function createServiceMasterModel(db) {
       }
       const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(before.status) === 1;
       if (live && body.confirm_live_change !== true) throw P.invalid('This variant is live. Confirm that customers will see the new price immediately.', 409);
+      if (('approved_mrp' in data || 'price_includes_gst' in data) && !(await pricingPresentationReady(conn))) {
+        throw P.invalid('Pricing migration 20261205_01 is required for approved MRP and GST-inclusive prices. Ask your administrator to run it.', 503);
+      }
       const next = { ...before, ...data };
       const quote = quoteSummary(service, next);
       if (quote.error && quote.pricing_mode !== 'enquiry_only') throw P.invalid(`Pricing is incomplete: ${quote.error}`);
+      assertMrpConsistent(next, quote);
+      const mrpChanged = 'approved_mrp' in data && String(data.approved_mrp ?? '') !== String(before.approved_mrp ?? '');
+      if (mrpChanged && data.approved_mrp !== null && body.mrp_approval_confirmed !== true) {
+        throw P.invalid('Confirm that this MRP is the approved regular comparison price for this variant. Customers will see it as the MRP.', 409);
+      }
+      if (mrpChanged) { data.mrp_approved_by = data.approved_mrp === null ? null : actor; data.mrp_approved_at = data.approved_mrp === null ? null : new Date(); }
       if (live) assertPublishable(service, [next]);
       data.pricing_version = Number(before.pricing_version) + 1;
       const keys = Object.keys(data);
@@ -207,6 +222,17 @@ function createServiceMasterModel(db) {
       await history(conn, { serviceId: before.service_id, variantId, before: pick(before, PRICING_FIELDS), after: pick(after, PRICING_FIELDS), version: after.pricing_version, actor, reason, source: 'manager' });
       return { ...after, version: rowVersion(after), pricing: quoteSummary(service, after) };
     });
+  }
+
+  /**
+   * An approved MRP is compared with the regular payable on the same basis (GST and fixed fees
+   * included), so it can never be lower than what the customer pays without an offer.
+   */
+  function assertMrpConsistent(variant, quote) {
+    if (variant.approved_mrp == null || quote?.payable_without_redemption == null) return;
+    if (M.paise(String(variant.approved_mrp)) < M.paise(quote.payable_without_redemption)) {
+      throw P.invalid(`Approved MRP ₹${M.decimal(M.paise(String(variant.approved_mrp)))} is lower than the regular payable ₹${quote.payable_without_redemption} (GST and fixed fees included). Raise the MRP or clear it.`);
+    }
   }
 
   /** Server-side preview for an unsaved form or a saved variant. */
@@ -230,9 +256,42 @@ function createServiceMasterModel(db) {
     const maxCoins = base.rewards.max_redeem_coins;
     const applied = wallet === null ? maxCoins : Math.min(maxCoins, wallet);
     const withRedemption = quoteLine(config, { offerPrice, redeemCoins: applied });
+    const regular = offerPrice ? quoteLine(config) : base;
+    const ids = { variantId: variant.id ? Number(variant.id) : null, serviceId: variant.service_id ? Number(variant.service_id) : null };
+    const offer = offerPrice ? { price: offerPrice } : null;
+    const capability = await walletCapability(db);
+    // What customers see now (wallet capability applied) and what the configuration produces
+    // once wallet settlement is enabled. Both come from the catalogue builder.
+    const customerDisplay = pricingFromConfig(config, offer, capability, ids).price_display;
+    const configuredDisplay = pricingFromConfig(config, offer, { redemption_enabled: true, earning_enabled: true }, ids).price_display;
+    const approvedMrp = validApprovedMrp(config, regular);
+    const warnings = [];
+    if (config.approved_mrp != null && !approvedMrp) warnings.push(`Approved MRP ₹${config.approved_mrp} is lower than the regular payable ₹${regular.payable_without_redemption}; it will not be shown.`);
+    if (base.reward_fraction_pending) warnings.push(`Reward gain ₹${base.reward_gain} is fractional; the wallet credits whole coins (${base.reward_coins}). Enter a whole amount or approve a rounding policy.`);
+    if (config.pricing_mode === 'legacy') warnings.push('Legacy pricing: the price is treated as GST-inclusive but no GST rate is configured, so no tax breakdown can be shown. Switch to fixed price with a GST rate to show GST.');
+    if (config.pricing_mode === 'fixed_price' && !config.price_includes_gst && base.rewards.max_redeem_coins > 0 && base.redemption_tax_treatment === 'discount') {
+      warnings.push(`GST is added on top of the fee and coins reduce the taxable value, so ${base.rewards.max_redeem_coins} coins lower the payable by ₹${M.decimal(M.paise(base.payable_without_redemption) - M.paise(base.payable_with_max_redemption))} (coins + GST on them). Finance must approve this treatment.`);
+    }
+    const benefit = M.decimal(M.paise(base.final_payable_amount) - M.paise(withRedemption.final_payable_amount));
     return {
       without_redemption: base, with_redemption: withRedemption,
       wallet_balance: wallet, applied_coins: applied,
+      // Regular payable -> RP redemption benefit -> GST and fees -> RP price -> earn coins.
+      steps: {
+        approved_mrp: approvedMrp, mrp_shown: configuredDisplay.mrp, mrp_source: configuredDisplay.mrp_source,
+        regular_payable: regular.payable_without_redemption,
+        offer_payable: offerPrice ? base.payable_without_redemption : null,
+        service_price: base.payable_without_redemption,
+        rp_coins: applied, coin_value: base.coin_value, rp_benefit: benefit,
+        gst_inclusive: Boolean(base.tax_inclusive), gst_rate: withRedemption.gst_rate, taxable_amount: withRedemption.taxable_amount, gst_amount: withRedemption.gst_amount,
+        govt_fee_type: withRedemption.govt_fee_type, govt_fee: withRedemption.govt_fee, follow_up_fee_type: withRedemption.follow_up_fee_type, follow_up_fee: withRedemption.follow_up_fee,
+        additional_fee_notice: withRedemption.additional_fee_notice,
+        rp_price: withRedemption.final_payable_amount,
+        earn_coins: base.reward_coins, reward_fraction_pending: Boolean(base.reward_fraction_pending),
+        redemption_tax_treatment: base.redemption_tax_treatment || null,
+      },
+      customer_display: customerDisplay, configured_display: configuredDisplay, wallet_capabilities: capability,
+      warnings,
       note: wallet === null ? 'With-redemption figures assume the customer has enough coins for the maximum redemption.' : 'Redemption limited by the example wallet balance.',
     };
   }
@@ -257,7 +316,12 @@ function createServiceMasterModel(db) {
         if (type === 'fixed' && M.paise(variant[value] || '0') % 100n) problems.push(`${label}: ${what} ₹${variant[value]} is fractional; wallet coins are whole numbers. Approve a rounding policy or enter a whole amount.`);
         if (variant[cap] != null && M.paise(variant[cap]) % 100n) problems.push(`${label}: ${what} cap must be whole coins.`);
       }
-      try { quoteLine(config); } catch (error) { problems.push(`${label}: ${error.message}`); }
+      try {
+        const regular = quoteLine(config);
+        if (variant.approved_mrp != null && M.paise(String(variant.approved_mrp)) < M.paise(regular.payable_without_redemption)) {
+          problems.push(`${label}: approved MRP ₹${variant.approved_mrp} is lower than the regular payable ₹${regular.payable_without_redemption}.`);
+        }
+      } catch (error) { problems.push(`${label}: ${error.message}`); }
     }
     if (problems.length) throw Object.assign(P.invalid(`This service cannot be published yet: ${problems.join(' ')}`, 422), { problems });
   }

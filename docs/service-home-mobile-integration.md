@@ -405,3 +405,14 @@ Changes since the second handoff:
   ]
 }
 ```
+
+## 11. Pricing and rewards alignment (2026-12-04)
+
+Audience: mobile developers. Full contract: [service-module-api-integration.md](service-module-api-integration.md).
+
+- **`layout` items — `pricing`:** now produced by the shared `customer_pricing.v1` builder (the same engine checkout uses). Existing keys keep their meaning; added keys: `contract`, `purchasable`, `cta`, `has_offer`, `compare_at_price`, `offer`, `gst_included`, `can_redeem`, `can_earn`, `max_redemption_is_conditional`, and `rewards.configured_*`. `discount_percent` is non-null **only with a live offer** (CHANGED: legacy `original_price` gaps no longer produce a discount).
+- **Coins (CHANGED):** while service wallet settlement is disabled (current state), `payable_with_max_redemption` equals `payable`, `max_reward_redemption`/`reward_gain` are `"0.00"` and `can_redeem`/`can_earn` are false. Don't draw the coins line in that case. The capability is in each item's `pricing.rewards.earning_enabled` / `redemption_enabled` (and in `GET /service/support-config` → `wallet_capabilities`).
+- **Legacy `data` items (CHANGED values, same keys and types):** `price` = engine payable; `mrp` equals `price` unless a live offer exists; `discount_percent` = 0 without an offer; `coins` = coins the customer can actually earn now (0 while disabled). Example, Quick Picks before → after: Aadhaar `price 300, mrp 350, discount_percent 14, coins 30` → `price 300, mrp 300, discount_percent 0, coins 0`; ITR `price 850, mrp 1250, discount_percent 32` → `price 850, mrp 850, discount_percent 0`. Each legacy item also carries `customer_pricing` (NEW).
+- **MRP / Service Price / RP Price (NEW):** every `layout` item `pricing` and legacy item `customer_pricing` carries `price_display` with the Product-module fields `mrp`, `service_price`, `discount_percent`, `has_strike_through`, `rp_available`, `rp_price`, `rp_redeem_coins`, `rp_benefit`, `earn_coins` — see [service-module-api-integration.md §1.5](service-module-api-integration.md#15-mrp-service-price-and-rp-price--same-display-as-the-product-module-new). Show the RP price only when `rp_available` is true (false while settlement is disabled).
+- **Enquiry / zero price:** a variant with no price is `enquiry_only` with `payable: null`; show "Enquire Now".
+- **Identical amounts:** the Service Master → *Pricing Consistency Audit* page compares Home, category, details, cart, checkout and buy-now for any variant; on 2026-12-04 all 48 local variants matched.

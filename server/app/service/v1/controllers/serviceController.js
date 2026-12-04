@@ -107,7 +107,7 @@ function formatVariantSections(sections) {
         break;
 
       case "trust_stats":
-        formatted.trust_stats = s.content;
+        // Unverified legacy statistics are never shown; enrichServiceDetail sets approved claims.
         break;
 
       case "paragraph":
@@ -134,6 +134,10 @@ function positiveInt(value, fallback, max = 100) {
   return Math.min(parsed, max);
 }
 
+// Standardised customer pricing and detail enrichment (see docs/service-module-api-integration.md).
+const { attachCatalogPricing } = require("../utils/catalogPricing");
+const { enrichServiceDetail } = require("../utils/serviceDetailEnrichment");
+
 class ServiceController {
   // Find all services
   async getServices(req, res) {
@@ -151,6 +155,8 @@ class ServiceController {
         offset,
       });
       await attachServiceOffers(services);
+      // services.price is a stale display column: replaced by the engine's starting price.
+      await attachCatalogPricing(services, { variantKey: "__no_variant", serviceKey: "id", correctServicePrice: true });
 
       res.json({
         success: true,
@@ -485,6 +491,8 @@ class ServiceController {
           service.id,
         );
 
+        const extra = await enrichServiceDetail({ service, variants: hasVariants ? variants : [], serviceSections });
+
         return res.json({
           success: true,
           type: "direct",
@@ -494,7 +502,10 @@ class ServiceController {
             variants: hasVariants ? variants : [],
             documents,
             enquiry_fields: enquiryFields,
-            service_sections: serviceSections,
+            service_sections: extra.service_sections,
+            support: extra.support,
+            trust_stats: extra.trust_stats,
+            wallet_capabilities: extra.wallet_capabilities,
           },
         });
       }
@@ -502,6 +513,8 @@ class ServiceController {
       // ================= NORMAL FLOW =================
       const services = await ServiceModel.findByCategoryId(categoryId);
       await attachServiceOffers(services);
+      // Starting price from eligible published variants (never the stale services.price).
+      await attachCatalogPricing(services, { variantKey: "__no_variant", serviceKey: "id", correctServicePrice: true });
 
       return res.json({
         success: true,
@@ -520,6 +533,32 @@ class ServiceController {
   }
 
   // Get all the service details in one api call
+  /**
+   * GET /service/support-config?service_id=&category_id=
+   * Approved, active support contact resolved service -> category -> default (null when none
+   * is approved), approved trust statistics, and the wallet capabilities. No online status.
+   */
+  async getSupportConfig(req, res) {
+    try {
+      const serviceId = Number(req.query.service_id) > 0 ? Number(req.query.service_id) : null;
+      const categoryId = Number(req.query.category_id) > 0 ? Number(req.query.category_id) : null;
+      const { createSupportTrustModel } = require("../models/serviceSupportTrustModel");
+      const { walletCapability } = require("../utils/serviceReadinessSchema");
+      const { publicWallet } = require("../utils/serviceDetailEnrichment");
+      const db = require("../../../../config/database");
+      const model = createSupportTrustModel(db);
+      const [support, trust, wallet] = await Promise.all([
+        model.effectiveSupport(db, { serviceId, categoryId }),
+        model.approvedClaims(db, { serviceId, categoryId }),
+        walletCapability(db),
+      ]);
+      return res.json({ success: true, data: { contract: "service_support_config.v1", support, trust_stats: trust, show_trust_section: trust.length > 0, wallet_capabilities: publicWallet(wallet) } });
+    } catch (err) {
+      console.error("[getSupportConfig]", err.code || err.message);
+      return res.status(500).json({ success: false, message: "Unable to load support details." });
+    }
+  }
+
   async getServiceDetails(req, res) {
     try {
       const { id } = req.params;
@@ -563,6 +602,8 @@ class ServiceController {
 
       const serviceSections = await ServiceSectionModel.findByServiceId(id);
 
+      const extra = await enrichServiceDetail({ service, variants, serviceSections });
+
       res.json({
         success: true,
         data: {
@@ -570,7 +611,10 @@ class ServiceController {
           variants,
           documents,
           enquiry_fields: enquiryFields,
-          service_sections: serviceSections, // includes FAQ
+          service_sections: extra.service_sections, // includes FAQ (duplicates removed)
+          support: extra.support,
+          trust_stats: extra.trust_stats,
+          wallet_capabilities: extra.wallet_capabilities,
         },
       });
     } catch (err) {
@@ -958,6 +1002,7 @@ class ServiceController {
           sections.flatMap((section) => section.items || []),
           "service_id",
         );
+        await attachCatalogPricing(sections.flatMap((section) => section.items || []), { variantKey: "variant_id", serviceKey: "service_id" });
         return { data: sections, layout: dynamicHomeLayoutEnabled() ? await publishedHomeLayout() : undefined, expires_at: await nextScheduleBoundary() };
       });
 
@@ -1002,6 +1047,7 @@ class ServiceController {
 
       const services = await ServiceModel.getRelatedServices(serviceId);
       await attachServiceOffers(services, "service_id");
+      await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
       res.json({
         success: true,
@@ -1294,6 +1340,7 @@ class ServiceController {
 
       const services = await ServiceModel.getTopPicks(limit);
       await attachServiceOffers(services, "service_id");
+      await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
       res.json({
         success: true,
@@ -1323,6 +1370,7 @@ class ServiceController {
 
       const services = await ServiceModel.getValueAddedServices(serviceId);
       await attachServiceOffers(services, "service_id");
+      await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
       res.json({
         success: true,

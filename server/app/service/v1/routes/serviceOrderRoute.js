@@ -31,6 +31,15 @@ router.post(
   ServiceOrderController.verifyPayment,
 );
 
+// Zero-payable settlement (disabled unless SERVICE_ZERO_PAYABLE_ENABLED=true)
+router.post(
+  "/settle-zero-payable",
+  auth,
+  paymentLimiter,
+  drainMode,
+  ServiceOrderController.settleZeroPayableOrder,
+);
+
 router.get(
   "/payment-status/:parentOrderId",
   auth,

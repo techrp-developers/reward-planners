@@ -11,6 +11,11 @@
 //   taxable  = effective fee − redeemed coins
 //   GST      = round_half_up(taxable × rate / 100)
 //   payable  = taxable + GST + fixed govt fee (+GST only if flagged) + fixed follow-up fee (already GST-inclusive)
+// GST-inclusive fixed_price (price_includes_gst=1): price already contains GST.
+//   gross    = effective fee − redeemed coins
+//   taxable  = round_half_up(gross × 100 / (100 + rate)),  GST = gross − taxable
+//   payable  = gross + fixed fees            (so one coin always lowers the payable by ₹1)
+// Coin value: 1 coin = ₹1 (the shared wallet and the Product module use the same value).
 // Alternative (SERVICE_REDEMPTION_TAX_TREATMENT=payment): GST on the full effective fee,
 // coins then pay part of the total. Finance/CA must confirm which applies.
 //
@@ -58,6 +63,9 @@ function resolveConfig(service = {}, variant = {}) {
     hsn_sac: service.hsn_sac ?? variant.hsn_sac ?? null,
     gst_rate: gst === null ? null : String(gst),
     price: variant.price,
+    price_includes_gst: Number(variant.price_includes_gst || 0) === 1,
+    // Manager-approved comparison price on the customer-payable basis (GST + fixed fees included).
+    approved_mrp: variant.approved_mrp ?? null,
     govt_fee_type: variant.govt_fee_type || 'none',
     govt_fee: variant.govt_fee ?? null,
     govt_fee_gst_applicable: Number(variant.govt_fee_gst_applicable || 0) === 1,
@@ -119,7 +127,7 @@ function quoteLine(config, options = {}) {
     pricing_mode: config.pricing_mode, pricing_version: config.pricing_version,
     service_code: config.service_code, variant_code: config.variant_code, hsn_sac: config.hsn_sac,
     mrp_excl_gst: null, professional_fee: out(base), effective_professional_fee: out(effective), promo_discount: out(base - effective),
-    is_offer: isOffer,
+    is_offer: isOffer, coin_value: '1.00',
     max_reward_redemption: out(maxRedeem), applied_reward_redemption: out(redeem), reward_coins_used: redeemCoins,
     reward_gain: out(rewardPaise), reward_coins: rewards.earn_coins,
     reward_fraction_pending: rewardPaise % 100n !== 0n,
@@ -142,7 +150,13 @@ function quoteLine(config, options = {}) {
   const govtGst = config.govt_fee_gst_applicable ? divRound(govt.charged * bp, 10000n) : 0n;
   const fees = govt.charged + govtGst + follow.charged;
 
+  const inclusive = config.price_includes_gst === true;
   const payableFor = coins => {
+    if (inclusive) {
+      const gross = treatment === 'discount' ? effective - coins : effective;
+      const taxable = divRound(gross * 10000n, 10000n + bp);
+      return { taxable, gst: gross - taxable, payable: gross + fees - (treatment === 'discount' ? 0n : coins) };
+    }
     const taxable = treatment === 'discount' ? effective - coins : effective;
     const gst = divRound(taxable * bp, 10000n);
     const total = taxable + gst + fees;
@@ -153,14 +167,15 @@ function quoteLine(config, options = {}) {
   const additional = govt.additional || follow.additional;
   return {
     ...common,
-    mrp_excl_gst: out(base),
+    mrp_excl_gst: inclusive ? out(divRound(base * 10000n, 10000n + bp)) : out(base),
+    price_includes_gst: inclusive,
     taxable_amount: out(now.taxable), gst_rate: rateText(bp), gst_amount: out(now.gst + govtGst),
     gst_on_professional_fee: out(now.gst), gst_on_govt_fee: out(govtGst),
     govt_fee_type: config.govt_fee_type, govt_fee: config.govt_fee_type === 'fixed' ? out(govt.charged) : null,
     follow_up_fee_type: config.follow_up_fee_type, follow_up_fee: config.follow_up_fee_type === 'fixed' ? out(follow.charged) : null,
     has_additional_fees: additional,
     additional_fee_notice: additional ? additionalNotice(config) : null,
-    tax_inclusive: false, redemption_tax_treatment: treatment,
+    tax_inclusive: inclusive, redemption_tax_treatment: treatment,
     // Gross line value: payable + redeemed coins. Keeps price − coins = amount charged.
     order_price: out(now.payable + redeem),
     final_payable_amount: out(now.payable),

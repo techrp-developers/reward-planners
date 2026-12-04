@@ -5,9 +5,10 @@
 // The response is not user-specific (the endpoint is public), so it may be cached.
 const M = require('./serviceMoney');
 const { SECTIONS, ORDER_STATUSES } = require('./serviceHomeRegistry');
-const { resolveConfig, quoteLine } = require('./servicePricing');
+const { resolveConfig } = require('./servicePricing');
 const { getBestServiceOffers, getBestBundleOffer } = require('./serviceOffers');
 const { masterSchemaReady } = require('./serviceMasterSchema');
+const { pricingFromConfig } = require('./catalogPricing');
 
 const CDN = 'https://cdn.rewardplanners.com';
 const publicUrl = (path, version) => !path ? null : /^https:\/\//.test(path) ? path : `${CDN}/${path}${version ? `?v=${new Date(version).getTime()}` : ''}`;
@@ -68,6 +69,8 @@ async function loadCatalogue(conn, partialRefs = {}) {
     for (const row of rows) out.campaigns.set(Number(row.campaign_id), row);
   }
   out.offers = await getBestServiceOffers([...out.variants.keys()], conn);
+  // Rewards are advertised only when the service wallet can settle them.
+  out.wallet = await require('./serviceReadinessSchema').walletCapability(conn);
   return out;
 }
 
@@ -78,29 +81,17 @@ const serviceLive = (cat, id) => {
 const variantLive = (cat, variant) => Boolean(variant && Number(variant.status) === 1 && serviceLive(cat, variant.service_id));
 const campaignLive = (campaign, now) => Boolean(campaign && campaign.status === 'active' && (!campaign.start_at || new Date(campaign.start_at) <= now) && (!campaign.end_at || new Date(campaign.end_at) >= now));
 
-/** Customer pricing for one variant — engine output only, never stored in the layout. */
+/**
+ * Customer pricing for one variant — engine output only, never stored in the layout. Built by
+ * the shared catalogue pricing (utils/catalogPricing) so Home, category, details and checkout
+ * agree; legacy Service Home field names are kept for installed apps.
+ */
 function priceVariant(cat, variant) {
   const service = cat.services.get(Number(variant.service_id));
   const config = resolveConfig({ pricing_mode: service.pricing_mode, pricing_version: service.pricing_version, gst_rate: service.service_gst_rate, hsn_sac: service.hsn_sac, service_code: service.service_code }, variant);
-  if (config.pricing_mode === 'enquiry_only') return { pricing_mode: 'enquiry_only', pricing_version: config.pricing_version, enquiry_only: true, cta: 'enquire' };
-  const offer = cat.offers.get(Number(variant.id)) || null;
-  const regular = quoteLine(config);
-  const current = offer ? quoteLine(config, { offerPrice: M.decimal(M.paise(String(offer.price))) }) : regular;
-  const regularPaise = M.paise(regular.payable_without_redemption), currentPaise = M.paise(current.payable_without_redemption);
-  return {
-    pricing_mode: config.pricing_mode, pricing_version: config.pricing_version, enquiry_only: false, cta: 'book',
-    payable: current.payable_without_redemption,
-    regular_payable: regular.payable_without_redemption,
-    offer_payable: offer ? current.payable_without_redemption : null,
-    discount_percent: offer && regularPaise > currentPaise ? Number(((regularPaise - currentPaise) * 100n) / regularPaise) : null,
-    payable_with_max_redemption: current.payable_with_max_redemption,
-    max_reward_redemption: current.max_reward_redemption,
-    max_redemption_is_conditional: true, // applies only if the customer holds enough coins
-    gst_included: true, gst_rate: current.gst_rate, gst_amount: current.gst_amount,
-    has_additional_fees: current.has_additional_fees, additional_fee_notice: current.additional_fee_notice,
-    reward_gain: current.reward_gain, can_redeem: current.rewards.can_redeem, can_earn: current.rewards.can_earn,
-    offer: offer ? { campaign_id: offer.campaignId, content_id: offer.contentId } : null,
-  };
+  const pricing = pricingFromConfig(config, cat.offers.get(Number(variant.id)) || null, cat.wallet, { variantId: Number(variant.id), serviceId: Number(variant.service_id), live: variantLive(cat, variant) });
+  if (pricing.enquiry_only) return pricing;
+  return { ...pricing, gst_included: true, can_redeem: pricing.rewards.can_redeem, can_earn: pricing.rewards.can_earn, max_redemption_is_conditional: pricing.rewards.max_redemption_is_conditional };
 }
 
 /** Lowest-priced live variant of a service (enquiry-only only if nothing is bookable). */

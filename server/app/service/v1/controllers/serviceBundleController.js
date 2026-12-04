@@ -43,7 +43,8 @@ function formatBundleSections(sections) {
         break;
 
       case "trust_stats":
-        formatted.trust_stats = s.content;
+        // Legacy free-text statistics are unverified: only approved service_trust_claims are shown
+        // (GET /service/details). Bundles return an empty list so the section stays hidden.
         break;
 
       case "paragraph":

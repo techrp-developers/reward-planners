@@ -33,6 +33,7 @@ const { notifyUser } = require("../../../common/utils/notification");
 const { requirementsForParent } = require("../utils/serviceOrderRequirements");
 const { bookingSchemaReady } = require("../utils/serviceBookingSchema");
 const DocumentSlots = require("../utils/serviceDocumentSlots");
+const { settleZeroPayable } = require("../utils/zeroPayableSettlement");
 const { creditCompletedServiceReward } = require("../utils/serviceRewards");
 const {
   releaseServiceCoins,
@@ -423,6 +424,42 @@ class ServiceOrderController {
       if (connection) {
         connection.release();
       }
+    }
+  }
+
+  /**
+   * POST /service-orders/settle-zero-payable { parent_order_id }
+   * Confirms an order whose server-computed payable is exactly ₹0 (covered by coins) without
+   * Razorpay. Disabled unless SERVICE_ZERO_PAYABLE_ENABLED=true and wallet settlement is ready.
+   * Returns the same next action as verify-payment; repeated calls are idempotent.
+   */
+  async settleZeroPayableOrder(req, res) {
+    let connection;
+    try {
+      const userId = req.user?.user_id;
+      if (!userId) return res.status(401).json({ success: false, message: "Unauthorized user" });
+      const parentOrderId = req.body?.parent_order_id;
+      connection = await db.getConnection();
+      await connection.beginTransaction();
+      const result = await settleZeroPayable(connection, { parentOrderId, userId });
+      await connection.commit();
+      if (result.settled) {
+        runNonBlocking(() => generateAndEmailInvoice(parentOrderId), "service zero-payable invoice email");
+        runNonBlocking(() => notifyNewServiceOrder(parentOrderId), "admin service order WhatsApp");
+      }
+      const next = await paidOrderNextAction(parentOrderId, userId);
+      return res.json({
+        success: true,
+        message: result.settled ? "Order confirmed" : "Order already confirmed",
+        data: { parent_order_id: parentOrderId, settlement: "zero_payable", payable: result.payable, already_settled: result.already_settled, redirect_to: `/service-order-documents/parent-documents/${parentOrderId}`, ...next },
+      });
+    } catch (err) {
+      if (connection) await connection.rollback();
+      const status = err.status && err.status < 600 ? err.status : 500;
+      if (status === 500) console.error("[settleZeroPayableOrder] ERROR:", err.message);
+      return res.status(status).json({ success: false, code: err.code, message: status === 500 ? "Could not confirm the order. Please try again." : err.message });
+    } finally {
+      if (connection) connection.release();
     }
   }
 

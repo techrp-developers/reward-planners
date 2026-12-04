@@ -57,8 +57,8 @@ export default function DocumentsTab({ serviceId }: { serviceId: number }) {
     </section>
 
     {(draft || working) && <section className="sm-panel">
-      <div className="sm-toolbar"><strong>Draft</strong>{draft && <StatusBadge value={reviewLabel[draft.review_state]} />}</div>
-      {draft && <p className="sm-help">{draft.source ? `Source: ${draft.source}. ` : ''}{draft.note || ''}{draft.updated_by_name ? ` Last edited by ${draft.updated_by_name} ${dateLabel(draft.updated_at)}.` : ''}{draft.submitted_by_name ? ` Submitted by ${draft.submitted_by_name}.` : ''}{draft.approved_by_name ? ` Approved by ${draft.approved_by_name} ${dateLabel(draft.approved_at)}.` : ''}</p>}
+      <div className="sm-toolbar"><strong>Draft</strong>{draft && <StatusBadge status={reviewLabel[draft.review_state]} />}</div>
+      {draft && <p className="sm-help">{draft.source ? `Source: ${draft.source}. ` : ''}{draft.note || ''}{draft.updated_by_name ? ` Last edited by ${draft.updated_by_name} ${dateLabel(draft.updated_at)}.` : ''}{draft.submitted_by_name ? ` Submitted by ${draft.submitted_by_name}.` : ''}{draft.approved_by_name ? ` Approved by ${draft.approved_by_name} ${dateLabel(draft.approved_at || undefined)}.` : ''}</p>}
       {messages.errors.length > 0 && <div className="sm-error" role="alert"><ul>{messages.errors.map(item => <li key={item}>{item}</li>)}</ul></div>}
       {messages.warnings.length > 0 && <div className="sm-notice"><ul>{messages.warnings.map(item => <li key={item}>{item}</li>)}</ul></div>}
       {notice && <div className="sm-success" role="status">{notice}</div>}
@@ -90,7 +90,7 @@ export default function DocumentsTab({ serviceId }: { serviceId: number }) {
     <section className="sm-panel">
       <div className="sm-toolbar"><strong>History</strong><button className="sm-btn" onClick={() => void documentVersions(serviceId).then(setVersions).catch(err => setError(workspaceError(err)))}>Show published versions</button></div>
       {versions && (versions.length ? <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Version</th><th>State</th><th>Documents</th><th>Published</th><th>Approved by</th><th>Note</th><th /></tr></thead><tbody>
-        {versions.map(v => <tr key={v.id}><td>{v.version_no}</td><td>{v.state}</td><td>{v.documents}</td><td>{dateLabel(v.published_at)}{v.published_by_name ? ` · ${v.published_by_name}` : ''}</td><td>{v.approved_by_name || '—'}</td><td>{v.note || ''}</td>
+        {versions.map(v => <tr key={v.id}><td>{v.version_no}</td><td>{v.state}</td><td>{v.documents}</td><td>{dateLabel(v.published_at || undefined)}{v.published_by_name ? ` · ${v.published_by_name}` : ''}</td><td>{v.approved_by_name || '—'}</td><td>{v.note || ''}</td>
           <td><button className="sm-btn" disabled={busy || needsText} title={needsText ? 'Enter a change reason above first' : ''} onClick={() => void run(() => rollbackDocuments(serviceId, v.id, { reason: text, use: 'before_publish' }), `A draft restoring the configuration before version ${v.version_no} was created. It needs approval before publishing.`)}><RotateCcw size={14} />Roll back to before this</button></td></tr>)}
       </tbody></table></div> : <EmptyState title="Nothing published through this workflow yet" />)}
       {versions && <label className="sm-form">Rollback reason<textarea rows={2} maxLength={500} value={text} onChange={event => setText(event.target.value)} /></label>}

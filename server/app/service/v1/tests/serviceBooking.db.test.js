@@ -117,9 +117,11 @@ test('paid booking journey: form, details, checkout, payment, documents, manager
       for (const [key, type] of [['bt_form16', 'optional'], ['bt_pan', 'mandatory']]) {
         tempDocs.push((await q("INSERT INTO service_documents (service_id,document_name,document_key,is_mandatory,is_expirable,requirement_type,sort_order) VALUES (?,?,?,?,0,?,900)", [svc.id, key === 'bt_pan' ? 'Test PAN copy' : 'Test Form 16', key, type === 'mandatory' ? 1 : 0, type])).insertId);
       }
-      const rules = await booking.updateDocumentRules(tempDocs[0], { requirement_type: 'conditional', condition_rule: { field: 'income_source', op: 'equals', value: 'salary' }, instructions: 'Upload Form 16 from your employer.', reason: 'Booking test' }, actor);
-      assert.deepEqual(rules.condition_rule, { field: 'income_source', op: 'equals', value: 'salary' });
-      await booking.updateDocumentRules(tempDocs[1], { requires_document_number: true, number_label: 'PAN number', reason: 'Booking test' }, actor);
+      // Live rows change only through the approved document workflow (20261204_01/02).
+      await assert.rejects(booking.updateDocumentRules(tempDocs[0], { requirement_type: 'optional', reason: 'Booking test' }, actor), e => e.status === 409 && e.code === 'DOCUMENT_PUBLICATION_REQUIRED');
+      // Rules for the temporary fixture rows are set directly (test data only).
+      await q("UPDATE service_documents SET requirement_type='conditional', is_mandatory=0, condition_rule=?, instructions='Upload Form 16 from your employer.' WHERE id=?", [JSON.stringify({ field: 'income_source', op: 'equals', value: 'salary' }), tempDocs[0]]);
+      await q("UPDATE service_documents SET requires_document_number=1, number_label='PAN number' WHERE id=?", [tempDocs[1]]);
     });
 
     await t.test('effective form: variant override, prefill and enquiry-only refusal', async () => {
@@ -220,7 +222,7 @@ test('paid booking journey: form, details, checkout, payment, documents, manager
       const before = (await q('SELECT form_snapshot, answers_json, document_requirements FROM service_order_booking_details WHERE parent_order_id=?', [parent]))[0];
       const saved = await booking.saveFormDraft(svc.id, { definition: definition(false) }, actor);
       await booking.publishForm(svc.id, { reason: 'Booking test v2', token: saved.draft.token }, actor);
-      await booking.updateDocumentRules(tempDocs[0], { requirement_type: 'optional', reason: 'Booking test' }, actor);
+      await q("UPDATE service_documents SET requirement_type='optional', condition_rule=NULL WHERE id=?", [tempDocs[0]]); // temporary fixture row
       const after = (await q('SELECT form_snapshot, answers_json, document_requirements, form_version_no FROM service_order_booking_details WHERE parent_order_id=?', [parent]))[0];
       assert.equal(after.form_snapshot, before.form_snapshot); assert.equal(after.answers_json, before.answers_json); assert.equal(after.document_requirements, before.document_requirements);
       assert.equal(after.form_version_no, 1);
@@ -315,7 +317,14 @@ test('paid booking journey: form, details, checkout, payment, documents, manager
       const withCoins = await call(checkout.getCheckoutPreview, { user: customer, query: { redeem_coins: '100' } });
       assert.equal(withCoins.body.data.booking.ready, true);
       const coinSummary = withCoins.body.data.summary;
-      assert.ok(Number(coinSummary.redeem_coins) > 0, 'coins applied in the quote');
+      if (process.env.SERVICE_WALLET_SETTLEMENT_ENABLED === 'true') assert.ok(Number(coinSummary.redeem_coins) > 0, 'coins applied in the quote');
+      else {
+        // Disabled capability: the quote applies no coins and says why (never advertised).
+        assert.equal(Number(coinSummary.redeem_coins), 0, 'no coins quoted while settlement is disabled');
+        assert.equal(coinSummary.wallet_capabilities.redemption_enabled, false);
+        assert.equal(coinSummary.max_redeem_coins, 0); assert.equal(coinSummary.earn_coins, 0);
+        assert.ok(coinSummary.redemption_refused_reason);
+      }
       if (process.env.SERVICE_WALLET_SETTLEMENT_ENABLED !== 'true') {
         // Existing gate (pending approval): Place Order with coins is refused before anything is written.
         const refused = await call(checkout.addToCheckout, { user: customer, body: { address_id: address, redeem_coins: 100, expected_payable: coinSummary.final_payable_amount } });

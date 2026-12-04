@@ -3,6 +3,9 @@ const CartModel = require("../models/serviceCartModel");
 const { getBestServiceOffer, getBestBundleOffer } = require("../utils/serviceOffers");
 const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
 const { liveServiceSql } = require("../utils/serviceMasterSchema");
+const { walletCapability } = require("../utils/serviceReadinessSchema");
+const { getWalletBalance } = require("../../../../services/rewards/serviceWalletService");
+const { customerRp, customerBill, attachLineCatalogPricing } = require("../utils/customerCheckoutPricing");
 
 class ServiceCartController {
   async addToCart(req, res) {
@@ -266,11 +269,21 @@ class ServiceCartController {
         cartData.individual_items.reduce((s, i) => s + Number(i.price), 0) +
         cartData.bundles.reduce((s, b) => s + Number(b.bundle_total), 0);
 
+      // Catalogue pricing per line and this customer's wallet eligibility (no coins applied).
+      const lines = [...cartData.individual_items, ...cartData.bundles.flatMap((b) => b.items || [])];
+      const capability = await walletCapability(db);
+      await attachLineCatalogPricing(lines, db, capability);
+      const walletBalance = await getWalletBalance(db, userId);
+      const pricing = customerRp(lines, walletBalance, capability);
+
       res.json({
         success: true,
         data: {
           ...cartData,
           total,
+          pricing,
+          bill: customerBill(lines),
+          wallet_capabilities: { settlement_enabled: capability.settlement_enabled, redemption_enabled: capability.redemption_enabled, earning_enabled: capability.earning_enabled, unavailable_reason: capability.unavailable_reason },
         },
       });
     } catch (err) {

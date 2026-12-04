@@ -165,6 +165,8 @@ Every preview now also returns `data.booking` alongside the existing `summary`. 
 - `required_address_type`: `billing` (default) or `service_location`, when at least one service needs a visit, inspection or delivery address. Label the address picker accordingly. The existing `address_id` is still sent.
 - Disable **Pay** when `booking.ready` is false. Send the customer back to the item whose `status` is `missing`/`invalid`. When `code` is `BOOKING_VARIANT_CHANGED`, ask them to review that item's details again.
 - At-actual fees and rewards: use the existing `summary.additional_fee_notices`, `earn_coins` and `redeem_coins`.
+- **CHANGED (2026-12-04)** — wallet capabilities: every preview's `summary` now carries `wallet_capabilities {settlement_enabled, redemption_enabled, earning_enabled, unavailable_reason, available_coins, max_redeem_coins, applied_redeem_coins, earn_coins}`. While service settlement is disabled (current state) the preview applies **no** coins (`redeem_coins: 0`, `redemption_refused_reason` set), and `earn_coins` / `max_redeem_coins` are 0; the configured values move to `configured_earn_coins` / `configured_max_redeem_coins`. Hide the coin slider when `redemption_enabled` is false. Real example: [service-module-api-integration.md §3](service-module-api-integration.md#3-checkout-previews--wallet-capabilities-cart-checkout-preview-buy-now-bundle).
+- **CHANGED** — a legacy variant with no price (₹0.00) is now refused like enquiry-only (`409 SERVICE_ENQUIRY_ONLY`) instead of being quoted at ₹0.
 
 ---
 
@@ -195,7 +197,8 @@ Errors. No order is created for any of these, and the cart and drafts are kept:
 | `409 BOOKING_DETAILS_REQUIRED` | Only when `SERVICE_BOOKING_REQUIRED=true`: an item has no details. | Same. |
 | `409 SERVICE_PRICE_CHANGED` | The payable amount changed. `data.payable` holds the new amount. | Show the new total, ask the customer to accept, and resend with the new `expected_payable`. |
 | `409 SERVICE_ENQUIRY_ONLY` | The service became enquiry-only. | Remove it and offer the enquiry. |
-| `503 SERVICE_SETTLEMENT_DISABLED` | Coin redemption at Place Order is turned off on this server (existing `SERVICE_WALLET_SETTLEMENT_ENABLED` gate). | Retry with `redeem_coins: 0` after the customer confirms the new total. |
+| `503 SERVICE_SETTLEMENT_DISABLED` | Coin redemption at Place Order is turned off on this server (existing `SERVICE_WALLET_SETTLEMENT_ENABLED` gate). Now checked first, before pricing. | Retry with `redeem_coins: 0` after the customer confirms the new total. |
+| `503 RAZORPAY_LIVE_BLOCKED` | (create-order) live Razorpay keys on a non-production server. | Show the message; the order stays unpaid. |
 
 Real examples:
 
@@ -249,6 +252,26 @@ Verified. The response now also says what to show next:
 | `track_service` | `payment_done` | **Track Service**. |
 
 `payment_done` is new for orders placed after this release that need no mandatory documents. Managers can move these straight to In Progress. Existing orders keep their current statuses.
+
+### 5.1 Payment behaviour verified by tests (2026-12-04)
+
+`npm run test:service-payments:db` (local DB, no Razorpay API call; callbacks are **simulated** with signatures computed locally from the test secret — not a real Razorpay test-mode transaction, because the configured test key id is not a valid `rzp_test_` key):
+
+| Case | Result |
+|---|---|
+| App retry of create-order | returns the same open Razorpay order; no second order is created |
+| Customer cancels the Razorpay sheet / payment pending | order stays `pending_payment`, `payment-status` = pending, retry possible |
+| Failed (bad) signature | `400`, nothing changes, Razorpay row stays `created` |
+| Verification interrupted mid-transaction | full rollback; the retry finalises once |
+| Duplicate / concurrent callbacks (app + webhook-style) | exactly one finalisation and one `payment_verified` event |
+| Invoice | total equals the saved order amount |
+| Zero-payable (isolated config) | settled once, no Razorpay order, no payment id, coins consumed once, ₹0 invoice |
+
+Wallet on a failed payment attempt: the `payment.failed` webhook now only marks the attempt failed (`payment_status=failed`); it **no longer releases reserved coins**, because the same Razorpay order stays payable and a retry would otherwise capture the discounted amount without coins (verified by `test:service-payments:db`). Coins are released only when the order is cancelled. With settlement disabled no coins are reserved at all. Unpaid service orders have **no** automatic expiry or customer cancellation path today (the ecommerce expiry cron does not cover services); see the final report.
+
+### 5.2 Zero-payable orders (disabled)
+
+`POST /service-orders/settle-zero-payable { parent_order_id }` confirms an order whose payable is exactly ₹0.00 without Razorpay. It is off (`SERVICE_ZERO_PAYABLE_ENABLED=false`) and also requires wallet settlement. Contract and error codes: [service-module-api-integration.md §8](service-module-api-integration.md#8-zero-payable-settlement--post-service-orderssettle-zero-payable-new-disabled).
 
 ---
 
@@ -341,6 +364,7 @@ All notifications go through `notifyUser`, so the customer's notification prefer
 7. Upload Documents: show `requirement`, `instructions`, `number_label`, expiry, and `verification_status` / `rejection_reason`. Support **Upload later** (`partial=true`) and resume from the order screen when the status is `documents_pending`.
 8. Keep the enquiry flow for `pricing_mode = enquiry_only` exactly as today.
 9. Release order: ship the app, and only then turn on `SERVICE_BOOKING_REQUIRED=true` (§10). Older app versions keep working while it is `false`.
+10. (2026-12-04) Pricing, wallet, support, trust and document-preview changes: follow the checklist in [service-module-api-integration.md §11](service-module-api-integration.md#11-mobile-handoff-checklist).
 
 ---
 
@@ -359,6 +383,16 @@ Prerequisites: Service Master migration (`20261201_01`) and Service Home migrati
 7. After the mobile release reaches users: `SERVICE_BOOKING_REQUIRED=true` and restart.
 
 Verification: `npm test`, `npm run test:service-booking`, `npm run test:service-manager`, `npm run test:service-master`, `npm run test:service-home`; on a non-production database, `SERVICE_BOOKING_DB_TEST=true npm run test:service-booking:db` (needs `RAZORPAY_TEST_API_KEY` and `RAZORPAY_TEST_SECRET_KEY`; makes no Razorpay API call).
+
+### 10.1 Service readiness release (2026-12-04)
+
+1. Back up: `mysqldump --single-transaction <db> service_documents service_document_versions service_support_contacts service_trust_claims > pre-20261204.sql`.
+2. Apply the additive migrations `server/migrations/20261204_01_*.sql` and `20261204_02_service_document_approval.sql` (locally: `npm run migrate:service-readiness` to preview, then `npm run migrate:service-readiness -- --apply`; staging/production: run the two reviewed SQL files in order through the release process). They add document versioning/approval, `is_active` on documents, support contacts and trust claims.
+3. Environment: keep `SERVICE_WALLET_SETTLEMENT_ENABLED=false`, `SERVICE_ZERO_PAYABLE_ENABLED=false`; production must use live keys with `NODE_ENV=production`; every other environment must use real `rzp_test_` keys (`RAZORPAY_ALLOW_LIVE_OUTSIDE_PRODUCTION` unset).
+4. Restart PM2 (schema checks are cached per process). Deploy the dashboard.
+5. Staged document drafts (services 1–9, 13, 14, 16, 25) are **not** live; each needs submit → approval → publish in Service Master → Documents.
+
+Rollback: redeploy the previous build; the new tables/columns are ignored by old code. Documents retired by a publication keep `is_active=0` rows; to restore, roll back in the Documents tab (creates a draft) and publish, or with the old build set `is_active=1`. Never delete `service_document_versions` — it holds the before/after history.
 
 ## 11. Rollback
 

@@ -3,8 +3,8 @@ import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { dateLabel, workspaceError } from '../shared/workspaceApi';
 import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../shared/WorkspaceUI';
 import {
-  bookingFormAction, getBookingForm, bookingFormVersions, restoreBookingForm, saveBookingFormDraft, saveDocumentRules,
-  type BookingDefinition, type BookingDocument, type BookingField, type BookingFormConfig, type BookingRule,
+  bookingFormAction, getBookingForm, bookingFormVersions, restoreBookingForm, saveBookingFormDraft,
+  type BookingDefinition, type BookingField, type BookingFormConfig, type BookingRule,
 } from './masterApi';
 
 const blankField = (index: number): BookingField => ({ key: '', label: '', input_type: 'text', placeholder: null, help_text: null, options: null, is_required: false, visible_when: null, required_when: null, validation: {}, prefill: null, variant_ids: null, sort_order: index, is_active: true });
@@ -108,7 +108,7 @@ export default function BookingFormTab({ serviceId }: { serviceId: number }) {
           <td><button className="sm-btn" disabled={busy || !reason.trim()} title={reason.trim() ? '' : 'Enter a change reason first'} onClick={() => void run(async () => { await restoreBookingForm(serviceId, row.id, reason); setVersions(null); await load(); return `Version ${row.version_no} copied into a new draft. Review and publish it to apply.`; })}><RotateCcw size={14} />Restore as draft</button></td></tr>)}
       </tbody></table>{!versions.length && <EmptyState title="No published versions yet" />}</div></section>}
 
-    <DocumentRules config={config} variantName={variantName} fieldKeys={(config.published?.definition.fields || []).map(field => field.key)} onSaved={message => { setNotice(message); void load(); }} />
+    <section className="sm-panel"><div className="sm-notice">Post-payment documents and their conditions are configured in the <strong>Documents</strong> tab (draft, preview, approval, publish). Conditions there use the published booking form answers.</div></section>
   </>;
 }
 
@@ -161,39 +161,3 @@ function RuleEditor({ label, rule, keys, ops, onChange }: { label: string; rule:
   </fieldset>;
 }
 
-function DocumentRules({ config, fieldKeys, variantName, onSaved }: { config: BookingFormConfig; fieldKeys: string[]; variantName: (id: number) => string; onSaved: (message: string) => void }) {
-  const [editing, setEditing] = useState<BookingDocument | null>(null);
-  return <section className="sm-panel">
-    <div className="sm-toolbar"><strong>Post-payment documents</strong><small>Requested after payment. Orders keep the requirements in force when they were placed.</small></div>
-    <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Document</th><th>Requirement</th><th>Variants</th><th>Condition</th><th>Document number</th><th /></tr></thead><tbody>
-      {config.documents.map(doc => <tr key={doc.id}><td>{doc.document_name}<br /><small>{doc.instructions || ''}</small></td><td>{doc.requirement_type}</td>
-        <td>{doc.applies_to_variant_ids?.length ? doc.applies_to_variant_ids.map(variantName).join(', ') : 'All'}</td>
-        <td>{doc.condition_rule ? ruleText(doc.condition_rule) : doc.condition_note || '—'}</td><td>{Number(doc.requires_document_number) ? doc.number_label || 'Required' : '—'}</td>
-        <td><button className="sm-btn" onClick={() => setEditing(doc)}>Edit rules</button></td></tr>)}
-    </tbody></table>{!config.documents.length && <EmptyState title="No documents" description="Add documents in Manage documents; then set their booking rules here." />}</div>
-    {editing && <DocumentRuleForm key={editing.id} doc={editing} config={config} fieldKeys={fieldKeys} onClose={() => setEditing(null)} onSaved={message => { setEditing(null); onSaved(message); }} />}
-  </section>;
-}
-
-function DocumentRuleForm({ doc, config, fieldKeys, onClose, onSaved }: { doc: BookingDocument; config: BookingFormConfig; fieldKeys: string[]; onClose: () => void; onSaved: (message: string) => void }) {
-  const [state, setState] = useState({ requirement_type: doc.requirement_type, applies_to_variant_ids: doc.applies_to_variant_ids || [], condition_rule: doc.condition_rule, instructions: doc.instructions || '', requires_document_number: Boolean(Number(doc.requires_document_number)), number_label: doc.number_label || '', reason: '' });
-  const [error, setError] = useState(''), [saving, setSaving] = useState(false);
-  const save = async () => {
-    setSaving(true); setError('');
-    try { await saveDocumentRules(doc.id, { ...state, condition_rule: state.requirement_type === 'conditional' ? state.condition_rule : null }); onSaved(`Rules for ${doc.document_name} saved. They apply to orders placed from now on.`); }
-    catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
-  };
-  return <div className="sm-form">
-    <h4>{doc.document_name}</h4>
-    <label>Requirement<select value={state.requirement_type} onChange={event => setState({ ...state, requirement_type: event.target.value })}><option value="mandatory">Mandatory</option><option value="conditional">Conditional (mandatory only when the condition matches)</option><option value="optional">Optional</option></select></label>
-    {state.requirement_type === 'conditional' && <RuleEditor label="Required when the booking answer" rule={state.condition_rule} keys={fieldKeys} ops={config.rule_ops} onChange={rule => setState({ ...state, condition_rule: rule })} />}
-    {state.requirement_type === 'conditional' && !fieldKeys.length && <p className="sm-help">Publish a booking form first to base conditions on its answers. Without a rule the existing condition note is shown and the legacy mandatory flag is used.</p>}
-    {config.variants.length > 1 && <fieldset><legend>Variants (none ticked = all)</legend>{config.variants.map(variant => <label key={variant.id} className="sm-checkbox"><input type="checkbox" checked={state.applies_to_variant_ids.includes(Number(variant.id))} onChange={event => setState({ ...state, applies_to_variant_ids: event.target.checked ? [...state.applies_to_variant_ids, Number(variant.id)] : state.applies_to_variant_ids.filter(id => id !== Number(variant.id)) })} />{variant.variant_code || ''} {variant.title}</label>)}</fieldset>}
-    <label>Instructions for the customer<input maxLength={500} value={state.instructions} onChange={event => setState({ ...state, instructions: event.target.value })} /></label>
-    <label className="sm-checkbox"><input type="checkbox" checked={state.requires_document_number} onChange={event => setState({ ...state, requires_document_number: event.target.checked })} />Ask for the document number</label>
-    {state.requires_document_number && <label>Number label<input maxLength={100} value={state.number_label} placeholder="e.g. PAN number" onChange={event => setState({ ...state, number_label: event.target.value })} /></label>}
-    <label>Change reason<textarea rows={2} maxLength={500} value={state.reason} onChange={event => setState({ ...state, reason: event.target.value })} /></label>
-    {error && <ErrorState message={error} />}
-    <footer><button className="sm-btn" onClick={onClose}>Cancel</button><button className="sm-btn sm-primary" disabled={saving || !state.reason.trim()} onClick={() => void save()}>{saving ? 'Saving…' : 'Save rules'}</button></footer>
-  </div>;
-}

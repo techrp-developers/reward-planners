@@ -13,6 +13,7 @@ const {
 } = require('../../ecommerce/v1/utils/rewardCalculate');
 const { getOfferCandidates, pickOffer } = require('../../ecommerce/v1/utils/activeOffers');
 const { attachServiceOffers } = require('../../service/v1/utils/serviceOffers');
+const { attachCatalogPricing } = require('../../service/v1/utils/catalogPricing');
 
 const SUPPORTED_LAYOUTS = {
   main: ['header', 'birthdays', 'stepProgress', 'exploreModules', 'moduleBanner', 'rewardsOverview'],
@@ -134,11 +135,15 @@ class CmsController {
       // offer_price is the lowest live variant offer on any banner ("from ₹x"),
       // the same price service details, cart and checkout charge.
       await attachServiceOffers(rows);
+      // services.price is a stale display column: price/starting_price/customer_pricing come from
+      // the same engine as checkout. original_price is the offer variant's regular price, or the
+      // starting price when there is no offer (no strike-through).
+      await attachCatalogPricing(rows, { variantKey: '__no_variant', serviceKey: 'id', correctServicePrice: true });
       const services = rows.map(service => ({
         ...service,
         service_image: getPublicUrl(service.service_image, service.updated_at),
         content_id: service.content_id ?? Number(entry.content_id),
-        original_price: Number(service.price),
+        original_price: service.is_offer && service.regular_price != null ? Number(service.regular_price) : Number(service.price),
       }));
       return res.json({ success: true, count: services.length, data: { content: await publicContentEntry(entry), services } });
     } catch (error) {

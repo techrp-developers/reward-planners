@@ -42,4 +42,17 @@ async function activeDocumentsSql(conn, alias = '') {
   return (await readinessSchemaReady(conn)) ? ` AND ${alias ? `${alias}.` : ''}is_active = 1` : '';
 }
 
-module.exports = { readinessSchemaReady, resetReadinessSchemaCache, walletCapability, zeroPayableEnabled, activeDocumentsSql };
+// Migration 20261205_01: approved MRP, GST-inclusive fixed prices, unpaid-order closures.
+const PRICING_PRESENTATION = ['service_variants.approved_mrp', 'service_variants.mrp_approved_by', 'service_variants.price_includes_gst', 'service_payment_closures.state'];
+let presentationCached = null, presentationAt = 0;
+async function pricingPresentationReady(conn) {
+  if (presentationCached === true) return true;
+  if (presentationCached === false && Date.now() - presentationAt < 60000) return false;
+  const [rows] = await conn.query(`SELECT CONCAT(TABLE_NAME,'.',COLUMN_NAME) AS name FROM information_schema.COLUMNS
+    WHERE TABLE_SCHEMA=DATABASE() AND CONCAT(TABLE_NAME,'.',COLUMN_NAME) IN (?)`, [PRICING_PRESENTATION]);
+  presentationCached = rows.length === PRICING_PRESENTATION.length; presentationAt = Date.now();
+  return presentationCached;
+}
+function resetPricingPresentationCache() { presentationCached = null; presentationAt = 0; }
+
+module.exports = { readinessSchemaReady, resetReadinessSchemaCache, walletCapability, zeroPayableEnabled, activeDocumentsSql, pricingPresentationReady, resetPricingPresentationCache };

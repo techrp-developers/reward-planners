@@ -75,6 +75,9 @@ router.get("/home/sections/:sectionKey", ServiceController.getHomeSectionItems);
 // Related
 router.get("/related/:serviceId", ServiceController.getRelatedServices);
 
+// Support contact, trust statistics and wallet capabilities (replaces the app's static supportConfig)
+router.get("/support-config", ServiceController.getSupportConfig);
+
 // Home sections are managed through Service Manager → Home Screen Management
 // (draft → validate → publish). Direct writes here would bypass validation and be
 // overwritten on the next publish, so they are refused. Audit 2026-12-02: no caller

@@ -21,7 +21,16 @@ async function priceStandaloneLines(items, conn, { onEnquiry = 'throw' } = {}) {
   const configs = await loadPricingConfigs(items.map(item => item.variant_id), conn);
   for (const item of items) {
     const config = configs.get(Number(item.variant_id));
-    if (!config || config.pricing_mode === 'legacy') { item.pricing_mode = 'legacy'; continue; }
+    if (!config || config.pricing_mode === 'legacy') {
+      // A legacy variant without a price is never sold at ₹0: it is handled like enquiry-only
+      // (the catalogue shows it as "Price on enquiry").
+      if (!(Number(config?.price ?? item.price) > 0)) {
+        if (onEnquiry === 'throw') throw enquiryOnly(item.service_name);
+        Object.assign(item, { pricing_mode: 'enquiry_only', unavailable: true, unavailable_reason: 'Price on enquiry. Remove it and submit an enquiry.' });
+        continue;
+      }
+      item.pricing_mode = 'legacy'; continue;
+    }
     if (config.pricing_mode === 'enquiry_only') {
       if (onEnquiry === 'throw') throw enquiryOnly(item.service_name);
       Object.assign(item, { pricing_mode: 'enquiry_only', unavailable: true, unavailable_reason: 'Available on enquiry only. Remove it and submit an enquiry.' });
@@ -77,8 +86,79 @@ const publicQuote = quote => {
   return rest;
 };
 
+const dec = paise => M.decimal(paise);
+const sumOrNull = (values) => (values.some(value => value === null) ? null : values.reduce((a, b) => a + b, 0n));
+
+/** One bill line from a finalized cart/checkout line (same values Place Order saves). */
+function billLine(item, states) {
+  const quantity = BigInt(item.quantity || 1);
+  const coins = BigInt(Math.max(0, Math.floor(Number(item.redeem_coins || 0))));
+  const final = M.paise(String(item.final_price ?? item.price));
+  const q = item.quote;
+  const base = { variant_id: item.variant_id ?? null, service_id: item.service_id ?? null, bundle_id: item.bundle_id ?? null,
+    service_name: item.service_name || item.title || null, quantity: Number(quantity), rp_coins: Number(coins) };
+  if (q && q.pricing_mode === 'fixed_price') {
+    const service = M.paise(q.payable_without_redemption);
+    const regular = item.regular_price != null ? M.paise(String(Number(item.regular_price).toFixed(2))) : service;
+    const split = splitGst(q.gst_amount, states || {});
+    return { ...base, pricing_mode: 'fixed_price', gst_configured: true, gst_inclusive: Boolean(q.tax_inclusive),
+      professional_fee: q.professional_fee, effective_professional_fee: q.effective_professional_fee,
+      regular_price: dec(regular), promo_discount: dec(regular - service), service_price: dec(service),
+      rp_benefit: dec(service - final), taxable_amount: q.taxable_amount, gst_rate: q.gst_rate, gst_amount: q.gst_amount,
+      cgst_amount: split.cgst_amount, sgst_amount: split.sgst_amount, igst_amount: split.igst_amount, supply_type: split.supply_type,
+      govt_fee_type: q.govt_fee_type, govt_fee: q.govt_fee, follow_up_fee_type: q.follow_up_fee_type, follow_up_fee: q.follow_up_fee,
+      additional_fee_notice: q.additional_fee_notice, final_payable: dec(final), earn_coins_configured: Number(q.reward_coins || 0) };
+  }
+  // Legacy and bundle lines: the price is GST-inclusive and no GST rate is configured, so no
+  // tax amount is invented; 1 coin lowers the payable by ₹1.
+  const service = final + coins * 100n;
+  const regular = item.regular_price != null ? M.paise(String(Number(item.regular_price).toFixed(2))) : service;
+  return { ...base, pricing_mode: item.bundle_id ? 'bundle' : 'legacy', gst_configured: false, gst_inclusive: true,
+    professional_fee: null, effective_professional_fee: null,
+    regular_price: dec(regular > service ? regular : service), promo_discount: dec(regular > service ? regular - service : 0n), service_price: dec(service),
+    rp_benefit: dec(coins * 100n), taxable_amount: null, gst_rate: null, gst_amount: null, cgst_amount: null, sgst_amount: null, igst_amount: null, supply_type: null,
+    govt_fee_type: 'none', govt_fee: null, follow_up_fee_type: 'none', follow_up_fee: null, additional_fee_notice: null,
+    final_payable: dec(final), earn_coins_configured: Number(item.rewards?.earn_coins || 0) };
+}
+
+/**
+ * Authoritative bill for Cart / Review & Pay: regular price, promotion, RP coins and their
+ * value, taxable value, GST (CGST/SGST or IGST when both states are known), fees, notices
+ * and the final payable. Lines without a configured GST rate are listed in
+ * missing_tax_configuration instead of being given a fabricated tax amount.
+ */
+function buildBill(items, states = null) {
+  const lines = items.filter(item => !item.unavailable).map(item => billLine(item, states));
+  const times = (line, key) => (line[key] == null ? null : M.paise(line[key]) * BigInt(line.quantity));
+  const total = key => sumOrNull(lines.map(line => times(line, key)));
+  const taxed = lines.filter(line => line.gst_configured);
+  const taxTotal = key => (taxed.length ? sumOrNull(taxed.map(line => times(line, key))) : null);
+  const totals = {
+    regular_price: dec(total('regular_price')), promo_discount: dec(total('promo_discount')), service_price: dec(total('service_price')),
+    rp_coins: lines.reduce((sum, line) => sum + line.rp_coins * line.quantity, 0), rp_benefit: dec(total('rp_benefit')),
+    taxable_amount: taxTotal('taxable_amount') === null ? null : dec(taxTotal('taxable_amount')),
+    gst_amount: taxTotal('gst_amount') === null ? null : dec(taxTotal('gst_amount')),
+    cgst_amount: taxTotal('cgst_amount') === null ? null : dec(taxTotal('cgst_amount')),
+    sgst_amount: taxTotal('sgst_amount') === null ? null : dec(taxTotal('sgst_amount')),
+    igst_amount: taxTotal('igst_amount') === null ? null : dec(taxTotal('igst_amount')),
+    govt_fee: dec(lines.reduce((sum, line) => sum + (times(line, 'govt_fee') || 0n), 0n)),
+    follow_up_fee: dec(lines.reduce((sum, line) => sum + (times(line, 'follow_up_fee') || 0n), 0n)),
+    final_payable: dec(total('final_payable')),
+  };
+  return {
+    lines, totals,
+    gst_rates: [...new Set(taxed.map(line => line.gst_rate))],
+    tax_complete: lines.length > 0 && lines.every(line => line.gst_configured),
+    supply_type: taxed.length ? (taxed.every(line => line.supply_type === taxed[0].supply_type) ? taxed[0].supply_type : 'mixed') : null,
+    missing_tax_configuration: lines.filter(line => !line.gst_configured).map(line => ({ variant_id: line.variant_id, bundle_id: line.bundle_id, service_name: line.service_name,
+      reason: line.bundle_id ? 'Bundle price is GST-inclusive; no GST rate is configured for the bundle.' : 'Legacy price is GST-inclusive; no GST rate is configured for this variant.' })),
+    additional_fee_notices: [...new Set(lines.map(line => line.additional_fee_notice).filter(Boolean))],
+    coin_value: '1.00', rp_is_promotion: false,
+  };
+}
+
 /** Totals across lines after finalizeLines(). */
-function pricingSummary(items) {
+function pricingSummary(items, states = null) {
   let taxable = 0n, gst = 0n, govt = 0n, follow = 0n, payable = 0n, hasTax = false;
   const notices = new Set();
   for (const item of items) {
@@ -97,6 +177,7 @@ function pricingSummary(items) {
     payable_total: Number(M.decimal(payable)),
     tax_breakdown: hasTax ? { taxable_amount: M.decimal(taxable), gst_amount: M.decimal(gst), govt_fee_amount: M.decimal(govt), follow_up_fee_amount: M.decimal(follow) } : null,
     has_additional_fees: notices.size > 0, additional_fee_notices: [...notices],
+    bill: buildBill(items, states),
   };
 }
 
@@ -138,4 +219,4 @@ function assertExpectedPayable(expected, actual) {
   }
 }
 
-module.exports = { priceStandaloneLines, bundleIndividualPrices, finalizeLines, pricingSummary, supplyStates, orderSnapshot, assertExpectedPayable, enquiryOnly };
+module.exports = { priceStandaloneLines, bundleIndividualPrices, finalizeLines, pricingSummary, buildBill, supplyStates, orderSnapshot, assertExpectedPayable, enquiryOnly };

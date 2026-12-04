@@ -5,7 +5,6 @@ const {
 } = require("./paymentFinalizer");
 const { notifyUser } = require("../../../common/utils/notification");
 const { notifyNewServiceOrder } = require("../../../../services/whatsapp/adminNotificationService");
-const { releaseServiceCoins } = require("../../../../services/rewards/serviceWalletService");
 const ServiceOrderModel = require("../models/serviceOrderModel");
 
 async function processEvent(req) {
@@ -131,25 +130,18 @@ async function processEvent(req) {
 
     const parentOrderId = rpOrder[0].ref_id;
 
-    const failureConn = await db.getConnection();
-    try {
-      await failureConn.beginTransaction();
-      const released = await releaseServiceCoins(failureConn, parentOrderId);
-      await failureConn.execute(
+    // A failed attempt does not close the Razorpay order: Razorpay lets the customer retry the
+    // same order, whose amount already deducts the redeemed coins. Releasing the coins here let a
+    // retry be paid at the discounted amount while verification then failed on the released
+    // reservation (payment captured, order unpaid). Coins therefore stay reserved; they are
+    // released only when the unpaid order is cancelled (manager cancellation path).
+    await db.execute(
       `UPDATE service_orders
-       SET payment_status = 'failed',
-           reward_coins_used = CASE WHEN ? THEN 0 ELSE reward_coins_used END
+       SET payment_status = 'failed'
        WHERE parent_order_id = ?
        AND COALESCE(payment_status, 'pending') NOT IN ('paid', 'failed')`,
-      [released ? 1 : 0, parentOrderId],
-      );
-      await failureConn.commit();
-    } catch (error) {
-      await failureConn.rollback();
-      throw error;
-    } finally {
-      failureConn.release();
-    }
+      [parentOrderId],
+    );
 
     const [[orderUser]] = await db.execute(
       `SELECT user_id FROM service_orders WHERE parent_order_id = ? LIMIT 1`,

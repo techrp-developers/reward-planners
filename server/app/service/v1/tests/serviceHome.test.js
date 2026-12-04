@@ -169,5 +169,5 @@ test('enquiry-only services always show Enquire Now, even with a custom CTA', ()
   assert.equal(card.cta_label, 'Enquire Now');
   assert.equal(card.subtitle, 'Court filing support');
   assert.equal(card.pricing.enquiry_only, true);
-  assert.equal(card.pricing.payable, undefined, 'no amount, never ₹0');
+  assert.equal(card.pricing.payable ?? null, null, 'no amount, never ₹0');
 });
