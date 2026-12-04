@@ -1,3 +1,4 @@
+const { parseSectionIds, requireOwnedProduct, saveSections } = require("../services/vendorProductSections");
 const ProductModel = require("../models/productModel");
 const db = require("../config/database");
 const fs = require("fs");
@@ -134,6 +135,7 @@ class ProductController {
 
       const vendorId = req.user.vendor_id;
       const body = req.body;
+      const sectionIds = parseSectionIds(body.section_ids);
 
       if (!vendorId) {
         return res.status(404).json({
@@ -176,6 +178,8 @@ class ProductController {
         vendorId,
         body,
       );
+
+      await saveSections(connection, productId, sectionIds);
 
       // 1.5 Attributes
       if (body.attributes) {
@@ -326,7 +330,7 @@ class ProductController {
     } catch (err) {
       if (connection) await connection.rollback();
       console.error("PRODUCT CREATE ERROR:", err);
-      return res.status(500).json({ success: false, message: err.message });
+      return res.status(err.status || 500).json({ success: false, message: err.message });
     } finally {
       if (connection) connection.release();
     }
@@ -753,12 +757,16 @@ class ProductController {
       const productId = req.params.id;
       const vendorId = req.user.vendor_id;
       const body = req.body;
+      const sectionIds = parseSectionIds(body.section_ids);
       const files = req.files;
       if (!productId) {
         return res
           .status(400)
           .json({ success: false, message: "Product ID is required" });
       }
+
+      await requireOwnedProduct(connection, productId, vendorId);
+      await saveSections(connection, productId, sectionIds);
 
       await ProductModel.updateProduct(
         connection,
@@ -776,7 +784,7 @@ class ProductController {
     } catch (err) {
       if (connection) await connection.rollback();
       console.error("PRODUCT UPDATE ERROR:", err);
-      return res.status(500).json({
+      return res.status(err.status || 500).json({
         success: false,
         message: err.message,
       });

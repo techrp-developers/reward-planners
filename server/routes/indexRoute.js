@@ -36,6 +36,7 @@ router.use("/auth", authRoutes);
 router.use("/vendor", vendorRoutes);
 router.use("/manager", managerRoutes);
 router.use("/product", productRoutes);
+router.use("/store-sections", require("./storeSectionRoutes"));
 router.use("/variant", variantRoutes);
 router.use("/category", categoryRoutes);
 router.use("/warehouse", wareHouseRoutes);

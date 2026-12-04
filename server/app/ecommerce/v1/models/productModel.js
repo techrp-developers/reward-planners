@@ -1,3 +1,4 @@
+const { addSectionFilter } = require("../../../../utils/storeSections");
 const { discoveryOrder } = require("../utils/productDiscovery");
 const db = require("../../../../config/database");
 const RewardModel = require("../../../../models/rewardModel");
@@ -221,10 +222,11 @@ class ProductModel {
 
   // Get Product By ID
 
-  async getAllProducts({ search, sortBy, sortOrder, limit, offset, brandName }) {
+  async getAllProducts({ search, sortBy, sortOrder, limit, offset, brandName, section }) {
     try {
       const conditions = [];
       const params = [];
+      addSectionFilter(conditions, params, section);
 
       if (brandName !== undefined) {
         conditions.push("LOWER(TRIM(p.brand_name)) = LOWER(?)");
@@ -987,6 +989,7 @@ class ProductModel {
   // Get Products By Subcategory
 
   async getProductsByCategory({
+    section,
     search,
     brandName = null,
     searchBrands = false,
@@ -1002,6 +1005,7 @@ class ProductModel {
     try {
       const conditions = [];
       const params = [];
+      addSectionFilter(conditions, params, section);
 
       /* ===============================
        SEARCH
@@ -1288,6 +1292,7 @@ class ProductModel {
   }
 
   async getProductsBySubcategory({
+    section,
     search,
     sortBy,
     sortOrder,
@@ -1301,6 +1306,7 @@ class ProductModel {
     try {
       const conditions = [];
       const params = [];
+      addSectionFilter(conditions, params, section);
 
       /* ===============================
        VISIBILITY RULES
@@ -1479,6 +1485,9 @@ class ProductModel {
           LIMIT 1
         )
 
+      LEFT JOIN (SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
+        FROM product_reviews WHERE status = 'approved' GROUP BY product_id) rev
+        ON rev.product_id = p.product_id
       ${whereClause}
       `,
         params,
@@ -1694,7 +1703,7 @@ class ProductModel {
   }
 
   // Load Products
-  async loadProducts({ search, limit, offset }) {
+  async loadProducts({ search, limit, offset, section }) {
     const term = typeof search === "string" ? search.trim() : "";
     // An exact brand search should return that brand only, even when another
     // product mentions the brand in its title. Otherwise allow partial matches.
@@ -1711,6 +1720,7 @@ class ProductModel {
       if (brands.length) brandName = term;
     }
     return this.getProductsByCategory({
+      section,
       search: term,
       brandName,
       searchBrands: true,
@@ -2157,8 +2167,11 @@ class ProductModel {
   }
 
   // New Arrivals
-  async getNewArrivals(limit = 10, offset = 0, search = '', seed) {
+  async getNewArrivals(limit = 10, offset = 0, search = '', seed, section) {
     try {
+      const sectionConditions = [];
+      const sectionParams = [];
+      addSectionFilter(sectionConditions, sectionParams, section);
       const query = `
       SELECT
         p.product_id,
@@ -2239,12 +2252,13 @@ class ProductModel {
         AND p.created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY)
         AND p.created_at <= UTC_TIMESTAMP()
 
+      ${sectionConditions.length ? `AND ${sectionConditions.join(" AND ")}` : ""}
       ORDER BY ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
     `;
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
-      const [rows] = await db.execute(query, [search, search, String(limit), String(offset)]);
+      const [rows] = await db.execute(query, [search, search, ...sectionParams, String(limit), String(offset)]);
       await applyActiveOffers(rows);
 
       /* ===============================

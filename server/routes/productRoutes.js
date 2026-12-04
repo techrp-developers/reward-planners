@@ -5,6 +5,30 @@ const { productUpload } = require("../middleware/mediaUpload/productUpload");
 const { bulkProductUpload } = require("../middleware/mediaUpload/bulkProductUpload");
 const { authenticateToken, authorizeRoles } = require("../middleware/auth");
 
+// Section choices include previously assigned inactive sections when editing.
+router.get("/section-options", authenticateToken, authorizeRoles("vendor"), async (req, res) => {
+  const db = require("../config/database");
+  try {
+    const rawId = req.query.product_id;
+    const productId = rawId === undefined ? null : Number(rawId);
+    if (rawId !== undefined && (typeof rawId !== "string" || !Number.isSafeInteger(productId) || productId < 1)) {
+      return res.status(400).json({ success: false, message: "Invalid product ID" });
+    }
+    if (productId !== null) {
+      const [[product]] = await db.execute("SELECT product_id FROM eproducts WHERE product_id=? AND vendor_id=? AND is_deleted=0", [productId, req.user.vendor_id || null]);
+      if (!product) return res.status(404).json({ success: false, message: "Product not found" });
+    }
+    const [data] = await db.execute(`SELECT ss.section_id, ss.name, ss.is_active,
+      (ps.product_id IS NOT NULL) AS selected FROM store_sections ss
+      LEFT JOIN product_sections ps ON ps.section_id=ss.section_id AND ps.product_id=?
+      WHERE ss.is_active=1 OR ps.product_id IS NOT NULL ORDER BY ss.sort_order, ss.section_id`, [productId]);
+    res.json({ success: true, data });
+  } catch (error) {
+    console.error("Section options error:", error.code || error.message);
+    res.status(500).json({ success: false, message: "Unable to load sections" });
+  }
+});
+
 const { processCoverImage, prepareCoverImage } = require("../controllers/coverImageController");
 const { coverImageUpload, coverImageLimiter, coverImageConcurrency } = require("../middleware/mediaUpload/coverImageUpload");
 

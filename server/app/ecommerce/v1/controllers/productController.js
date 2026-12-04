@@ -149,6 +149,7 @@ class ProductController {
         req.query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC";
 
       const { products, totalItems } = await ProductModel.getAllProducts({
+        section: req.query.section,
         brandName,
         search,
         sortBy,
@@ -303,6 +304,7 @@ class ProductController {
 
       const { products, category_name, totalItems } =
         await ProductModel.getProductsByCategory({
+        section: req.query.section,
           search,
           sortBy,
           sortOrder,
@@ -455,6 +457,7 @@ class ProductController {
 
       const { products, subcategory_name, totalItems } =
         await ProductModel.getProductsBySubcategory({
+        section: req.query.section,
           search,
           sortBy,
           sortOrder,
@@ -1129,7 +1132,7 @@ class ProductController {
       const seed = discoverySeed(req.query.seed);
       const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
 
-      const products = await ProductModel.getNewArrivals(limit, offset, search, seed);
+      const products = await ProductModel.getNewArrivals(limit, offset, search, seed, req.query.section);
 
       await addWishlistStatus(products, req.user?.user_id);
 
@@ -1476,6 +1479,7 @@ class ProductController {
       const offset = (page - 1) * limit;
 
       const { products, totalItems } = await ProductModel.loadProducts({
+        section: req.query.section,
         search: q,
         limit,
         offset,
