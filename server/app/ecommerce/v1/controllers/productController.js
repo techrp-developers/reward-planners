@@ -1,4 +1,5 @@
 const { discoverySeed } = require("../utils/productDiscovery");
+const { addSectionFilter } = require("../../../../utils/storeSections");
 const ProductModel = require("../models/productModel");
 const RewardModel = require("../../../../models/rewardModel");
 const db = require("../../../../config/database");
@@ -1347,6 +1348,19 @@ class ProductController {
   // category with subcategories
   async getCategoriesWithSubcategories(req, res) {
     try {
+      const conditions = [];
+      const params = [];
+      addSectionFilter(conditions, params, req.query.section);
+      const departmentProducts = conditions.length ? `
+        AND EXISTS (SELECT 1 FROM eproducts p
+          WHERE p.category_id = c.category_id
+            AND p.status = 'approved' AND p.is_visible = 1
+            AND p.is_searchable = 1 AND p.is_deleted = 0
+            AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
+            AND ${conditions.join(' AND ')})` : '';
+      const departmentSubcategories = departmentProducts.replace(
+        'p.category_id = c.category_id', 'p.subcategory_id = sc.subcategory_id',
+      );
       const [rows] = await db.execute(`
       SELECT 
         c.category_id,
@@ -1361,10 +1375,12 @@ class ProductController {
       LEFT JOIN sub_categories sc 
         ON sc.category_id = c.category_id 
         AND sc.status = 1
+        ${departmentSubcategories}
       WHERE c.status = 1 
         AND c.is_visible_in_ui = 1
+        ${departmentProducts}
       ORDER BY c.category_name ASC, sc.subcategory_name ASC
-    `);
+    `, [...params, ...params]);
 
       const categoryMap = {};
 
