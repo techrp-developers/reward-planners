@@ -2,6 +2,7 @@
  * Mobile mutual fund investment routes, mounted at /v1/mf.
  * (The article / education CMS is separate and stays at /v1/mutual-fund.)
  */
+const drainMode = require("../../../../middleware/drainMode");
 const express = require("express");
 const rateLimit = require("express-rate-limit");
 const { createController, errorHandler } = require("../controllers/mfInvestController");
@@ -72,37 +73,37 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
 
   // Mandates
   router.get("/mandates", mf.listMandates);
-  router.post("/mandates", mf.createMandate);
+  router.post("/mandates", drainMode, mf.createMandate);
   router.post("/mandates/:id/refresh", mf.refreshMandate);
   router.post("/mandates/:id/image", mf.uploadMandateImage);
 
   // Orders
   router.get("/orders", mf.listOrders);
-  router.post("/orders/purchase", mf.purchase);
-  router.post("/orders/redeem", mf.redeem);
-  router.post("/orders/switch", mf.switchUnits);
+  router.post("/orders/purchase", drainMode, mf.purchase);
+  router.post("/orders/redeem", drainMode, mf.redeem);
+  router.post("/orders/switch", drainMode, mf.switchUnits);
   router.get("/orders/:id", mf.getOrder);
   router.post("/orders/:id/refresh", mf.refreshOrder);
   router.post("/orders/:id/cancel", mf.cancelOrder);
   router.post("/orders/:id/utr", mf.updateUtr);
 
   // Payments
-  router.post("/payments", mf.createPayment);
+  router.post("/payments", drainMode, mf.createPayment);
   router.get("/payments/:id", mf.getPayment);
 
   // Systematic plans
   router.get("/plans", mf.listPlans);
-  router.post("/plans/sip", mf.createSip);
-  router.post("/plans/xsip", mf.createXsip);
-  router.post("/plans/stp", mf.createStp);
-  router.post("/plans/swp", mf.createSwp);
+  router.post("/plans/sip", drainMode, mf.createSip);
+  router.post("/plans/xsip", drainMode, mf.createXsip);
+  router.post("/plans/stp", drainMode, mf.createStp);
+  router.post("/plans/swp", drainMode, mf.createSwp);
   router.get("/plans/:id", mf.getPlan);
   router.post("/plans/:id/refresh", mf.refreshPlan);
-  router.post("/plans/:id/topup", mf.createTopup);
+  router.post("/plans/:id/topup", drainMode, mf.createTopup);
   router.post("/plans/:id/cancel", mf.cancelPlan);
   router.post("/plans/:id/pause", mf.pausePlan);
   router.post("/plans/:id/amc-pause", mf.amcPausePlan);
-  router.post("/plans/:id/modify", mf.modifyPlan);
+  router.post("/plans/:id/modify", drainMode, mf.modifyPlan);
   router.post("/plans/:id/umrn", mf.mapUmrn);
 
   // Reports

@@ -1,3 +1,4 @@
+const drainMode = require("../../../middleware/drainMode");
 const express = require("express");
 const router = express.Router();
 const ServiceController = require("../controller/serviceController");
@@ -33,10 +34,10 @@ router.delete(
 
 // =======================================checkout============================================
 // add to checkout
-router.post("/cart", authenticateClient, ServiceController.addToCheckout);
+router.post("/cart", authenticateClient, drainMode, ServiceController.addToCheckout);
 
 // buy now
-router.post("/buy-now", authenticateClient, ServiceController.buyNow);
+router.post("/buy-now", authenticateClient, drainMode, ServiceController.buyNow);
 
 // get cart checkout Details
 router.get(
@@ -57,6 +58,7 @@ router.get(
 router.post(
   "/create-order",
   authenticateClient,
+  drainMode,
   ServiceController.createPaymentOrder,
 );
 
