@@ -266,51 +266,68 @@ class MfModel {
       [categoryId],
     );
 
-    for (const parent of parents) {
-      parent.icon = getPublicUrl(parent.icon);
-      const [children] = await db.execute(
-        `
+    if (!parents.length) return parents;
+
+    // Fetch each level once instead of issuing a query for every tree node.
+    const [children] = await db.execute(
+      `
       SELECT
         id,
         title,
-        sort_order
+        sort_order,
+        parent_section_id
       FROM content_sections
-      WHERE parent_section_id = ?
+      WHERE parent_section_id IN (${parents.map(() => "?").join(",")})
         AND status = 1
       ORDER BY sort_order
       `,
-        [parent.id],
-      );
+      parents.map((parent) => parent.id),
+    );
 
-      for (const child of children) {
-        const [articles] = await db.execute(
-          `
+    const articlesBySection = new Map();
+    if (children.length) {
+      const [articles] = await db.execute(
+        `
         SELECT
           id,
           title,
           short_description,
           thumbnail,
-          updated_at
+          updated_at,
+          section_id
         FROM content_articles
-        WHERE section_id = ?
+        WHERE section_id IN (${children.map(() => "?").join(",")})
           AND status = 1
         ORDER BY sort_order
         `,
-          [child.id],
-        );
+        children.map((child) => child.id),
+      );
 
-        child.article_count = articles.length;
-
-        child.articles = articles.map((article) => ({
+      for (const article of articles) {
+        const key = String(article.section_id);
+        if (!articlesBySection.has(key)) articlesBySection.set(key, []);
+        articlesBySection.get(key).push({
           id: article.id,
           title: article.title,
           short_description: article.short_description,
           thumbnail: getPublicUrl(article.thumbnail, article.updated_at),
-        }));
+        });
       }
+    }
 
-      parent.has_children = children.length > 0;
-      parent.children = children;
+    const childrenByParent = new Map();
+    for (const { parent_section_id, ...child } of children) {
+      child.articles = articlesBySection.get(String(child.id)) || [];
+      child.article_count = child.articles.length;
+      const key = String(parent_section_id);
+      if (!childrenByParent.has(key)) childrenByParent.set(key, []);
+      childrenByParent.get(key).push(child);
+    }
+
+    for (const parent of parents) {
+      parent.icon = getPublicUrl(parent.icon);
+      parent.children = childrenByParent.get(String(parent.id)) || [];
+      parent.has_children = parent.children.length > 0;
     }
 
     return parents;

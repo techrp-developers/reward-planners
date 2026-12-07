@@ -251,6 +251,15 @@ class ServiceModel {
     );
 
     const finalSections = [];
+    const itemsBySection = new Map();
+    const loadedTypes = new Set();
+    const storeItems = (items) => {
+      for (const item of items) {
+        const key = String(item.section_id);
+        if (!itemsBySection.has(key)) itemsBySection.set(key, []);
+        itemsBySection.get(key).push(item);
+      }
+    };
 
     // =========================================
     // PROCESS EACH SECTION
@@ -262,60 +271,67 @@ class ServiceModel {
       // =====================================
 
       if (section.section_type === "services") {
-        const [items] = await db.execute(
-          `
-        SELECT
-
-          shsi.id AS section_item_id,
-
-          s.id AS service_id,
-          s.name,
-          s.description,
-          s.rating,
-          (
-            SELECT COUNT(*)
-            FROM service_feedback sf
-            JOIN service_orders so ON so.id = sf.service_order_id
-            WHERE so.service_id = s.id
-          ) AS review_count,
-          s.total_orders,
-          s.show_enquiry,
-          s.service_image,
-          s.updated_at AS service_updated_at,
-
-          sv.id AS variant_id,
-          sv.price,
-          sv.original_price,
-          sv.title,
-          sv.image_url
-
-        FROM service_home_section_items shsi
-
-        JOIN services s
-          ON s.id = shsi.service_id
-
-        JOIN (
+        if (!loadedTypes.has("services")) {
+          const sectionIds = sections.filter(s => s.section_type === "services").map(s => s.id);
+          const [items] = await db.execute(
+            `
           SELECT
-            service_id,
-            MIN(price) AS min_price
-          FROM service_variants
-          WHERE status = 1
-          GROUP BY service_id
-        ) mv
-          ON mv.service_id = s.id
 
-        JOIN service_variants sv
-          ON sv.service_id = s.id
-          AND sv.price = mv.min_price
-          AND sv.status = 1
+            shsi.id AS section_item_id,
+            shsi.section_id,
 
-        WHERE shsi.section_id = ?
-        AND s.status = 1
+            s.id AS service_id,
+            s.name,
+            s.description,
+            s.rating,
+            (
+              SELECT COUNT(*)
+              FROM service_feedback sf
+              JOIN service_orders so ON so.id = sf.service_order_id
+              WHERE so.service_id = s.id
+            ) AS review_count,
+            s.total_orders,
+            s.show_enquiry,
+            s.service_image,
+            s.updated_at AS service_updated_at,
 
-        ORDER BY shsi.sort_order ASC
-        `,
-          [section.id],
-        );
+            sv.id AS variant_id,
+            sv.price,
+            sv.original_price,
+            sv.title,
+            sv.image_url
+
+          FROM service_home_section_items shsi
+
+          JOIN services s
+            ON s.id = shsi.service_id
+
+          JOIN (
+            SELECT
+              service_id,
+              MIN(price) AS min_price
+            FROM service_variants
+            WHERE status = 1
+            GROUP BY service_id
+          ) mv
+            ON mv.service_id = s.id
+
+          JOIN service_variants sv
+            ON sv.service_id = s.id
+            AND sv.price = mv.min_price
+            AND sv.status = 1
+
+          WHERE shsi.section_id IN (${sectionIds.map(() => "?").join(",")})
+          AND s.status = 1
+
+          ORDER BY shsi.sort_order ASC
+          `,
+            sectionIds,
+          );
+          storeItems(items);
+          loadedTypes.add("services");
+        }
+        const items = itemsBySection.get(String(section.id)) || [];
 
         finalSections.push({
           section_id: section.id,
@@ -374,31 +390,38 @@ class ServiceModel {
       // =====================================
 
       if (section.section_type === "banners") {
-        const [items] = await db.execute(
-          `
-        SELECT
+        if (!loadedTypes.has("banners")) {
+          const sectionIds = sections.filter(s => s.section_type === "banners").map(s => s.id);
+          const [items] = await db.execute(
+            `
+          SELECT
 
-          shsi.id AS section_item_id,
+            shsi.id AS section_item_id,
+            shsi.section_id,
 
-          sb.id AS banner_id,
-          sb.title,
-          sb.image_url,
-          sb.updated_at,
-          sb.redirect_type,
-          sb.redirect_id,
-          sb.redirect_url
+            sb.id AS banner_id,
+            sb.title,
+            sb.image_url,
+            sb.updated_at,
+            sb.redirect_type,
+            sb.redirect_id,
+            sb.redirect_url
 
-        FROM service_home_section_items shsi
+          FROM service_home_section_items shsi
 
-        JOIN service_banners sb
-          ON sb.id = shsi.banner_id
+          JOIN service_banners sb
+            ON sb.id = shsi.banner_id
 
-        WHERE shsi.section_id = ?
+          WHERE shsi.section_id IN (${sectionIds.map(() => "?").join(",")})
 
-        ORDER BY shsi.sort_order ASC
-        `,
-          [section.id],
-        );
+          ORDER BY shsi.sort_order ASC
+          `,
+            sectionIds,
+          );
+          storeItems(items);
+          loadedTypes.add("banners");
+        }
+        const items = itemsBySection.get(String(section.id)) || [];
 
         finalSections.push({
           section_id: section.id,
