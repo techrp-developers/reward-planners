@@ -521,6 +521,16 @@ class ProductModel {
       if (!productRows.length) return null;
       const product = productRows[0];
 
+      // Include assignments for pending products and inactive sections in review views.
+      const [sections] = await db.execute(
+        `SELECT ss.section_id, ss.name, ss.slug, ss.is_active
+         FROM product_sections ps
+         JOIN store_sections ss ON ss.section_id = ps.section_id
+         WHERE ps.product_id = ? ORDER BY ss.sort_order, ss.section_id`,
+        [productId],
+      );
+      product.sections = sections;
+
       // 2 Get product images
       const [images] = await db.execute(
         `SELECT image_url FROM product_images WHERE product_id = ?`,
@@ -1394,6 +1404,7 @@ class ProductModel {
             ',"sku":"', pv.sku, 
             '"}'
           )
+          ORDER BY pv.variant_id
           SEPARATOR ','
         ) AS variants
       FROM eproducts p

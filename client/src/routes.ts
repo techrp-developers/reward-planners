@@ -202,6 +202,7 @@ export const routes = {
     settings: "/service/settings",
   },
   rm: {
+    settings: "/rm/settings",
     promotions: "/rm/promotions",
     dashboard: "/rm/dashboard",
     changePassword: "/rm/change-password",

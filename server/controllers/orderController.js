@@ -340,7 +340,7 @@ class OrderController {
       // ==========================
       // REFUND — after commit
       // ==========================
-      if (refundData?.razorpay_payment_id) {
+      if (refundData?.razorpay_payment_id && Number(refundData.amount) > 0) {
         try {
           await EcommerceRefundService.processRefund({
             orderId,

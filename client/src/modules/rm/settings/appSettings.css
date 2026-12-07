@@ -1,0 +1,76 @@
+.rm-app-settings {
+  --settings-text: #25232b;
+  --settings-muted: #6b6675;
+  --settings-border: #dedbe3;
+  --settings-surface: #fff;
+  --settings-hover: #f0edf4;
+  --settings-accent: #852baf;
+  --settings-success: #28734e;
+  --settings-error: #b73842;
+  color-scheme: light;
+  color: var(--settings-text);
+  max-width: 1040px;
+  margin: 0 auto;
+  padding-bottom: 32px;
+  font-size: 14px;
+}
+.hr-dark .rm-app-settings {
+  --settings-text: #e8e5ef;
+  --settings-muted: #b1a9c0;
+  --settings-border: #3b3249;
+  --settings-surface: #211c2c;
+  --settings-hover: #32283e;
+  --settings-accent: #c99aeb;
+  --settings-success: #86d9b1;
+  --settings-error: #f3a2ac;
+  color-scheme: dark;
+}
+.settings-heading { margin-bottom: 24px; }
+.settings-heading h1 { font-size: 24px; font-weight: 600; letter-spacing: -.025em; }
+.settings-heading p, .settings-section-heading p { margin-top: 6px; color: var(--settings-muted); line-height: 1.6; }
+.settings-status { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; padding-bottom: 20px; border-bottom: 1px solid var(--settings-border); }
+.settings-status-note { margin-left: auto; font-size: 12px; color: var(--settings-muted); }
+.settings-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: var(--settings-success); }
+.settings-dot-paused { background: #bd892e; }
+.settings-fieldset { min-width: 0; border: 0; margin: 0; padding: 0; }
+.settings-fieldset:disabled { opacity: .65; }
+.settings-section { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 2fr); gap: 40px; padding: 28px 0; border-bottom: 1px solid var(--settings-border); }
+.settings-section-heading h2 { font-size: 15px; font-weight: 600; }
+.settings-section-heading p { font-size: 13px; max-width: 240px; }
+.settings-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.settings-field { min-width: 0; }
+.settings-field label { display: block; margin-bottom: 8px; font-size: 13px; font-weight: 500; }
+.settings-input { display: block; width: 100%; min-width: 0; min-height: 40px; border: 1px solid var(--settings-border); border-radius: 6px; padding: 8px 10px; background: var(--settings-surface); color: var(--settings-text); font: inherit; }
+.settings-toggle-row { display: grid; grid-template-columns: 1fr auto; column-gap: 20px; grid-column: 1 / -1; align-items: center; }
+.settings-toggle-row label { font-weight: 500; cursor: pointer; }
+.settings-toggle-row p { grid-column: 1; margin-top: 4px; color: var(--settings-muted); font-size: 13px; line-height: 1.5; }
+.rm-app-settings input.settings-toggle { appearance: none; grid-column: 2; grid-row: 1 / span 2; position: relative; width: 36px; height: 21px; margin: 0; border: 1px solid var(--settings-muted); border-radius: 20px; background: var(--settings-border); cursor: pointer; }
+.settings-toggle::after { content: ""; position: absolute; top: 3px; left: 3px; width: 13px; height: 13px; border-radius: 50%; background: var(--settings-surface); }
+.rm-app-settings input.settings-toggle:checked { background: #852baf; border-color: #852baf; }
+.settings-toggle:checked::after { left: 18px; background: #fff; }
+.settings-note { color: var(--settings-muted); font-size: 12px; line-height: 1.65; }
+.settings-section-body > .settings-note { margin-top: 16px; }
+.settings-stop { margin-top: 22px; }
+.settings-stop p { margin-top: 8px; }
+.settings-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 24px 0; }
+.settings-actions > div { display: flex; flex-wrap: wrap; gap: 10px; }
+.settings-button { min-height: 38px; border: 1px solid transparent; border-radius: 6px; padding: 8px 13px; font-size: 13px; font-weight: 500; cursor: pointer; }
+.settings-button-secondary { background: transparent; color: var(--settings-text); border-color: var(--settings-border); }
+.settings-button-secondary:hover:not(:disabled) { background: var(--settings-hover); }
+.settings-button-primary { background: #852baf; color: #fff; }
+.settings-button-primary:hover:not(:disabled) { background: #702393; }
+.settings-button:disabled { opacity: .45; cursor: not-allowed; }
+.rm-app-settings :is(input, button):focus-visible { outline: 2px solid var(--settings-accent); outline-offset: 3px; }
+.settings-message { padding: 12px 0; margin-bottom: 12px; font-size: 13px; }
+.settings-message button { text-decoration: underline; margin-left: 12px; }
+.settings-error { color: var(--settings-error); }
+.settings-success { color: var(--settings-success); }
+@media (max-width: 720px) {
+  .settings-section { grid-template-columns: 1fr; gap: 20px; padding: 24px 0; }
+  .settings-section-heading p { max-width: none; }
+  .settings-status-note { width: 100%; margin-left: 16px; }
+}
+@media (max-width: 420px) {
+  .settings-fields { grid-template-columns: 1fr; }
+  .settings-actions > div, .settings-actions .settings-button { width: 100%; }
+}

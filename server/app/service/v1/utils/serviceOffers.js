@@ -44,12 +44,16 @@ function toContentId(value) {
 
 const positiveIds = (ids) => [...new Set(ids.map(Number).filter((id) => Number.isInteger(id) && id > 0))];
 let warnedMissingFlash=false;
+// Tables do not disappear once installed, so a complete schema is checked only
+// once per process. An incomplete one is rechecked until the migration is run.
+let flashSchemaReady=false;
 async function servicePriceSql(conn){
+  if(flashSchemaReady)return LIVE_SERVICE_PRICE_SQL;
   const [columns]=await conn.execute(`SELECT TABLE_NAME,COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE()
     AND (TABLE_NAME='campaign_service_items' OR (TABLE_NAME='campaigns' AND COLUMN_NAME='module'))`);
   const names=new Set(columns.map(row=>`${row.TABLE_NAME}.${row.COLUMN_NAME}`));
   const ready=['campaigns.module','campaign_service_items.campaign_id','campaign_service_items.service_id','campaign_service_items.variant_id','campaign_service_items.offer_price'].every(name=>names.has(name));
-  if(ready)return LIVE_SERVICE_PRICE_SQL;
+  if(ready){flashSchemaReady=true;return LIVE_SERVICE_PRICE_SQL;}
   if(columns.some(row=>row.TABLE_NAME==='campaign_service_items'))throw M.failure('Service flash-sale schema is partially installed. Pricing requires administrator review.','SERVICE_PRICING_SCHEMA_REQUIRED',503);
   // There are no persisted service flash-sale item bindings in a database without
   // this table. Keep real CMS offers/base prices working; never invent flash rows.

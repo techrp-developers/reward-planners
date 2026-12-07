@@ -75,7 +75,20 @@ class ServiceCartModel {
   }
 
   // get cart items, priced live (pass the checkout transaction's connection)
-  async getCart(cartId, conn = db) {
+  // selectedIds (optional): only those lines. A bundle is one unit, so choosing
+  // any line of a bundle brings in the rest of that bundle's lines.
+  async getCart(cartId, conn = db, selectedIds = null) {
+    const marks = selectedIds ? selectedIds.map(() => "?").join(",") : "";
+    const selectionSql = selectedIds
+      ? `AND (ci.id IN (${marks}) OR ci.bundle_id IN (
+           SELECT sel.bundle_id FROM service_cart_items sel
+           WHERE sel.cart_id = ? AND sel.bundle_id IS NOT NULL
+             AND sel.id IN (${marks})))`
+      : "";
+    const selectionParams = selectedIds
+      ? [...selectedIds, cartId, ...selectedIds]
+      : [];
+
     const [rows] = await conn.execute(
       `
       SELECT 
@@ -126,10 +139,22 @@ class ServiceCartModel {
       LEFT JOIN service_documents sd ON sd.service_id = s.id${await activeDocumentsSql(conn, "sd")}
 
       WHERE ci.cart_id = ?
+      ${selectionSql}
       ${conn!==db?'FOR UPDATE':''}
       `,
-      [cartId],
+      [cartId, ...selectionParams],
     );
+
+    // every selected line must still be in this user's cart
+    if (selectedIds) {
+      const found = new Set(rows.map((row) => Number(row.id)));
+      if (selectedIds.some((id) => !found.has(id))) {
+        throw Object.assign(
+          new Error("Selected items are no longer in your cart. Please review your cart."),
+          { status: 409 },
+        );
+      }
+    }
 
     const itemMap = {};
     const bundles = {};
@@ -328,6 +353,15 @@ class ServiceCartModel {
       `DELETE FROM service_cart_items 
      WHERE cart_id = ? AND bundle_id = ?`,
       [cartId, bundleId],
+    );
+  }
+
+  // remove specific lines (the ones just checked out)
+  async removeItems(cartId, itemIds, conn = db) {
+    if (!itemIds.length) return;
+    await conn.execute(
+      `DELETE FROM service_cart_items WHERE cart_id = ? AND id IN (${itemIds.map(() => "?").join(",")})`,
+      [cartId, ...itemIds],
     );
   }
 

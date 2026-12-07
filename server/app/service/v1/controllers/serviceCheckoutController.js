@@ -3,6 +3,7 @@ const CartModel = require("../models/serviceCartModel");
 const ServiceOrderModel = require("../models/serviceOrderModel");
 const crypto = require("crypto");
 const ServiceMoney=require("../utils/serviceMoney");
+const { parseCartItemIds } = require("../../../ecommerce/v1/utils/cartSelection");
 const {lockCheckoutAddress,lockCheckoutVariant,lockCheckoutBundle}=require('../utils/checkoutGuards');
 const { liveServiceSql } = require("../utils/serviceMasterSchema");
 const { allocateRedeemedCoins } = require("../utils/serviceRewards");
@@ -56,6 +57,15 @@ const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 function getPublicUrl(path) {
   if (!path) return null;
   return `${CDN_BASE_URL}/${path}`;
+}
+
+// cart_item_ids → null (whole cart) or a validated list; bad input is a 400
+function parseCartSelection(value) {
+  try {
+    return parseCartItemIds(value);
+  } catch {
+    throw Object.assign(new Error("Invalid cart_item_ids"), { status: 400 });
+  }
 }
 
 function parseSelectedItemIds(selectedItems) {
@@ -238,6 +248,7 @@ class ServiceCheckoutController {
         });
       }
 
+      const cartItemIds = parseCartSelection(req.body?.cart_item_ids);
       const cart = await CartModel.getOrCreateCart(userId);
 
       // Priced inside the transaction so an offer ending mid-checkout charges
@@ -248,7 +259,7 @@ class ServiceCheckoutController {
       // Lock the cart before reading its items so two concurrent checkout requests
       // cannot both consume the same pre-clear snapshot.
       await conn.execute('SELECT id FROM service_cart WHERE id=? AND user_id=? FOR UPDATE',[cart.id,userId]);
-      const cartData = await CartModel.getCart(cart.id, conn);
+      const cartData = await CartModel.getCart(cart.id, conn, cartItemIds);
       for (const bundle of cartData.bundles || []) await lockCheckoutBundle(conn,bundle.bundle_id);
       for(const item of [...(cartData.individual_items||[]),...(cartData.bundles||[]).flatMap(bundle=>bundle.items)])await lockCheckoutVariant(conn,item.service_id,item.variant_id);
 
@@ -351,8 +362,12 @@ class ServiceCheckoutController {
         coins: redemption.redeem_coins,
       });
 
-      //3. clear cart
-      await CartModel.clearCart(cart.id, conn);
+      //3. clear cart (only the purchased lines when a selection was sent)
+      if (cartItemIds) {
+        await CartModel.removeItems(cart.id, checkoutItems.map((item) => item.id), conn);
+      } else {
+        await CartModel.clearCart(cart.id, conn);
+      }
 
       await conn.commit();
 
@@ -744,8 +759,9 @@ class ServiceCheckoutController {
         });
       }
 
+      const cartItemIds = parseCartSelection(req.query?.cart_item_ids);
       const cart = await CartModel.getOrCreateCart(userId);
-      const cartData = await CartModel.getCart(cart.id);
+      const cartData = await CartModel.getCart(cart.id, undefined, cartItemIds);
 
       const { bundles = [], individual_items = [] } = cartData;
 

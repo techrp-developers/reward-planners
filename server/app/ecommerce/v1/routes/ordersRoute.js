@@ -52,6 +52,20 @@ router.get(
   OrderController.itemReturnDetails,
 );
 
+// Withdraw a request before the item is picked up
+router.post(
+  "/return-requests/:requestId/cancel",
+  auth,
+  OrderController.cancelReturnRequest,
+);
+
+// Ask the courier to retry a failed pickup or replacement delivery
+router.post(
+  "/return-requests/:requestId/retry",
+  auth,
+  OrderController.retryReturnAttempt,
+);
+
 // Get cancellation Details
 router.get(
   "/cancellation-details/:orderId",

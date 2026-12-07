@@ -28,6 +28,7 @@ const quizScheduleRoutes = require("./quizScheduleRoutes");
 const { adminRouter: externalServicesAdmin } = require("../app/ExternalServices/CleaningResto");
 
 // dashboard Routes
+router.use("/manager/app-settings", require("./appSettingsRoute"));
 // Expose app-global endpoints when this router is mounted at /api/crm.
 router.use("/v1/global", require("../app/common/routes/globalRoute"));
 // BBPS operator logos are managed from the vendor manager portal.
@@ -36,6 +37,7 @@ router.use("/auth", authRoutes);
 router.use("/vendor", vendorRoutes);
 router.use("/manager", managerRoutes);
 router.use("/product", productRoutes);
+router.use("/store-sections", require("./storeSectionRoutes"));
 router.use("/variant", variantRoutes);
 router.use("/category", categoryRoutes);
 router.use("/warehouse", wareHouseRoutes);

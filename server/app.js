@@ -147,6 +147,13 @@ app.post(
   webhook.handleWebhook,
 );
 
+// courier webhook (raw body, signature checked in the handler)
+app.post(
+  "/courier/ekart/webhook/:topic",
+  express.raw({ type: "*/*", limit: "100kb" }),
+  require("./utils/ekartWebhook").handleEkartWebhook,
+);
+
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true }));
 
@@ -205,6 +212,8 @@ app.use("/api/crm/v1/rm/notifications", require("./app/common/routes/rmNotificat
 app.use("/api/crm/v1/rm/assignments", require("./app/common/routes/rmAssignmentRoute"));
 
 // App Routes 
+// Mutual fund investing (NSE Invest). Mounted before the other /v1 routers.
+app.use("/v1/mf", require("./app/mutual-fund/v1/routes/indexRoute"));
 app.use("/v1", ecommerceRoute);
 require('./routes/mountServiceRoutes')(app, serviceRoute);
 app.use("/v1", stepCounterRoute);

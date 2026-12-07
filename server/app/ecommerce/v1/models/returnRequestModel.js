@@ -9,7 +9,7 @@ const {
 } = require("../utils/returnRequestPolicy");
 
 const customerSelect = `SELECT r.request_id, r.request_type, r.reason, r.status,
-  r.vendor_note, r.created_at, r.updated_at, r.video_key,
+  r.vendor_note, r.created_at, r.updated_at, r.video_key, r.stage, r.refund_amount,
   oi.order_item_id, oi.quantity, o.order_id, o.order_ref, p.product_name
   FROM product_return_requests r
   JOIN eorder_items oi ON oi.order_item_id = r.order_item_id

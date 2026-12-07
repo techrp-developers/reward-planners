@@ -1,3 +1,5 @@
+import { type ProductSection } from "../components/ProductSectionsDisplay";
+import ManagerProductSections from "../components/ManagerProductSections";
 import { useEffect, useState } from "react";
 import Swal from "sweetalert2";
 import {
@@ -46,6 +48,7 @@ type ProductVariant = {
 };
 
 interface ProductView {
+  sections?: ProductSection[];
   productId?: number | string;
   productName?: string;
   brandName?: string;
@@ -255,6 +258,7 @@ export default function ReviewProductPage() {
         description: raw.description ?? "",
         shortDescription: raw.short_description ?? raw.shortDescription ?? "",
         brandDescription: raw.brand_description ?? raw.brandDescription ?? "",
+        sections: Array.isArray(raw.sections) ? raw.sections : [],
         categoryId: raw.category_id ?? raw.categoryId ?? null,
         subCategoryId: raw.subcategory_id ?? raw.subCategoryId ?? null,
         subSubCategoryId:
@@ -623,6 +627,8 @@ export default function ReviewProductPage() {
             title="Category Selection"
             description="Category, sub-category and type"
           />
+            <ManagerProductSections key={productId} productId={productId!} sections={product.sections ?? []}
+              onSaved={sections => setProduct(current => current ? { ...current, sections } : current)} />
           <div className="grid grid-cols-1 gap-5 md:grid-cols-3">
             <div>
               <label className={fieldLabel}>Category</label>

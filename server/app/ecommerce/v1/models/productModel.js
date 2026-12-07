@@ -1,3 +1,5 @@
+const { addSectionFilter } = require("../../../../utils/storeSections");
+const { discoveryOrder } = require("../utils/productDiscovery");
 const db = require("../../../../config/database");
 const RewardModel = require("../../../../models/rewardModel");
 const fs = require("fs");
@@ -220,10 +222,11 @@ class ProductModel {
 
   // Get Product By ID
 
-  async getAllProducts({ search, sortBy, sortOrder, limit, offset, brandName }) {
+  async getAllProducts({ search, sortBy, sortOrder, limit, offset, brandName, section }) {
     try {
       const conditions = [];
       const params = [];
+      addSectionFilter(conditions, params, section);
 
       if (brandName !== undefined) {
         conditions.push("LOWER(TRIM(p.brand_name)) = LOWER(?)");
@@ -585,9 +588,18 @@ class ProductModel {
 
       const product = productRows[0];
 
-      // ---------------------Review------------------------------------
-      const [[reviewStats]] = await db.execute(
-        `
+      // None of these depend on each other, so they run together.
+      const [
+        [[reviewStats]],
+        [images],
+        [videos],
+        [productAttrRows],
+        [variantKeyRows],
+        [variants],
+        [variantImageRows],
+      ] = await Promise.all([
+        db.execute(
+          `
         SELECT
           ROUND(AVG(rating), 1) AS avg_rating,
           COUNT(*) AS total_reviews
@@ -595,45 +607,80 @@ class ProductModel {
         WHERE product_id = ?
           AND status = 'approved'
         `,
-        [productId],
-      );
+          [productId],
+        ),
+        db.execute(
+          `SELECT image_url, updated_at
+         FROM product_images
+         WHERE product_id = ?`,
+          [productId],
+        ),
+        db.execute(
+          `SELECT video_url
+         FROM product_videos
+         WHERE product_id = ?
+         LIMIT 1`,
+          [productId],
+        ),
+        db.execute(
+          `SELECT attributes
+         FROM product_attributes
+         WHERE product_id = ?`,
+          [productId],
+        ),
+        db.execute(
+          `
+        SELECT attribute_key
+        FROM category_attributes
+        WHERE is_variant = 1
+          AND is_active = 1
+          AND (
+          subcategory_id = ?
+          OR (category_id = ? AND subcategory_id IS NULL)
+        )
+        `,
+          [product.subcategory_id, product.category_id],
+        ),
+        db.execute(
+          `
+        SELECT *
+        FROM product_variants
+        WHERE product_id = ?
+        AND is_visible = 1
+        ORDER BY variant_id
+        `,
+          [productId],
+        ),
+        db.execute(
+          `
+        SELECT pvi.variant_id, pvi.image_url, pvi.updated_at
+        FROM product_variant_images pvi
+        JOIN product_variants pv ON pv.variant_id = pvi.variant_id
+        WHERE pv.product_id = ?
+          AND pv.is_visible = 1
+        ORDER BY
+          CASE
+            WHEN pvi.sort_order = 0 THEN 999999
+            ELSE pvi.sort_order
+          END ASC,
+          pvi.image_id ASC
+        `,
+          [productId],
+        ),
+      ]);
 
       product.rating = Number(reviewStats?.avg_rating || 0).toFixed(1);
       product.reviews = Number(reviewStats?.total_reviews || 0);
 
       // ================= PRODUCT IMAGES =================
-      const [images] = await db.execute(
-        `SELECT image_url, updated_at
-       FROM product_images
-       WHERE product_id = ?`,
-        [productId],
-      );
-
       product.images = images.map((img) =>
         getPublicUrl(img.image_url, img.updated_at),
       );
 
       // ================= PRODUCT VIDEO =================
-      const [videos] = await db.execute(
-        `SELECT video_url
-       FROM product_videos
-       WHERE product_id = ?
-       LIMIT 1`,
-        [productId],
-      );
-
       product.video = getPublicUrl(videos[0]?.video_url);
 
       // ================= PRODUCT ATTRIBUTES =================
-      const [productAttrRows] = await db.execute(
-        `
-      SELECT attributes
-      FROM product_attributes
-      WHERE product_id = ?
-      `,
-        [productId],
-      );
-
       let productAttributes = {};
 
       if (productAttrRows.length && productAttrRows[0].attributes) {
@@ -643,21 +690,7 @@ class ProductModel {
             : productAttrRows[0].attributes;
       }
 
-      // ================= GET VARIANT ATTRIBUTE KEYS =================
-      const [variantKeyRows] = await db.execute(
-        `
-      SELECT attribute_key
-      FROM category_attributes
-      WHERE is_variant = 1
-        AND is_active = 1
-        AND (
-        subcategory_id = ?
-        OR (category_id = ? AND subcategory_id IS NULL)
-      )
-      `,
-        [product.subcategory_id, product.category_id],
-      );
-
+      // ================= VARIANT ATTRIBUTE KEYS =================
       const variantKeys = variantKeyRows.map((row) => row.attribute_key);
 
       // Remove variant fields from product attributes
@@ -679,15 +712,15 @@ class ProductModel {
       product.custom_attributes = customAttributes;
 
       // ================= PRODUCT VARIANTS =================
-      const [variants] = await db.execute(
-        `
-      SELECT *
-      FROM product_variants
-      WHERE product_id = ?
-      AND is_visible = 1
-      `,
-        [productId],
-      );
+      const imagesByVariant = new Map();
+      for (const img of variantImageRows) {
+        if (!imagesByVariant.has(img.variant_id)) {
+          imagesByVariant.set(img.variant_id, []);
+        }
+        imagesByVariant
+          .get(img.variant_id)
+          .push(getPublicUrl(img.image_url, img.updated_at));
+      }
 
       const attributeMap = {};
 
@@ -705,25 +738,7 @@ class ProductModel {
           attributeMap[key].add(value);
         }
 
-        // Variant images
-        const [variantImages] = await db.execute(
-          `
-        SELECT image_url, updated_at
-        FROM product_variant_images
-        WHERE variant_id = ?
-        ORDER BY
-          CASE
-            WHEN sort_order = 0 THEN 999999
-            ELSE sort_order
-          END ASC,
-          image_id ASC
-        `,
-          [variant.variant_id],
-        );
-
-        variant.images = variantImages.map((img) =>
-          getPublicUrl(img.image_url, img.updated_at),
-        );
+        variant.images = imagesByVariant.get(variant.variant_id) || [];
       }
 
       // ================= VARIANT OPTIONS =================
@@ -986,6 +1001,7 @@ class ProductModel {
   // Get Products By Subcategory
 
   async getProductsByCategory({
+    section,
     search,
     brandName = null,
     searchBrands = false,
@@ -1001,6 +1017,7 @@ class ProductModel {
     try {
       const conditions = [];
       const params = [];
+      addSectionFilter(conditions, params, section);
 
       /* ===============================
        SEARCH
@@ -1210,13 +1227,15 @@ class ProductModel {
           LIMIT 1
         )
 
-      /* The rating filter reads rev, so the count joins it too. */
-      LEFT JOIN (
+      /* Only the rating filter reads rev, so it is joined only for that. */
+      ${ratingMin !== null
+        ? `LEFT JOIN (
         SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
         FROM product_reviews
         WHERE status = 'approved'
         GROUP BY product_id
-      ) rev ON p.product_id = rev.product_id
+      ) rev ON p.product_id = rev.product_id`
+        : ""}
 
       ${whereClause}
       `,
@@ -1287,6 +1306,7 @@ class ProductModel {
   }
 
   async getProductsBySubcategory({
+    section,
     search,
     sortBy,
     sortOrder,
@@ -1300,6 +1320,7 @@ class ProductModel {
     try {
       const conditions = [];
       const params = [];
+      addSectionFilter(conditions, params, section);
 
       /* ===============================
        VISIBILITY RULES
@@ -1478,6 +1499,11 @@ class ProductModel {
           LIMIT 1
         )
 
+      ${ratingMin !== null
+        ? `LEFT JOIN (SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
+            FROM product_reviews WHERE status = 'approved' GROUP BY product_id) rev
+            ON rev.product_id = p.product_id`
+        : ""}
       ${whereClause}
       `,
         params,
@@ -1693,7 +1719,7 @@ class ProductModel {
   }
 
   // Load Products
-  async loadProducts({ search, limit, offset }) {
+  async loadProducts({ search, limit, offset, section }) {
     const term = typeof search === "string" ? search.trim() : "";
     // An exact brand search should return that brand only, even when another
     // product mentions the brand in its title. Otherwise allow partial matches.
@@ -1710,6 +1736,7 @@ class ProductModel {
       if (brands.length) brandName = term;
     }
     return this.getProductsByCategory({
+      section,
       search: term,
       brandName,
       searchBrands: true,
@@ -1724,7 +1751,7 @@ class ProductModel {
     });
   }
 
-  async getSimilarProducts({ productId, limit = 10, offset = 0 }) {
+  async getSimilarProducts({ productId, limit = 10, offset = 0, seed }) {
     try {
       /* -------------------------------
        1 Get category hierarchy
@@ -1831,7 +1858,7 @@ class ProductModel {
         )
 
       GROUP BY p.product_id
-      ORDER BY p.created_at DESC
+      ORDER BY ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
     `;
 
@@ -1945,7 +1972,7 @@ class ProductModel {
   }
 
   // Get User Recommendations
-  async getUserRecommendations(userId, limit = 10, offset = 0, search = '') {
+  async getUserRecommendations(userId, limit = 10, offset = 0, search = '', seed) {
     try {
       const query = `
       SELECT 
@@ -2044,7 +2071,7 @@ class ProductModel {
 
       GROUP BY p.product_id
       HAVING total_score > 0
-      ORDER BY total_score DESC
+      ORDER BY total_score DESC, ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
       `;
 
@@ -2156,8 +2183,11 @@ class ProductModel {
   }
 
   // New Arrivals
-  async getNewArrivals(limit = 10, offset = 0, search = '') {
+  async getNewArrivals(limit = 10, offset = 0, search = '', seed, section) {
     try {
+      const sectionConditions = [];
+      const sectionParams = [];
+      addSectionFilter(sectionConditions, sectionParams, section);
       const query = `
       SELECT
         p.product_id,
@@ -2235,12 +2265,16 @@ class ProductModel {
         AND (ssc.sub_subcategory_id IS NULL OR ssc.status = 1)
         AND (? = '' OR p.product_name LIKE CONCAT('%', ?, '%'))
 
-      ORDER BY p.created_at DESC, p.product_id DESC
+        AND p.created_at >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 30 DAY)
+        AND p.created_at <= UTC_TIMESTAMP()
+
+      ${sectionConditions.length ? `AND ${sectionConditions.join(" AND ")}` : ""}
+      ORDER BY ${discoveryOrder(seed)}
       LIMIT ? OFFSET ?
     `;
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
-      const [rows] = await db.execute(query, [search, search, String(limit), String(offset)]);
+      const [rows] = await db.execute(query, [search, search, ...sectionParams, String(limit), String(offset)]);
       await applyActiveOffers(rows);
 
       /* ===============================
@@ -2418,7 +2452,7 @@ class ProductModel {
         AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
 
       GROUP BY p.product_id
-      ORDER BY frequency DESC
+      ORDER BY frequency DESC, p.product_id ASC
       LIMIT ? OFFSET ?
     `;
 
@@ -2596,7 +2630,7 @@ class ProductModel {
         AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
 
       GROUP BY p.product_id
-      ORDER BY total_sold DESC
+      ORDER BY total_sold DESC, p.product_id ASC
       LIMIT ? OFFSET ?
     `;
 
