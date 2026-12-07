@@ -17,6 +17,19 @@
 const M = require('./serviceMoney');
 const { pricingPresentationReady } = require('./serviceReadinessSchema');
 const { bookingSchemaReady } = require('./serviceBookingSchema');
+const { liveBlocked } = require('../../../../utils/razorpayModeGuard');
+
+/**
+ * Reconciliation client for the real Razorpay SDK. Outside production with live keys it never
+ * calls Razorpay (local/staging must not use live credentials, even read-only): fetches fail with
+ * RAZORPAY_LIVE_BLOCKED, which reconciliation reports as 'unknown', and closing is refused before
+ * anything is claimed.
+ */
+function reconciliationClient(client, env = process.env) {
+  if (!liveBlocked(env)) return client;
+  const blocked = async () => { throw Object.assign(new Error('Razorpay live keys are not used outside production.'), { code: 'RAZORPAY_LIVE_BLOCKED' }); };
+  return { liveBlocked: true, orders: { fetchPayments: blocked } };
+}
 
 const CLOSED_FOR_PAYMENT = ['closing', 'expired', 'review'];
 
@@ -127,6 +140,10 @@ async function closeUnpaidParent(db, parentOrderId, { reason = 'expiry', actor =
   if (!['expiry', 'manager_cancel'].includes(reason)) throw M.failure('Unknown closure reason.', 'INVALID_CLOSURE_REASON', 400);
   if (!(await pricingPresentationReady(db))) throw M.failure('Migration 20261205_01 is required before unpaid orders can be closed.', 'SERVICE_CLOSURE_SCHEMA_REQUIRED', 503);
   if (!client) throw M.failure('A Razorpay client is required for reconciliation.', 'SERVICE_CLOSURE_CONFIG', 503);
+  if (client.liveBlocked) {
+    const [[attempts]] = await db.execute("SELECT COUNT(*) n FROM razorpay_orders WHERE ref_id=? AND module='service'", [parentOrderId]);
+    if (Number(attempts.n)) throw M.failure('Razorpay cannot be checked in this environment (live keys outside production). Close this order where its payments can be reconciled.', 'RAZORPAY_LIVE_BLOCKED', 503);
+  }
   const actorType = reason === 'manager_cancel' ? 'manager' : 'system';
 
   // 1. claim
@@ -267,6 +284,40 @@ async function expiryCandidates(db, policy = expiryPolicy(), now = new Date(), l
   return rows.map(row => row.parent_order_id);
 }
 
+/**
+ * Read-only list of unpaid parent orders and closures for the manager dashboard. No provider
+ * call and no personal data (order reference, amounts, coins, local payment-attempt status).
+ */
+async function unpaidReport(db, policy = expiryPolicy(), now = new Date()) {
+  const ready = await pricingPresentationReady(db);
+  const [rows] = await db.query(`SELECT so.parent_order_id, MIN(so.order_ref) AS order_ref, MIN(so.created_at) AS created_at, COUNT(*) AS items,
+      SUM(so.price) AS gross, SUM(so.reward_coins_used) AS coins, GROUP_CONCAT(DISTINCT so.status) AS statuses, GROUP_CONCAT(DISTINCT COALESCE(so.payment_status,'pending')) AS payment_statuses,
+      (SELECT r.status FROM service_wallet_reservations r WHERE r.parent_order_id=so.parent_order_id) AS reservation,
+      (SELECT GROUP_CONCAT(z.status ORDER BY z.id) FROM razorpay_orders z WHERE z.ref_id=so.parent_order_id AND z.module='service') AS payment_attempts
+      ${ready ? ', MAX(c.state) AS closure_state, MAX(c.reason) AS closure_reason, MAX(c.last_error) AS closure_note, MAX(c.attempts) AS closure_attempts' : ''}
+    FROM service_orders so ${ready ? 'LEFT JOIN service_payment_closures c ON c.parent_order_id=so.parent_order_id' : ''}
+    WHERE so.parent_order_id IS NOT NULL
+    GROUP BY so.parent_order_id
+    HAVING (SUM(so.status<>'pending_payment')=0 AND SUM(COALESCE(so.payment_status,'pending')='paid')=0)${ready ? " OR MAX(c.state) IN ('closing','review')" : ''}
+    ORDER BY MIN(so.created_at) DESC LIMIT 500`);
+  const list = rows.map(row => {
+    const expiry = expiresAt(row.created_at, policy);
+    return { parent_order_id: row.parent_order_id, order_ref: row.order_ref, created_at: row.created_at, items: Number(row.items),
+      payable: M.decimal(M.paise(String(row.gross || 0)) - BigInt(Number(row.coins || 0)) * 100n), coins_used: Number(row.coins || 0),
+      reservation: row.reservation || null, payment_attempts: row.payment_attempts ? row.payment_attempts.split(',') : [],
+      statuses: row.statuses, payment_statuses: row.payment_statuses,
+      closure: row.closure_state ? { state: row.closure_state, reason: row.closure_reason, note: row.closure_note, attempts: Number(row.closure_attempts || 0) } : null,
+      expires_at: expiry ? expiry.toISOString() : null, expired: Boolean(expiry && expiry <= now),
+      automatic: Boolean(expiry), needs_manual_review: !expiry };
+  });
+  return {
+    policy: { enabled: policy.enabled, requested: policy.requested, problems: policy.problems, minutes: policy.minutes, from: policy.from ? policy.from.toISOString() : null, late_payment_policy: policy.latePolicy, grace_minutes: policy.graceMinutes },
+    schema_ready: ready,
+    totals: { orders: list.length, coins_reserved: list.filter(row => row.reservation === 'reserved').reduce((sum, row) => sum + row.coins_used, 0), under_review: list.filter(row => row.closure?.state === 'review').length },
+    orders: list,
+  };
+}
+
 /** One sweep of the scheduled job. */
 async function runExpirySweep(db, { client, finalize, policy = expiryPolicy(), now = new Date(), limit = 25, logger = console } = {}) {
   if (!policy.enabled) return { enabled: false, problems: policy.problems, processed: [] };
@@ -278,4 +329,4 @@ async function runExpirySweep(db, { client, finalize, policy = expiryPolicy(), n
   return { enabled: true, processed };
 }
 
-module.exports = { expiryPolicy, expiresAt, assertPaymentOpen, reconcileRazorpay, closeUnpaidParent, latePaymentGate, closureFor, expiryCandidates, runExpirySweep, CLOSED_FOR_PAYMENT };
+module.exports = { reconciliationClient, expiryPolicy, expiresAt, assertPaymentOpen, reconcileRazorpay, closeUnpaidParent, latePaymentGate, closureFor, expiryCandidates, runExpirySweep, unpaidReport, CLOSED_FOR_PAYMENT };

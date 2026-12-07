@@ -41,6 +41,22 @@ router.use('/home',require('./serviceHomeRoute'));
   const diag=require('../models/serviceDiagnosticsModel').createDiagnosticsModel(db);
   router.get('/diagnostics/content-duplicates',handle(async(req,res)=>res.json({success:true,data:await diag.contentDuplicates({serviceId:req.query.service_id||null})})));
   router.get('/diagnostics/pricing',handle(async(req,res)=>res.json({success:true,data:await diag.pricingAudit({variantId:req.query.variant_id,actor:req.user.user_id})})));
+  router.get('/diagnostics/reward-fractions',handle(async(_req,res)=>res.json({success:true,data:await diag.rewardFractions()})));
+  router.get('/diagnostics/tax-configuration',handle(async(_req,res)=>res.json({success:true,data:await diag.taxConfiguration()})));
+}
+{
+  // Unpaid orders: read-only report, read-only Razorpay check, and the reconciled close action.
+  const closure=require('../utils/paymentClosure');
+  const parentId=value=>{if(!/^[a-f0-9-]{36}$/i.test(String(value)))throw P.invalid('A valid parent order reference is required.');return String(value);};
+  router.get('/unpaid-orders',handle(async(_req,res)=>res.json({success:true,data:await closure.unpaidReport(db)})));
+  router.get('/unpaid-orders/:parentOrderId/reconcile',handle(async(req,res)=>res.json({success:true,data:await closure.reconcileRazorpay(db,parentId(req.params.parentOrderId),closure.reconciliationClient(require('../middlewares/razorpay')))})));
+  router.post('/unpaid-orders/:parentOrderId/close',handle(async(req,res)=>{
+    P.text(req.body?.reason,'Reason',500);
+    if(req.body?.confirm!==true)throw P.invalid('Confirm that this unpaid order should be closed after Razorpay reconciliation.',409);
+    const result=await closure.closeUnpaidParent(db,parentId(req.params.parentOrderId),{reason:'manager_cancel',actor:req.user.user_id,client:closure.reconciliationClient(require('../middlewares/razorpay')),finalize:require('../utils/paymentFinalizer').finalizePaidServiceOrder});
+    await db.execute("INSERT INTO service_manager_audit_logs (actor_id,service_scope,entity_type,entity_id,action,reason,before_json,after_json) VALUES (?,'in_house','orders',0,'close_unpaid',?,?,?)",[req.user.user_id,String(req.body.reason).slice(0,500),JSON.stringify({parent_order_id:req.params.parentOrderId}),JSON.stringify(result)]);
+    res.json({success:true,data:result});
+  }));
 }
 router.get('/dashboard/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/in-house/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));

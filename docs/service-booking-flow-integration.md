@@ -267,7 +267,9 @@ Verified. The response now also says what to show next:
 | Invoice | total equals the saved order amount |
 | Zero-payable (isolated config) | settled once, no Razorpay order, no payment id, coins consumed once, ₹0 invoice |
 
-Wallet on a failed payment attempt: the `payment.failed` webhook now only marks the attempt failed (`payment_status=failed`); it **no longer releases reserved coins**, because the same Razorpay order stays payable and a retry would otherwise capture the discounted amount without coins (verified by `test:service-payments:db`). Coins are released only when the order is cancelled. With settlement disabled no coins are reserved at all. Unpaid service orders have **no** automatic expiry or customer cancellation path today (the ecommerce expiry cron does not cover services); see the final report.
+Wallet on a failed payment attempt: the `payment.failed` webhook now only marks the attempt failed (`payment_status=failed`); it **no longer releases reserved coins**, because the same Razorpay order stays payable and a retry would otherwise capture the discounted amount without coins (verified by `test:service-payments:db`). Coins are released only when the order is cancelled. With settlement disabled no coins are reserved at all.
+
+**Unpaid orders (updated 2026-12-05).** A new service-only job (`serviceUnpaidExpiryCron`, every 5 minutes) closes abandoned unpaid orders — but only when `SERVICE_UNPAID_EXPIRY_ENABLED=true` with an approved `SERVICE_UNPAID_EXPIRY_MINUTES` and `SERVICE_UNPAID_EXPIRY_FROM` (orders placed earlier are never closed automatically). It is **off** today. Each closure is recorded in `service_payment_closures` and runs: claim → Razorpay reconciliation → (captured payment → confirm as paid) / (authorized, recent attempt or provider unreachable → stay open, retry, then manual review) / (nothing payable → cancel items and return reserved coins exactly once). Orders are never deleted. While closing or after closure, create-order returns `409 SERVICE_PAYMENT_CLOSED` / `SERVICE_ORDER_EXPIRED`. A payment arriving after closure is accepted and the order reopened when the coins can be reserved again; otherwise it is held for review (`409 SERVICE_LATE_PAYMENT_REVIEW` on verify) — the payment is recorded, never lost. Managers use **Service Manager → Unpaid Orders** (check Razorpay, close with a reason). Verified by `npm run test:service-payment-closure:db` (12 cases, including concurrent close + callback).
 
 ### 5.2 Zero-payable orders (disabled)
 
@@ -393,6 +395,12 @@ Verification: `npm test`, `npm run test:service-booking`, `npm run test:service-
 5. Staged document drafts (services 1–9, 13, 14, 16, 25) are **not** live; each needs submit → approval → publish in Service Master → Documents.
 
 Rollback: redeploy the previous build; the new tables/columns are ignored by old code. Documents retired by a publication keep `is_active=0` rows; to restore, roll back in the Documents tab (creates a draft) and publish, or with the old build set `is_active=1`. Never delete `service_document_versions` — it holds the before/after history.
+
+### 10.2 Approved MRP and unpaid-order closure release (2026-12-05)
+
+1. Apply `server/migrations/20261205_01_service_pricing_mrp_payment_closure.sql` (additive: `service_variants.approved_mrp`, `mrp_approved_by`, `mrp_approved_at`, `price_includes_gst`; new table `service_payment_closures`). Locally: `npm run migrate:service-readiness -- --apply`. Then the independent index cleanups `20261205_02_service_duplicate_indexes.js` and `20261205_03_service_prefix_indexes.sql` (idempotent; each file states its own rollback).
+2. Deploy the server, restart PM2, deploy the dashboard. The expiry job is registered but does nothing until `SERVICE_UNPAID_EXPIRY_ENABLED=true` **and** approved `SERVICE_UNPAID_EXPIRY_MINUTES` / `SERVICE_UNPAID_EXPIRY_FROM` are set.
+3. Rollback: redeploy the previous build; the new columns and table are ignored. Do not drop `service_payment_closures` — it is the closure history.
 
 ## 11. Rollback
 

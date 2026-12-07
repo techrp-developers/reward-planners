@@ -168,6 +168,9 @@ test('P0 MariaDB: migrations, customer pricing, wallet concurrency and durable r
     if(pool)await pool.end();
     if(owned){assert.match(name,/^service_p0_test_\d+_[a-f0-9]{6}$/);await admin.query(`DROP DATABASE \`${name}\``);}
     await admin.end();
+    // Modules loaded by this test create the shared application pool (config/database); close it
+    // so the process exits on its own (no --test-force-exit needed).
+    const shared=require.cache[require.resolve('../../../../config/database')];if(shared)await shared.exports.end();
     for(const [key,value]of Object.entries({SERVICE_WALLET_SETTLEMENT_ENABLED:previous.wallet,SERVICE_REFUND_EXECUTION_ENABLED:previous.refund})){if(value===undefined)delete process.env[key];else process.env[key]=value;}
   }
 });

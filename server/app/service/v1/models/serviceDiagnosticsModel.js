@@ -217,13 +217,68 @@ function createDiagnosticsModel(db) {
       breakdown: engine ? { pricing_mode: engine.pricing_mode, pricing_version: engine.pricing_version, professional_fee: engine.professional_fee, gst_rate: engine.gst_rate, gst_amount: engine.gst_amount, tax_inclusive: engine.tax_inclusive,
         govt_fee_type: engine.govt_fee_type, govt_fee: engine.govt_fee, follow_up_fee_type: engine.follow_up_fee_type, follow_up_fee: engine.follow_up_fee, additional_fee_notice: engine.additional_fee_notice } : null,
       rewards: engine?.rewards || null,
+      mrp: await mrpCheck(vid, engine),
       wallet_capabilities: { settlement_enabled: wallet.settlement_enabled, redemption_enabled: wallet.redemption_enabled, earning_enabled: wallet.earning_enabled, unavailable_reason: wallet.unavailable_reason },
       surfaces: rows,
       note: 'Amounts are what each customer endpoint returns now for one unit with no coins. Buy-now uses the signed-in manager as a read-only customer (no cart or order is written).',
     };
   }
 
-  return { contentDuplicates, pricingAudit };
+  /** Approved MRP vs the regular payable (same basis). */
+  async function mrpCheck(variantId, engine) {
+    const { pricingPresentationReady } = require('../utils/serviceReadinessSchema');
+    if (!(await pricingPresentationReady(db))) return { schema_ready: false };
+    const [[row]] = await db.query('SELECT approved_mrp, mrp_approved_at, original_price FROM service_variants WHERE id=?', [variantId]);
+    const regular = engine?.regular_payable ?? null;
+    const approved = row?.approved_mrp ?? null;
+    const valid = approved != null && regular != null && M.paise(String(approved)) >= M.paise(regular);
+    return { schema_ready: true, approved_mrp: approved, approved_at: row?.mrp_approved_at || null, regular_payable: regular,
+      shown_mrp: engine?.price_display?.mrp ?? null, mrp_source: engine?.price_display?.mrp_source ?? null,
+      status: approved == null ? 'not_approved' : valid ? 'valid' : 'below_regular_price',
+      legacy_original_price: row?.original_price ?? null, legacy_original_price_note: 'Historical value; not shown as MRP unless a manager approves an MRP.' };
+  }
+
+  /**
+   * Reward configurations that cannot be credited exactly: the shared wallet stores whole coins
+   * (customer_wallet.balance INT), as the Product module does (Math.floor). Fixed fractional
+   * values are refused by the editor and block publication; percentage rules can still produce
+   * fractions, which are credited rounded down and flagged here.
+   */
+  async function rewardFractions() {
+    const { quoteLine, resolveConfig } = require('../utils/servicePricing');
+    const [rows] = await db.query(`SELECT v.*, s.name AS service_name, s.publication_status, s.status AS service_status, s.pricing_mode AS s_mode, s.gst_rate AS s_gst
+      FROM service_variants v JOIN services s ON s.id=v.service_id WHERE v.can_earn_reward=1 OR v.can_redeem_reward=1 ORDER BY v.id`);
+    const findings = [];
+    for (const v of rows) {
+      const issues = [];
+      if (Number(v.can_earn_reward) === 1 && v.earn_reward_type === 'fixed' && M.paise(String(v.earn_reward_value)) % 100n) issues.push(`Fixed reward gain ${v.earn_reward_value} is fractional.`);
+      if (Number(v.can_redeem_reward) === 1 && v.redemption_type === 'fixed' && M.paise(String(v.redemption_value)) % 100n) issues.push(`Fixed redemption ${v.redemption_value} is fractional.`);
+      let credited = null;
+      try {
+        const q = quoteLine(resolveConfig({ pricing_mode: v.s_mode, gst_rate: v.s_gst }, v));
+        credited = q.reward_coins;
+        if (q.reward_fraction_pending) issues.push(`Reward value ₹${q.reward_gain} would be credited as ${q.reward_coins} whole coins.`);
+      } catch { /* enquiry-only or incomplete pricing: nothing is credited */ }
+      if (issues.length) findings.push({ variant_id: v.id, service_id: v.service_id, service_name: v.service_name, title: v.title || v.variant_name,
+        live: v.publication_status === 'published' && Number(v.service_status) === 1 && Number(v.status) === 1, credited_coins: credited, issues });
+    }
+    return { generated_at: new Date().toISOString(), wallet_unit: 'whole coins (1 coin = ₹1)', current_policy: 'round down (same as the Product module); fixed fractional values are refused', findings };
+  }
+
+  /** Purchasable variants whose GST cannot be shown because no rate is configured (no amounts are invented). */
+  async function taxConfiguration() {
+    const [rows] = await db.query(`SELECT v.id, v.service_id, v.title, v.variant_name, v.price, COALESCE(v.pricing_mode,s.pricing_mode,'legacy') AS mode,
+        COALESCE(v.gst_rate,s.gst_rate) AS gst_rate, s.name AS service_name, s.hsn_sac, s.publication_status, s.status AS service_status, v.status
+      FROM service_variants v JOIN services s ON s.id=v.service_id WHERE v.status=1 AND s.status=1 ORDER BY v.service_id, v.id`);
+    const missing = rows.filter(r => r.mode !== 'enquiry_only' && Number(r.price) > 0 && (r.mode === 'legacy' || r.gst_rate == null || !r.hsn_sac)).map(r => ({
+      variant_id: r.id, service_id: r.service_id, service_name: r.service_name, title: r.title || r.variant_name, pricing_mode: r.mode, price: r.price,
+      gst_rate: r.gst_rate, hsn_sac: r.hsn_sac || null, published: r.publication_status === 'published',
+      missing: [r.mode === 'legacy' ? 'legacy GST-inclusive price without a GST rate (no tax breakdown possible)' : null, r.gst_rate == null ? 'GST rate' : null, !r.hsn_sac ? 'HSN/SAC' : null].filter(Boolean) }));
+    return { generated_at: new Date().toISOString(), checked: rows.length, missing_count: missing.length, missing,
+      note: 'No GST amount is shown or invented for these variants. Switch each to fixed price with the approved GST rate (inclusive or exclusive) through the Service Master pricing editor.' };
+  }
+
+  return { contentDuplicates, pricingAudit, rewardFractions, taxConfiguration };
 }
 
 module.exports = { createDiagnosticsModel };

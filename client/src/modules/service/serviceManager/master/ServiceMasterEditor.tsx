@@ -8,7 +8,7 @@ import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
 import { ContentDiagnostics } from './ContentDiagnostics';
-import { feeLabel, getMasterService, masterApi, masterCategories, modeLabel, previewPricing, type MasterRow, type PreviewResult, type Quote, type ServiceDetail, type Variant } from './masterApi';
+import { feeLabel, getMasterService, masterApi, masterCategories, modeLabel, previewPricing, type MasterRow, type PreviewResult, type PriceDisplay, type PricingSteps, type Quote, type ServiceDetail, type Variant } from './masterApi';
 
 const sections = ['basic', 'pricing', 'information', 'booking', 'documents', 'enquiry', 'visibility', 'content'] as const;
 type Section = typeof sections[number];
@@ -91,6 +91,7 @@ function BasicForm({ data, categories, onSaved }: { data: ServiceDetail; categor
 function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail['service']; variant: Variant; onSaved: (message: string) => void }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState<PreviewResult | null>(null), [previewing, setPreviewing] = useState(false);
   const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(variant.status) === 1;
+  const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
   const body = (form: HTMLFormElement) => {
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
     const mode = values.reward_mode;
@@ -102,6 +103,7 @@ function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail[
       mps_listed_price_reference: values.mps_listed_price_reference, mps_professional_fee_reference: values.mps_professional_fee_reference,
       reason: values.reason, version: variant.version, confirm_live_change: values.confirm_live_change === 'on', reward_policy_acknowledged: values.reward_ack === 'on',
       wallet_balance: values.wallet_balance, offer_price: values.offer_price || undefined, service_gst_rate: service.gst_rate, service_pricing_mode: service.pricing_mode,
+      ...(mrpSupported ? { approved_mrp: values.approved_mrp ?? '', price_includes_gst: values.price_includes_gst === '1' ? 1 : 0, mrp_approval_confirmed: values.mrp_ack === 'on' } : {}),
     };
   };
   const save = async (event: FormEvent<HTMLFormElement>) => {
@@ -118,12 +120,20 @@ function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail[
       <label>Pricing type<select name="pricing_mode" defaultValue={variant.pricing_mode || ''}><option value="">Inherit service ({modeLabel[service.pricing_mode]})</option><option value="fixed_price">Fixed fee + GST</option><option value="enquiry_only">Enquiry only</option><option value="legacy">Legacy (price includes GST)</option></select></label>
       <label>Professional fee / MRP excluding GST (INR) — for legacy, the GST-inclusive price<input name="price" type="number" min="0" step="0.01" required defaultValue={variant.price} /></label>
       <label>GST rate override (%) — blank uses the service default<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={variant.gst_rate || ''} /></label>
+      {mrpSupported && <label>GST basis (fixed price only)<select name="price_includes_gst" defaultValue={String(Number(variant.price_includes_gst || 0))}><option value="0">Exclusive — GST is added to the fee</option><option value="1">Inclusive — the fee already contains GST</option></select></label>}
       <label>Government / statutory fee<select name="govt_fee_type" defaultValue={variant.govt_fee_type}><option value="none">None (confirmed nil)</option><option value="fixed">Fixed amount</option><option value="at_actual">At actual (not charged at checkout)</option><option value="enquiry">On enquiry</option></select></label>
       <label>Government fee amount (INR, when fixed)<input name="govt_fee" type="number" min="0" step="0.01" defaultValue={variant.govt_fee || ''} /></label>
       <label className="sm-checkbox"><input type="checkbox" name="govt_fee_gst_applicable" defaultChecked={Number(variant.govt_fee_gst_applicable) === 1} />GST applies to the government fee (only if confirmed by finance)</label>
       <label>Follow-up fee<select name="follow_up_fee_type" defaultValue={variant.follow_up_fee_type}><option value="none">None</option><option value="fixed">Fixed amount (GST-inclusive)</option><option value="at_actual">At actual</option><option value="enquiry">On enquiry</option></select></label>
       <label>Follow-up fee amount incl. GST (INR, when fixed)<input name="follow_up_fee" type="number" min="0" step="0.01" defaultValue={variant.follow_up_fee || ''} /></label>
     </fieldset>
+    {mrpSupported && <fieldset><legend>Approved MRP (customer comparison price)</legend>
+      <label>Approved MRP incl. GST and fixed fees (INR, blank = none)<input name="approved_mrp" type="number" min="0" step="0.01" defaultValue={variant.approved_mrp || ''} /></label>
+      <p className="sm-help">Shown to customers as the MRP. It must be on the same basis as the payable (GST and fixed fees included) and cannot be lower than the regular payable. A strike-through appears only when it is higher than the service price. Reward-point redemption is shown separately as the RP price and is never treated as a discount.
+        {variant.mrp_approved_at ? ` Approved ${new Date(variant.mrp_approved_at).toLocaleString('en-IN')}.` : ' No MRP approved yet.'}
+        {variant.original_price && !variant.approved_mrp ? ` Historical original price ${inr(variant.original_price)} is not used.` : ''}</p>
+      <label className="sm-checkbox"><input type="checkbox" name="mrp_ack" />I confirm this MRP is the approved regular comparison price for this variant (required when setting or changing it).</label>
+    </fieldset>}
     <fieldset><legend>Rewards</legend>
       <label>Reward mode<select name="reward_mode" defaultValue={rewardMode}><option value="none">No rewards</option><option value="earn">Earn only</option><option value="redeem">Redeem only</option><option value="both">Earn and redeem</option></select></label>
       <label>Maximum redemption type<select name="redemption_type" defaultValue={variant.redemption_type}><option value="fixed">Fixed coins (1 coin = ₹1)</option><option value="percentage">Percentage of fee</option></select></label>
@@ -143,13 +153,39 @@ function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail[
       <label>Example wallet balance (blank = enough for maximum redemption)<input name="wallet_balance" type="number" min="0" step="1" /></label>
       <label>Example offer fee excl. GST (optional)<input name="offer_price" type="number" min="0" step="0.01" /></label>
       <button type="button" className="sm-btn" disabled={previewing} onClick={event => { const form = event.currentTarget.form; if (form) void quote(form); }}><Calculator size={15} />{previewing ? 'Calculating…' : 'Calculate preview'}</button>
-      {preview && (preview.message ? <p className="sm-help">{preview.message}</p> : <div className="sm-preview-grid"><QuoteList title="Without redemption" quote={preview.without_redemption!} /><QuoteList title={`With redemption (${preview.applied_coins} coins)`} quote={preview.with_redemption!} /><p className="sm-help">{preview.note}</p></div>)}
+      {preview && (preview.message ? <p className="sm-help">{preview.message}</p> : <>
+        {preview.steps && <PricingStepsView steps={preview.steps} />}
+        {preview.customer_display && preview.configured_display && <DisplayCompare now={preview.customer_display} configured={preview.configured_display} />}
+        {(preview.warnings || []).map(warning => <div key={warning} className="sm-notice" role="status">{warning}</div>)}
+        <div className="sm-preview-grid"><QuoteList title="Without redemption" quote={preview.without_redemption!} /><QuoteList title={`With redemption (${preview.applied_coins} coins)`} quote={preview.with_redemption!} /><p className="sm-help">{preview.note}</p></div>
+      </>)}
     </fieldset>
     {live && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This variant is live. I confirm customers will pay the new price immediately.</label>}
     <label>Change reason<textarea name="reason" required maxLength={500} rows={2} /></label>
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save pricing'}</button></footer>
   </form></section>;
+}
+
+/** Regular payable -> RP redemption benefit -> GST and fees -> RP price -> earn coins. */
+function PricingStepsView({ steps }: { steps: PricingSteps }) {
+  const fee = (type: PricingSteps['govt_fee_type'], amount: string | null) => (type === 'fixed' && amount ? inr(amount) : feeLabel(type, amount));
+  const rows: [string, string][] = [
+    ['MRP shown', steps.mrp_shown ? `${inr(steps.mrp_shown)} (${steps.mrp_source === 'approved_mrp' ? 'approved MRP' : 'regular price, no MRP approved'})` : '—'],
+    ['Regular payable', inr(steps.regular_payable)],
+    ...(steps.offer_payable ? [['Offer price (promotion)', inr(steps.offer_payable)] as [string, string]] : []),
+    ['RP redemption', `${steps.rp_coins} coins × ₹${steps.coin_value} → benefit ${inr(steps.rp_benefit)}`],
+    ['GST', steps.gst_rate ? `${steps.gst_amount ? inr(steps.gst_amount) : '—'} @ ${Number(steps.gst_rate)}% (${steps.gst_inclusive ? 'included in the fee' : 'added to the fee'}) · taxable ${steps.taxable_amount ? inr(steps.taxable_amount) : '—'}` : 'Not configured (legacy price includes GST)'],
+    ['Government fee', fee(steps.govt_fee_type, steps.govt_fee)], ['Follow-up fee', fee(steps.follow_up_fee_type, steps.follow_up_fee)],
+    ['RP price', inr(steps.rp_price)],
+    ['Earn on completion', `${steps.earn_coins} coins${steps.reward_fraction_pending ? ' (fraction not credited)' : ''}`],
+  ];
+  return <dl className="sm-preview"><dt><strong>Effective RP price</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>;
+}
+
+function DisplayCompare({ now, configured }: { now: PriceDisplay; configured: PriceDisplay }) {
+  const line = (d: PriceDisplay) => `MRP ${d.mrp ? inr(d.mrp) : '—'}${d.has_strike_through ? ` (struck, ${d.discount_percent}% ${d.discount_source === 'offer' ? 'offer' : 'below MRP'})` : ''} · Service price ${d.service_price ? inr(d.service_price) : '—'} · ${d.rp_available && d.rp_price ? `RP price ${inr(d.rp_price)} with ${d.rp_redeem_coins} coins` : `RP price hidden (${d.rp_unavailable_reason || 'not available'})`} · ${d.earn_available ? `earn ${d.earn_coins}` : 'no earning shown'}`;
+  return <dl className="sm-preview"><dt><strong>Customers see now</strong></dt><dd>{line(now)}</dd><dt><strong>After wallet activation</strong></dt><dd>{line(configured)}</dd></dl>;
 }
 
 function QuoteList({ title, quote }: { title: string; quote: Quote }) {

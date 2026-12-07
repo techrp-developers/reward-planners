@@ -25,7 +25,24 @@ export interface Quote extends PricingFields {
   professional_fee: string; promo_discount: string; applied_reward_redemption: string; reward_coins_used: number;
   taxable_amount: string | null; order_price: string; reward_coins: number; reward_fraction_pending: boolean; redemption_tax_treatment?: string;
 }
-export interface PreviewResult { without_redemption?: Quote; with_redemption?: Quote; applied_coins?: number; wallet_balance?: number | null; note?: string; pricing_mode?: string; message?: string; }
+export interface PriceDisplay {
+  mrp: string | null; mrp_source: 'approved_mrp' | 'regular_price' | null; regular_price: string | null; service_price: string | null;
+  has_strike_through: boolean; discount_percent: number | null; discount_source: 'offer' | 'approved_mrp' | null;
+  price_comparison: { type: 'promotional_offer' | 'approved_mrp' | 'none'; compare_price: string | null; sale_price: string | null; saving: string; is_promotion: boolean };
+  rp_available: boolean; rp_price: string | null; rp_redeem_coins: number; rp_benefit: string; rp_unavailable_reason: string | null;
+  earn_available: boolean; earn_coins: number;
+}
+export interface PricingSteps {
+  approved_mrp: string | null; mrp_shown: string | null; mrp_source: string | null; regular_payable: string; offer_payable: string | null; service_price: string;
+  rp_coins: number; coin_value: string; rp_benefit: string; gst_inclusive: boolean; gst_rate: string | null; taxable_amount: string | null; gst_amount: string | null;
+  govt_fee_type: FeeType; govt_fee: string | null; follow_up_fee_type: FeeType; follow_up_fee: string | null; additional_fee_notice: string | null;
+  rp_price: string; earn_coins: number; reward_fraction_pending: boolean; redemption_tax_treatment: string | null;
+}
+export interface PreviewResult {
+  without_redemption?: Quote; with_redemption?: Quote; applied_coins?: number; wallet_balance?: number | null; note?: string; pricing_mode?: string; message?: string;
+  steps?: PricingSteps; customer_display?: PriceDisplay; configured_display?: PriceDisplay; warnings?: string[];
+  wallet_capabilities?: { redemption_enabled: boolean; earning_enabled: boolean; unavailable_reason: string | null };
+}
 export interface Variant {
   id: number; service_id: number; variant_code: string | null; variant_name: string; title: string; status: number; version: string;
   price: string; original_price: string | null; pricing_mode: PricingMode | null; gst_rate: string | null;
@@ -34,6 +51,8 @@ export interface Variant {
   can_redeem_reward: number; redemption_type: 'fixed' | 'percentage'; redemption_value: string; max_redemption_amount: string | null;
   mps_listed_price_reference: string | null; mps_professional_fee_reference: string | null; mps_govt_fee_reference: string | null;
   pricing_input_status: string | null; sheet_payable_reference: string | null; pricing_version: number;
+  /** Present once migration 20261205_01 is applied. */
+  approved_mrp?: string | null; mrp_approved_at?: string | null; price_includes_gst?: number;
   pricing: PricingFields; staged: { id: number; code: string; payload: { variant?: Partial<Variant>; activate?: boolean }; created_at: string }[];
   sections: { id: number; section_type: string; title: string | null; content: unknown }[];
 }

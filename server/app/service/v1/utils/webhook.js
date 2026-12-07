@@ -6,6 +6,7 @@ const {
 const { notifyUser } = require("../../../common/utils/notification");
 const { notifyNewServiceOrder } = require("../../../../services/whatsapp/adminNotificationService");
 const ServiceOrderModel = require("../models/serviceOrderModel");
+const { closureFor } = require("./paymentClosure");
 
 async function processEvent(req) {
   const body = req.parsedBody;
@@ -75,6 +76,28 @@ async function processEvent(req) {
       });
 
       await connection.commit();
+
+      // Captured after the order closed and could not be reopened: kept for review, not confirmed.
+      const closure = await closureFor(db, parentOrderId);
+      if (closure?.state === "review" && closure.late_payment_id === paymentId) {
+        const [[reviewUser]] = await db.execute("SELECT user_id FROM service_orders WHERE parent_order_id = ? LIMIT 1", [parentOrderId]);
+        notifyUser(
+          {
+            userId: reviewUser?.user_id,
+            module: "service",
+            type: "service_late_payment_review",
+            title: "Payment received after order closed",
+            message: "We received your payment after this order had closed. Our team will review it and contact you; if the order cannot be resumed the amount will be refunded.",
+            icon: "credit-card",
+            reference_type: "service_order",
+            reference_id: parentOrderId,
+            action_url: `/service-orders/${parentOrderId}`,
+            priority: "high",
+          },
+          "service late payment review notification",
+        );
+        return;
+      }
 
       notifyNewServiceOrder(parentOrderId).catch((err) => {
         console.error("[webhook] Admin service-order WhatsApp failed:", err.message);

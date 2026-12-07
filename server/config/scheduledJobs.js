@@ -6,6 +6,7 @@ const JOBS = [
   "../services/Razorpay/retryCron",
   "../services/Maintenance/maintenanceCron",
   "../services/Razorpay/orderExpiryCron",
+  "../services/Razorpay/serviceUnpaidExpiryCron",
   "../services/BusBooking/reconcileCron",
   "../services/Todo/todoReminderCron",
   "../services/Todo/birthdayReminderCron",

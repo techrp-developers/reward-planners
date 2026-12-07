@@ -14,6 +14,7 @@ const groups = [
     { label: 'Pricing Consistency Audit', to: '/service/pricing-audit', icon: Activity },
     { label: 'Content Duplicate Check', to: '/service/content-check', icon: ClipboardList },
     { label: 'Support & Trust', to: '/service/support-trust', icon: Settings },
+    { label: 'Unpaid Orders', to: '/service/unpaid-orders', icon: Coins },
     { label: 'Bundle Pricing', to: '/service/bundles/pricing', icon: Package },
     { label: 'Categories', to: '/service/catalog/categories', icon: List },
     { label: 'Services', to: '/service/catalog/services', icon: Layers },

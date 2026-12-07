@@ -205,3 +205,91 @@ fees) are not used.
 3. A business decision on whether legacy `original_price` becomes an approved MRP.
 4. A valid `rzp_test_` key for real test-mode payment runs.
 5. Compatibility approval.
+
+## 13. Follow-up (2026-12-05): approved MRP, RP Price, GST bill, reward earning and unpaid-order expiry
+
+### 13.1 What changed
+
+| Area | Change |
+|---|---|
+| Migration `20261205_01_service_pricing_mrp_payment_closure.sql` (additive, applied locally) | `service_variants.approved_mrp`, `mrp_approved_by`, `mrp_approved_at`, `price_includes_gst`; table `service_payment_closures` (closure history, one row per parent order) |
+| Pricing engine (`servicePricing.js`) | GST-inclusive fixed prices (`price_includes_gst`): GST back-calculated, never added twice; 1 coin = ₹1 off the payable |
+| Display (`catalogPricing.js`) | approved MRP (used only when ≥ regular payable on the same basis); `mrp_basis`, `regular_price`, `price_comparison`, `rp_comparison` (`is_promotion: false`), `coin_value` — all additive |
+| Bill (`checkoutPricing.js`, cart, previews) | `bill` with regular price, promotion, service price, RP coins/benefit, taxable value, GST and CGST/SGST/IGST, government and follow-up fees, final payable, earn coins; legacy/bundle lines listed in `missing_tax_configuration` instead of invented GST |
+| Service Master editor | approved MRP (explicit approval checkbox; historical `original_price` never used), GST inclusive/exclusive, live server preview of every step with warnings |
+| Unpaid orders (`paymentClosure.js`, `serviceUnpaidExpiryCron.js`) | claim → Razorpay reconciliation → paid / stay open / review / cancel + release coins once; late payments reopen or go to review; create-order blocked while closing/closed; no deletes; cron inert until policy is configured |
+| Dashboard | Service Master pricing fields and preview; Pricing Audit MRP row, fractional-reward and GST-configuration checks; new **Unpaid Orders** page |
+| Tests | new `test:service-pricing-model` (11), `test:service-payment-closure:db` (12), `test:service-rp-example:db` (7); P0 teardown closes the shared pool — P0 and the new suites no longer need `--test-force-exit` |
+
+**Finding fixed:** managers had no way to cancel an unpaid service order — every role's
+status route refuses unpaid orders, so coins reserved at Place Order stayed reserved. The
+Unpaid Orders page (`POST /service-manager/unpaid-orders/:id/close`) is now that path, and it
+always reconciles with Razorpay first.
+
+### 13.2 The approved example — verified end to end (temporary fixture, settlement on in-process only)
+
+MRP ₹300 → regular ₹300 → 50 coins → **RP Price ₹250** → earn 15 coins, credited once at
+completion. Details, category row, cart, preview, Place Order, signed verify and the audit all
+agree. 20 coins → ₹280; 0 coins → reason shown; two services with a 70-coin wallet → ₹530 (wallet
+counted once). GST-exclusive variant with ₹107 government fee: 407.00 / taxable 204.24 / GST 36.76
+/ final 348.00 with 50 coins (₹59 benefit under the `discount` treatment).
+
+### 13.3 Wallet compatibility
+
+- Redemption: allocation across lines never exceeds the wallet or the sum of eligibility;
+  `rp_available` is computed (never hardcoded). Earning: credited only at manager completion,
+  idempotent ledger entry; completed orders cannot be refunded, so no reversal path is needed
+  under current rules. Refund/cancel of paid, uncompleted orders returns redeemed coins once.
+- Fractional rewards: the wallet holds whole coins. Fixed fractional values are refused by the
+  editor and block publishing; percentage results are rounded down (same as the Product module)
+  and listed in Pricing Audit → Reward fractions (variant 42, draft: 17.50 → 17).
+- Settlement remains **disabled** (`SERVICE_WALLET_SETTLEMENT_ENABLED=false`).
+
+### 13.4 Test results (local, 2026-12-04)
+
+| Suite | Wallet off | Wallet on (test process) |
+|---|---|---|
+| Unit (`npm test`) | 391 pass, 3 skipped | — |
+| API contract / Master / Home / Booking / Readiness | 17 / 25 / 23 / 9 / 12 | — |
+| Pricing model (new) | 11/11 | — |
+| P0 (`RUN_SERVICE_P0_SQL_TESTS=1`, no force-exit) | 18/18 | 18/18 |
+| Manager DB | 38/38 | 38/38 |
+| Home DB | 16/16 | 16/16 |
+| Booking DB | 14/14 | 13 + 1 skipped by design |
+| Readiness DB | 7/7 | 7/7 |
+| Payments DB | 10/10 | 10/10 |
+| Customer pricing DB | 3/3 | 3/3 |
+| Payment closure DB (new) | 12/12 | 12/12 |
+| RP example DB (new) | 7/7 | 7/7 |
+| Dashboard | `tsc` clean; vitest 25/25 | |
+
+Razorpay callbacks are still **simulated** with locally computed signatures: the configured
+test key id is not a valid `rzp_test_` key, and the `.env` key is live (blocked locally).
+
+### 13.5 Unpaid orders now (read-only; nothing was changed)
+
+70 unpaid parent orders locally; 5 hold reserved coins (1,370 coins in total). All were
+placed before any expiry policy, so none will be closed automatically. SP-ORD-1160, 1162 and
+1163 remain `pending_payment` / `pending`, untouched. SP-ORD-1338–1340 (placed 2026-12-04 by a
+local user, apparently manual testing) are also untouched. Each should be reviewed on
+**Unpaid Orders** ("Check Razorpay", then "Close…" with a reason).
+
+### 13.6 Deploy and rollback
+
+1. Back up `service_variants`; apply migration `20261205_01` (`npm run migrate:service-readiness -- --apply` locally; the reviewed SQL file elsewhere).
+2. Deploy the server (restart PM2), then the dashboard.
+3. Leave `SERVICE_UNPAID_EXPIRY_ENABLED=false` until the policy below is approved; the job does nothing until then.
+
+Rollback: redeploy the previous build. The new columns and table are ignored by old code. Keep
+`service_payment_closures` (closure history); never delete orders.
+
+### 13.7 Approvals / inputs needed
+
+1. Approved MRP per variant (entered in Service Master; none set — the 38 imported drafts were not published and no prices were changed).
+2. Redemption tax treatment with finance/CA: `discount` (coins reduce taxable value) vs `payment`; and whether fixed prices are entered GST-inclusive.
+3. GST rate and SAC for the legacy variants listed under Pricing Audit → GST configuration.
+4. Unpaid expiry: minutes, start date (`SERVICE_UNPAID_EXPIRY_FROM`), grace period, late-payment policy (`reopen` vs `review`).
+5. Fractional reward policy (currently round down; fixed fractions refused).
+6. A real `rzp_test_` key pair for an end-to-end test-mode payment.
+7. Wallet settlement and zero-payable activation — not recommended until 1–6 are done.
+8. Decision on the historical unpaid orders above, including SP-ORD-1160/1162/1163.

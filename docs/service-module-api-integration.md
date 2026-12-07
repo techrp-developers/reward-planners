@@ -155,11 +155,16 @@ All fields:
 
 | Field | Type | Notes |
 |---|---|---|
-| `mrp` | decimal string | = regular payable (no offer) |
-| `mrp_source` | `"regular_price"` | see below |
+| `mrp` | decimal string | approved MRP when valid, else the regular payable |
+| `mrp_source` | `"approved_mrp"` \| `"regular_price"` | see "MRP source" below |
+| `mrp_basis` | `"payable_incl_gst_and_fixed_fees"` | NEW (2026-12-05) — MRP is on the same basis as `service_price` / `rp_price` |
+| `regular_price` | decimal string | NEW — payable without offer and without coins |
 | `service_price` | decimal string | the price to show and charge (before coins) |
-| `has_strike_through` | boolean | `true` only with a live offer |
-| `discount_percent`, `discount_source` | integer \| null, `"offer"` \| null | |
+| `has_strike_through` | boolean | `true` when `mrp > service_price` (approved MRP or live offer) |
+| `discount_percent`, `discount_source` | integer \| null, `"offer"` \| `"approved_mrp"` \| null | |
+| `price_comparison` | object | NEW — `{type: "promotional_offer" \| "approved_mrp" \| "none", compare_price, sale_price, saving, is_promotion}`; only `promotional_offer` is a promotion |
+| `rp_comparison` | object \| null | NEW — `{type: "conditional_reward_redemption", is_promotion: false, base_price, rp_price, saving, coins, condition: "wallet_balance"}`; `null` when `rp_available=false`. **Never label the RP benefit as a discount/offer** |
+| `coin_value` | `"1.00"` | NEW — rupees per coin |
 | `rp_available` | boolean | **REQUIRED (mobile)**: show the RP price only when `true` |
 | `rp_price` | decimal string \| null | catalogue RP price (assumes enough coins) |
 | `rp_redeem_coins` | number | 0 when unavailable |
@@ -167,7 +172,7 @@ All fields:
 | `rp_unavailable_reason` | string \| null | customer-safe; e.g. wallet disabled, offer active, not redeemable |
 | `rp_requires_wallet_balance` | boolean | catalogue RP price needs that many coins; Cart/Review & Pay give the customer's real value (§3.1) |
 | `earn_available`, `earn_coins` | boolean, number | |
-| `configured.{rp_price, rp_redeem_coins, rp_benefit, earn_coins}` | | what the variant is configured with — **never display**; for diagnostics only |
+| `configured.{rp_price, rp_redeem_coins, rp_benefit, earn_coins, approved_mrp}` | | what the variant is configured with — **never display**; for diagnostics only |
 
 Rules applied by the server:
 
@@ -175,11 +180,44 @@ Rules applied by the server:
   `rp_available=false`, `rp_price=null`, `earn_coins=0`.
 - A live offer disables redemption (`rp_unavailable_reason: "Reward points cannot be used with this offer."`).
 - Enquiry-only variants have `price_display: null`.
-- **MRP source.** Services have no approved MRP column: the legacy `original_price` was never
-  approved through the pricing history, and the imported "listed price reference" includes
-  government fees, so it is not comparable. Therefore `mrp = service_price` without an offer
-  (`mrp_source: "regular_price"`), and a strike-through appears only for a real offer. If the
-  business later approves an MRP, `mrp_source` will change and the app needs no change.
+- **MRP source (updated 2026-12-05).** A variant can now carry an **approved MRP**
+  (`service_variants.approved_mrp`, migration 20261205_01), set only in Service Master by a
+  manager who confirms the approval (recorded with approver and time). It is used only when it
+  is ≥ the regular payable on the same basis (GST and fixed fees included); otherwise it is
+  ignored and `mrp = regular payable` (`mrp_source: "regular_price"`). The legacy
+  `original_price` is **never** promoted to MRP — no variant has an approved MRP today, so every
+  live variant still shows `mrp_source: "regular_price"` and no strike-through.
+- **RP is not a promotion.** The RP benefit is a conditional wallet redemption
+  (`rp_comparison.is_promotion: false`); it is never counted in `discount_percent` or
+  `price_comparison`.
+
+#### The approved example — MRP ₹300, regular ₹300, RP Price ₹250
+
+Engine output (`npm run test:service-pricing-model`, `test:service-rp-example:db`) for a
+variant with price ₹300, approved MRP ₹300, fixed redemption 50, fixed earn 15, settlement
+enabled in the test process only:
+
+```json
+{ "mrp": "300.00", "mrp_source": "approved_mrp", "mrp_basis": "payable_incl_gst_and_fixed_fees",
+  "regular_price": "300.00", "service_price": "300.00",
+  "has_strike_through": false, "discount_percent": null, "discount_source": null,
+  "price_comparison": { "type": "none", "compare_price": null, "sale_price": "300.00", "saving": "0.00", "is_promotion": false },
+  "rp_available": true, "rp_price": "250.00", "rp_redeem_coins": 50, "rp_benefit": "50.00",
+  "rp_unavailable_reason": null, "rp_requires_wallet_balance": true,
+  "rp_comparison": { "type": "conditional_reward_redemption", "is_promotion": false, "base_price": "300.00",
+    "rp_price": "250.00", "saving": "50.00", "coins": 50, "condition": "wallet_balance" },
+  "coin_value": "1.00", "earn_available": true, "earn_coins": 15,
+  "configured": { "rp_price": "250.00", "rp_redeem_coins": 50, "rp_benefit": "50.00", "earn_coins": 15, "approved_mrp": "300.00" } }
+```
+
+With approved MRP ₹350 instead: `has_strike_through: true`, `discount_percent: 14`,
+`discount_source: "approved_mrp"`, `price_comparison: {"type":"approved_mrp","compare_price":"350.00","sale_price":"300.00","saving":"50.00","is_promotion":false}`;
+RP Price stays ₹250. Render: ~~₹350~~ **₹300** · "RP Price ₹250 with 50 coins" · "Earn 15 coins".
+
+GST basis: a fixed-price variant can be **GST-inclusive** (`price_includes_gst`, NEW) — ₹300
+incl. 18% → 50 coins lower the payable to exactly ₹250 (taxable 211.86 + GST 38.14). With a
+GST-**exclusive** price and the `discount` redemption treatment, 50 coins lower the taxable value
+and therefore remove ₹59 at 18%; this treatment needs finance approval (see the readiness report).
 
 Category list rows also carry (service level):
 
@@ -347,6 +385,60 @@ Order with that `expected_payable` charges exactly that (verified by
 `npm run test:service-customer-pricing:db`: a customer with 45 coins on a 50-coin variant gets
 the same 45-coin RP total in the cart, the preview and the placed order).
 
+### 3.2 Full bill breakdown — `bill` (NEW, additive, 2026-12-05)
+
+`GET /service-cart/cart-items` → `data.bill` (no coins applied) and every checkout / buy-now /
+bundle preview → `data.summary.bill` (with the coins actually applied). Previews accept an
+optional `address_id` query (must belong to the caller) to split GST into CGST+SGST or IGST;
+without it, or until `SERVICE_SUPPLIER_STATE` is configured, only total GST is shown.
+
+| `bill.totals` field | Meaning |
+|---|---|
+| `regular_price` | payable before offer and coins |
+| `promo_discount` | live offer only |
+| `service_price` | payable before coins |
+| `rp_coins`, `rp_benefit` | coins applied and their rupee value (not a promotion: `rp_is_promotion: false`) |
+| `taxable_amount`, `gst_amount`, `cgst_amount`, `sgst_amount`, `igst_amount` | tax breakdown (GST added once; inclusive prices are back-calculated) |
+| `govt_fee`, `follow_up_fee` | fixed fees only; "at actuals" fees appear in `additional_fee_notices` |
+| `final_payable` | = `summary.final_payable_amount` = Razorpay amount |
+| `earn_coins` (previews) | coins credited after the service is completed |
+
+`bill.lines[]` repeats these per line plus `professional_fee`, `gst_rate`, `gst_inclusive`,
+`gst_configured`. `tax_complete: false` with `missing_tax_configuration[]` means a line (legacy
+GST-inclusive variant without a rate, or a bundle) has no GST setting — **show no GST figures for
+it**; the server never invents them.
+
+Engine example — fixed price ₹300 incl. 18% GST + ₹107 government fee, 50 coins, intra-state:
+
+```json
+{ "totals": { "regular_price": "407.00", "promo_discount": "0.00", "service_price": "407.00",
+    "rp_coins": 50, "rp_benefit": "50.00", "taxable_amount": "211.86", "gst_amount": "38.14",
+    "cgst_amount": "19.07", "sgst_amount": "19.07", "igst_amount": "0.00",
+    "govt_fee": "107.00", "follow_up_fee": "0.00", "final_payable": "357.00" },
+  "gst_rates": ["18.00"], "tax_complete": true, "supply_type": "intra_state",
+  "missing_tax_configuration": [], "additional_fee_notices": [], "coin_value": "1.00", "rp_is_promotion": false }
+```
+
+Checkout rules (verified by `test:service-rp-example:db`): ₹300 without coins, ₹250 with 50
+coins; 20 coins → ₹280; 0 coins → `rp_unavailable_reason`; a two-service cart uses the wallet
+once across lines (never the sum of per-service maxima); Place Order and the Razorpay order use
+exactly `final_payable_amount`. A ₹0 payable never creates a Razorpay order (§8).
+
+### 3.3 Unpaid orders — expiry and late payments (NEW)
+
+An unpaid order may be closed (automatically after the approved expiry time, or by a manager).
+Razorpay is always checked first; reserved coins are returned only when nothing can still be
+paid. New errors on `POST /service-orders/create-order` and verify:
+
+| Response | When | App action |
+|---|---|---|
+| `409 SERVICE_PAYMENT_CLOSED` | the order is being closed / was closed / is under review | show the message; offer to book again |
+| `409 SERVICE_ORDER_EXPIRED` | past the approved payment window | same |
+| `409 SERVICE_LATE_PAYMENT_REVIEW` (verify) | the payment arrived after closure and needs manual review | "Payment received — our team will confirm shortly"; never re-pay |
+
+A late payment for an expired order is accepted and the order reopened when its coins can be
+taken again (`SERVICE_LATE_PAYMENT_POLICY=reopen`); otherwise it is held for review.
+
 ---
 
 ## 4. Support contact — `GET /service/support-config?service_id=&category_id=` (NEW)
@@ -463,6 +555,13 @@ message and keep the order unpaid.
 | `GET /v1/service-manager/diagnostics/content-duplicates?service_id=` | repeated titles, descriptions, features, journey, FAQs, documents, recommendations, Home items |
 | `GET/PUT /v1/service-manager/support-contacts`, `POST /support-contacts/:id/approve` | support settings (drafts until approved by another manager or an admin) |
 | `GET/POST /v1/service-manager/trust-claims`, `PATCH /trust-claims/:id`, `POST /trust-claims/:id/approve\|reject\|retire` | trust statistics with evidence, scope and expiry |
+| `GET /v1/service-manager/diagnostics/reward-fractions` | NEW — variants whose reward would be fractional (wallet holds whole coins) |
+| `GET /v1/service-manager/diagnostics/tax-configuration` | NEW — active variants that cannot show a GST breakdown |
+| `GET /v1/service-manager/unpaid-orders` | NEW — unpaid orders, reserved coins, expiry policy, closures (no personal data) |
+| `GET /v1/service-manager/unpaid-orders/:parentOrderId/reconcile` | NEW — read-only Razorpay check |
+| `POST /v1/service-manager/unpaid-orders/:parentOrderId/close` | NEW — body `{reason, confirm: true}`; reconciles first, never deletes, audit-logged |
+
+The pricing audit (`/diagnostics/pricing`) now also returns `mrp: {approved_mrp, approved_at, regular_payable, shown_mrp, mrp_source, status: "not_approved" | "valid" | "below_regular_price", legacy_original_price}` (the legacy value is informational only).
 
 Real audit result for PAN variant 14 (abridged):
 
@@ -492,5 +591,11 @@ Real audit result for PAN variant 14 (abridged):
 4. Trust section: render `trust_stats`; hide when empty.
 5. Documents: show `effective_documents` (+ `conditional_documents` notes) before booking.
 6. Handle `409 SERVICE_ENQUIRY_ONLY`, `503 SERVICE_SETTLEMENT_DISABLED`,
-   `503 RAZORPAY_LIVE_BLOCKED`, `409 SERVICE_PRICE_CHANGED` (reconfirm).
+   `503 RAZORPAY_LIVE_BLOCKED`, `409 SERVICE_PRICE_CHANGED` (reconfirm),
+   `409 SERVICE_PAYMENT_CLOSED`, `409 SERVICE_ORDER_EXPIRED`, `409 SERVICE_LATE_PAYMENT_REVIEW` (§3.3).
+7. (2026-12-05) Strike-through: decide only from `has_strike_through`; label it from
+   `price_comparison.type` ("Offer" only for `promotional_offer`). Show the RP Price as
+   "RP Price ₹x with n coins" from `rp_comparison` — never as a discount or offer.
+8. Bill screen: render `data.bill` (cart) / `summary.bill` (Review & Pay) rows as listed in §3.2;
+   pass `address_id` to previews; hide GST rows for lines in `missing_tax_configuration`.
 7. Zero-payable: do not call until the backend announces it is enabled.

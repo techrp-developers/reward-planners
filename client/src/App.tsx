@@ -163,6 +163,7 @@ const PricingHistoryPage = lazy(() => import('./modules/service/serviceManager/m
 const PricingAuditPage = lazy(() => import('./modules/service/serviceManager/master/PricingAuditPage'));
 const ContentDiagnosticsPage = lazy(() => import('./modules/service/serviceManager/master/ContentDiagnostics'));
 const SupportTrustPage = lazy(() => import('./modules/service/serviceManager/settings/SupportTrustPage'));
+const UnpaidOrdersPage = lazy(() => import('./modules/service/serviceManager/master/UnpaidOrdersPage'));
 const HomeScreenPage = lazy(() => import('./modules/service/serviceManager/home/HomeScreenPage'));
 const BundlePricingPage = lazy(() => import('./modules/service/serviceManager/bundles/BundlePricingPage'));
 
@@ -495,6 +496,7 @@ export default function App() {
         <Route path="/service/pricing-audit" element={<PricingAuditPage />} />
         <Route path="/service/content-check" element={<ContentDiagnosticsPage />} />
         <Route path="/service/support-trust" element={<SupportTrustPage />} />
+        <Route path="/service/unpaid-orders" element={<UnpaidOrdersPage />} />
         <Route path="/service/home" element={<Navigate to="/service/home/layout" replace />} />
         <Route path="/service/home/:tab" element={<HomeScreenPage />} />
         <Route path="/service/bundles/pricing" element={<BundlePricingPage />} />

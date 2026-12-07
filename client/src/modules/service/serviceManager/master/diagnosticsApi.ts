@@ -19,8 +19,21 @@ export interface PricingAudit {
   rewards: Record<string, string | number | boolean | null> | null;
   wallet_capabilities: { settlement_enabled: boolean; redemption_enabled: boolean; earning_enabled: boolean; unavailable_reason: string | null };
   expected_display?: { mrp: string | null; rp_price: string | null; rp_redeem_coins: number };
+  mrp?: { schema_ready: boolean; approved_mrp?: string | null; approved_at?: string | null; regular_payable?: string | null; shown_mrp?: string | null; mrp_source?: string | null; status?: 'not_approved' | 'valid' | 'below_regular_price'; legacy_original_price?: string | null };
   surfaces: PricingSurface[]; note: string;
 }
+export interface RewardFractionReport { generated_at: string; wallet_unit: string; current_policy: string; findings: { variant_id: number; service_id: number; service_name: string; title: string; live: boolean; credited_coins: number | null; issues: string[] }[]; }
+export interface TaxConfigurationReport { generated_at: string; checked: number; missing_count: number; note: string; missing: { variant_id: number; service_id: number; service_name: string; title: string; pricing_mode: string; price: string; gst_rate: string | null; hsn_sac: string | null; published: boolean; missing: string[] }[]; }
+export interface UnpaidOrder {
+  parent_order_id: string; order_ref: string | null; created_at: string; items: number; payable: string; coins_used: number; reservation: 'reserved' | 'consumed' | 'released' | null;
+  payment_attempts: string[]; statuses: string; payment_statuses: string; closure: { state: string; reason: string; note: string | null; attempts: number } | null;
+  expires_at: string | null; expired: boolean; automatic: boolean; needs_manual_review: boolean;
+}
+export interface UnpaidReport {
+  policy: { enabled: boolean; requested: boolean; problems: string[]; minutes: number | null; from: string | null; late_payment_policy: string; grace_minutes: number };
+  schema_ready: boolean; totals: { orders: number; coins_reserved: number; under_review: number }; orders: UnpaidOrder[];
+}
+export interface Reconciliation { outcome: 'paid' | 'in_progress' | 'unpaid' | 'review' | 'unknown'; checked_at: string; error?: string; review_reason?: string; razorpay_orders: { razorpay_order_id: string; local_status: string; payments: { id: string; status: string; amount: number }[] }[]; }
 export interface ContentFinding {
   type: string; severity: 'likely_duplicate' | 'review' | 'info'; service_id: number; service_name: string | null; note: string; text?: string; count?: number;
   variant_ids?: number[]; variant_titles?: (string | null)[]; section_ids?: number[]; document_keys?: string[]; section?: string;
@@ -39,4 +52,11 @@ export const supportTrust = {
 export const diagnostics = {
   pricing: async (variantId: number) => unwrap<PricingAudit>(await api.get(`${workspaceApi}/diagnostics/pricing`, { params: { variant_id: variantId } })),
   content: async (serviceId?: number) => unwrap<ContentReport>(await api.get(`${workspaceApi}/diagnostics/content-duplicates`, { params: { service_id: serviceId } })),
+  rewardFractions: async () => unwrap<RewardFractionReport>(await api.get(`${workspaceApi}/diagnostics/reward-fractions`)),
+  taxConfiguration: async () => unwrap<TaxConfigurationReport>(await api.get(`${workspaceApi}/diagnostics/tax-configuration`)),
+};
+export const unpaidOrders = {
+  report: async () => unwrap<UnpaidReport>(await api.get(`${workspaceApi}/unpaid-orders`)),
+  reconcile: async (parent: string) => unwrap<Reconciliation>(await api.get(`${workspaceApi}/unpaid-orders/${parent}/reconcile`)),
+  close: async (parent: string, reason: string) => unwrap<{ state: string; changed: boolean; coins_released?: number; outcome?: string }>(await api.post(`${workspaceApi}/unpaid-orders/${parent}/close`, { reason, confirm: true })),
 };

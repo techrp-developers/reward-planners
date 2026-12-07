@@ -36,6 +36,8 @@ const {
   releaseServiceCoins,
 } = require("../../../../services/rewards/serviceWalletService");
 const { runNonBlocking } = require("../../../../utils/nonBlocking");
+const { assertPaymentOpen, closeUnpaidParent, closureFor } = require("../utils/paymentClosure");
+const { pricingPresentationReady } = require("../utils/serviceReadinessSchema");
 const {
   sendServiceOrderStatusEmail,
   sendServiceParentStatusEmail,
@@ -96,7 +98,7 @@ class ServiceOrderController {
       await connection.beginTransaction();
 
       const [orders] = await connection.execute(
-        `SELECT id, price, reward_coins_used, status, payment_status
+        `SELECT id, price, reward_coins_used, status, payment_status, created_at
          FROM service_orders
          WHERE parent_order_id = ?
            AND user_id = ?
@@ -111,6 +113,9 @@ class ServiceOrderController {
           message: "Invalid parent_order_id",
         });
       }
+
+      // Closed (expiring/expired/under review) or past its payment time: no new or reused attempt.
+      await assertPaymentOpen(connection, parent_order_id, orders);
 
       const alreadyPaid = orders.some(
         (order) =>
@@ -214,6 +219,7 @@ class ServiceOrderController {
       }
 
       if (err.code === "RAZORPAY_LIVE_BLOCKED") return res.status(503).json({ success: false, code: err.code, message: err.message });
+      if (["SERVICE_PAYMENT_CLOSED", "SERVICE_ORDER_EXPIRED"].includes(err.code)) return res.status(409).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({
         success: false,
         message: err.message,
@@ -330,6 +336,17 @@ class ServiceOrderController {
 
       // COMMIT
       await connection.commit();
+
+      // Paid after the order was closed and it could not be reopened: kept for review/refund.
+      const closure = alreadyPaid ? null : await closureFor(db, parent_order_id);
+      if (closure?.state === "review" && closure.late_payment_id === razorpay_payment_id) {
+        return res.status(409).json({
+          success: false,
+          code: "SERVICE_LATE_PAYMENT_REVIEW",
+          message: "We received your payment after this order had closed. Our team will review it and contact you; if the order cannot be resumed the amount will be refunded.",
+          data: { parent_order_id },
+        });
+      }
 
       if (!alreadyPaid) {
         runNonBlocking(
@@ -1312,13 +1329,33 @@ class ServiceOrderController {
         });
       }
 
-      await ServiceOrderModel.updateStatus(id, status);
+      // Cancelling an unpaid order: its Razorpay order may still be paid, so the whole unpaid parent
+      // is closed through Razorpay reconciliation (coins released only when nothing is payable).
+      let closedSafely = false;
+      if (status === "cancelled" && order.status === "pending_payment" && order.parent_order_id && (await pricingPresentationReady(db))) {
+        const closed = await closeUnpaidParent(db, order.parent_order_id, {
+          reason: "manager_cancel", actor: req.user?.user_id ?? null, client: razorpay, finalize: finalizePaidServiceOrder,
+        });
+        if (closed.state !== "expired") {
+          return res.status(409).json({
+            success: false,
+            code: closed.state === "paid" ? "SERVICE_ORDER_PAID" : "SERVICE_PAYMENT_UNCERTAIN",
+            message: closed.state === "paid"
+              ? "A payment was found for this order, so it was confirmed instead of cancelled."
+              : "This order cannot be cancelled yet: a payment may still be in progress. Try again later or review it under Unpaid orders.",
+            data: { closure_state: closed.state },
+          });
+        }
+        closedSafely = true;
+      }
+
+      if (!closedSafely) await ServiceOrderModel.updateStatus(id, status);
 
       if (status === "completed" && order.status !== "completed") {
         await creditCompletedServiceReward(db, id);
       }
 
-      if (status === "cancelled" && order.status === "pending_payment") {
+      if (!closedSafely && status === "cancelled" && order.status === "pending_payment") {
         const [[remaining]] = await db.execute(
           `SELECT COUNT(*) AS count FROM service_orders
            WHERE parent_order_id = ? AND status <> 'cancelled'`,
@@ -1951,6 +1988,7 @@ class ServiceOrderController {
       }
 
       if (err.code === "RAZORPAY_LIVE_BLOCKED") return res.status(503).json({ success: false, code: err.code, message: err.message });
+      if (["SERVICE_PAYMENT_CLOSED", "SERVICE_ORDER_EXPIRED"].includes(err.code)) return res.status(409).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({
         success: false,
         message: err.message,
@@ -2168,7 +2206,7 @@ async function submitSlotDocuments(req, res, parentOrderId, userId) {
 // After verified payment: booking references, order status and what the customer does next.
 async function paidOrderNextAction(parentOrderId, userId) {
   const [orders] = await db.execute(
-    "SELECT order_ref, status, payment_status FROM service_orders WHERE parent_order_id = ? AND user_id = ? ORDER BY id",
+    "SELECT order_ref, status, payment_status, reward_coins_used, reward_coins_earned FROM service_orders WHERE parent_order_id = ? AND user_id = ? ORDER BY id",
     [parentOrderId, userId],
   );
   // Multi-applicant orders count upload slots (one per applicant and document).
@@ -2187,6 +2225,13 @@ async function paidOrderNextAction(parentOrderId, userId) {
     next_action: status === "documents_pending" ? "upload_documents" : documents.length ? "upload_optional_documents_or_track" : "track_service",
     documents_required: mandatory.length,
     documents_optional: documents.length - mandatory.length,
+    // Booking Successful: stored order-time values (no recalculation). Earned coins are credited
+    // once, when the service is completed (earn_event), never at payment.
+    rewards: {
+      coins_used: orders.reduce((sum, order) => sum + Number(order.reward_coins_used || 0), 0),
+      coins_to_earn: orders.reduce((sum, order) => sum + Number(order.reward_coins_earned || 0), 0),
+      earn_event: "service_completion",
+    },
   };
 }
 

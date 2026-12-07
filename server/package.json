@@ -48,8 +48,11 @@
     "test:service-booking": "node --test --test-force-exit app/service/v1/tests/serviceBooking.test.js",
     "test:service-booking:db": "node --test --test-force-exit app/service/v1/tests/serviceBooking.db.test.js",
     "test:service-payments:db": "node --test --test-force-exit app/service/v1/tests/servicePayments.db.test.js",
+    "test:service-payment-closure:db": "node --test app/service/v1/tests/servicePaymentClosure.db.test.js",
+    "test:service-rp-example:db": "node --test app/service/v1/tests/serviceRpExample.db.test.js",
     "test:service-customer-pricing:db": "node --test --test-force-exit app/service/v1/tests/serviceCustomerPricing.db.test.js",
     "test:service-readiness": "node --test --test-force-exit app/service/v1/tests/serviceReadiness.test.js",
+    "test:service-pricing-model": "node --test app/service/v1/tests/servicePricingModel.test.js",
     "test:service-readiness:db": "node --test --test-force-exit app/service/v1/tests/serviceDocumentVersions.db.test.js",
     "migrate:service-readiness": "node scripts/migrate-service-readiness.js",
     "audit:service-documents": "node scripts/service-document-audit.js"
