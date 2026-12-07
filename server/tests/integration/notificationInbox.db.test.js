@@ -52,7 +52,8 @@ if (!ENABLED) {
       password: process.env.DB_PASSWORD || "",
     });
     await admin.query(`CREATE DATABASE \`${TEST_DB}\` CHARACTER SET utf8mb4`);
-    for (const table of ["customer", "notifications"]) {
+    // company_users: AuthModel.findById LEFT JOINs it, so the auth middleware needs it to exist.
+    for (const table of ["customer", "company_users", "notifications"]) {
       await admin.query(`CREATE TABLE \`${TEST_DB}\`.\`${table}\` LIKE \`${SOURCE_DB}\`.\`${table}\``);
     }
     await admin.query(`USE \`${TEST_DB}\``);
@@ -104,7 +105,8 @@ if (!ENABLED) {
     assert.equal(body.success, true);
     assert.equal(body.data.length, 20);
     assert.deepEqual(Object.keys(body.data[1]).sort(), [
-      "action_url", "created_at", "icon", "is_read", "message", "metadata", "module", "notification_id",
+      // destination: added by the inbox controller (normalizeNotificationDestination).
+      "action_url", "created_at", "destination", "icon", "is_read", "message", "metadata", "module", "notification_id",
       "priority", "reference_id", "reference_type", "title", "type",
     ]);
     assert.equal(body.data[1].title, "शीर्षक 144");
@@ -114,7 +116,9 @@ if (!ENABLED) {
   test("the table refuses malformed metadata, and null metadata does not fail the page", async () => {
     await assert.rejects(
       admin.query(`INSERT INTO notifications (user_id, module, type, title, message, metadata) VALUES (${LARGE}, 'common', 'test', 't', 'm', '{not json')`),
-      { code: "ER_CHECK_CONSTRAINT_VIOLATED" },
+      // errno 4025 = CHECK constraint failed. mysql2 names 4025 after MySQL 8
+      // (ER_INNODB_AUTOEXTEND_SIZE_OUT_OF_RANGE), so match the number, not the name.
+      { errno: 4025 },
     );
     const { status, body } = await inbox("?limit=20", bearer(LARGE));
     assert.equal(status, 200);

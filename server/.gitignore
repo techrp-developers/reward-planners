@@ -21,3 +21,7 @@ logs/
 # Test coverage and stray logs
 coverage/
 *.log
+
+# Any Google service-account / Firebase Admin key, wherever it is saved
+*service-account*.json
+*-adminsdk-*.json
