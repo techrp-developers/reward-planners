@@ -158,9 +158,22 @@ class cartModel {
     await priceLines(cartItems);
 
     /* ===============================
-      CACHE
+      REWARD RULES (all lines at once)
     =============================== */
-    const rewardCache = {};
+    const lineTotal = (item) =>
+      Number(item.sale_price || 0) * Number(item.quantity || 0);
+    const lineRules = await Promise.all(
+      cartItems.map((item) =>
+        RewardModel.getProductRewards(
+          item.product_id,
+          item.variant_id,
+          item.category_id,
+          item.subcategory_id,
+          lineTotal(item),
+          item.is_discount_eligible,
+        ),
+      ),
+    );
 
     let cartTotal = 0;
     let totalRewardEarn = 0;
@@ -168,7 +181,7 @@ class cartModel {
     const items = [];
     const earningRules = new Map();
 
-    for (let item of cartItems) {
+    for (const [index, item] of cartItems.entries()) {
       const fixedPrice = item.offer_price != null;
       const price = Number(item.sale_price || 0);
       const qty = Number(item.quantity || 0);
@@ -176,25 +189,7 @@ class cartModel {
       const itemTotal = price * qty;
       cartTotal += itemTotal;
 
-      /* ===============================
-        REWARD RULES (CACHED)
-      =============================== */
-      const key = `${item.product_id}_${item.variant_id}_${item.category_id}_${item.subcategory_id}_${itemTotal}`;
-
-      let rules = rewardCache[key];
-
-      if (!rules) {
-        rules = await RewardModel.getProductRewards(
-          item.product_id,
-          item.variant_id,
-          item.category_id,
-          item.subcategory_id,
-          itemTotal,
-          item.is_discount_eligible,
-        );
-
-        rewardCache[key] = rules;
-      }
+      const rules = lineRules[index];
 
       earningRules.set(item.variant_id, rules);
 

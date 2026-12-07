@@ -1404,6 +1404,7 @@ class ProductModel {
             ',"sku":"', pv.sku, 
             '"}'
           )
+          ORDER BY pv.variant_id
           SEPARATOR ','
         ) AS variants
       FROM eproducts p

@@ -588,9 +588,18 @@ class ProductModel {
 
       const product = productRows[0];
 
-      // ---------------------Review------------------------------------
-      const [[reviewStats]] = await db.execute(
-        `
+      // None of these depend on each other, so they run together.
+      const [
+        [[reviewStats]],
+        [images],
+        [videos],
+        [productAttrRows],
+        [variantKeyRows],
+        [variants],
+        [variantImageRows],
+      ] = await Promise.all([
+        db.execute(
+          `
         SELECT
           ROUND(AVG(rating), 1) AS avg_rating,
           COUNT(*) AS total_reviews
@@ -598,45 +607,80 @@ class ProductModel {
         WHERE product_id = ?
           AND status = 'approved'
         `,
-        [productId],
-      );
+          [productId],
+        ),
+        db.execute(
+          `SELECT image_url, updated_at
+         FROM product_images
+         WHERE product_id = ?`,
+          [productId],
+        ),
+        db.execute(
+          `SELECT video_url
+         FROM product_videos
+         WHERE product_id = ?
+         LIMIT 1`,
+          [productId],
+        ),
+        db.execute(
+          `SELECT attributes
+         FROM product_attributes
+         WHERE product_id = ?`,
+          [productId],
+        ),
+        db.execute(
+          `
+        SELECT attribute_key
+        FROM category_attributes
+        WHERE is_variant = 1
+          AND is_active = 1
+          AND (
+          subcategory_id = ?
+          OR (category_id = ? AND subcategory_id IS NULL)
+        )
+        `,
+          [product.subcategory_id, product.category_id],
+        ),
+        db.execute(
+          `
+        SELECT *
+        FROM product_variants
+        WHERE product_id = ?
+        AND is_visible = 1
+        ORDER BY variant_id
+        `,
+          [productId],
+        ),
+        db.execute(
+          `
+        SELECT pvi.variant_id, pvi.image_url, pvi.updated_at
+        FROM product_variant_images pvi
+        JOIN product_variants pv ON pv.variant_id = pvi.variant_id
+        WHERE pv.product_id = ?
+          AND pv.is_visible = 1
+        ORDER BY
+          CASE
+            WHEN pvi.sort_order = 0 THEN 999999
+            ELSE pvi.sort_order
+          END ASC,
+          pvi.image_id ASC
+        `,
+          [productId],
+        ),
+      ]);
 
       product.rating = Number(reviewStats?.avg_rating || 0).toFixed(1);
       product.reviews = Number(reviewStats?.total_reviews || 0);
 
       // ================= PRODUCT IMAGES =================
-      const [images] = await db.execute(
-        `SELECT image_url, updated_at
-       FROM product_images
-       WHERE product_id = ?`,
-        [productId],
-      );
-
       product.images = images.map((img) =>
         getPublicUrl(img.image_url, img.updated_at),
       );
 
       // ================= PRODUCT VIDEO =================
-      const [videos] = await db.execute(
-        `SELECT video_url
-       FROM product_videos
-       WHERE product_id = ?
-       LIMIT 1`,
-        [productId],
-      );
-
       product.video = getPublicUrl(videos[0]?.video_url);
 
       // ================= PRODUCT ATTRIBUTES =================
-      const [productAttrRows] = await db.execute(
-        `
-      SELECT attributes
-      FROM product_attributes
-      WHERE product_id = ?
-      `,
-        [productId],
-      );
-
       let productAttributes = {};
 
       if (productAttrRows.length && productAttrRows[0].attributes) {
@@ -646,21 +690,7 @@ class ProductModel {
             : productAttrRows[0].attributes;
       }
 
-      // ================= GET VARIANT ATTRIBUTE KEYS =================
-      const [variantKeyRows] = await db.execute(
-        `
-      SELECT attribute_key
-      FROM category_attributes
-      WHERE is_variant = 1
-        AND is_active = 1
-        AND (
-        subcategory_id = ?
-        OR (category_id = ? AND subcategory_id IS NULL)
-      )
-      `,
-        [product.subcategory_id, product.category_id],
-      );
-
+      // ================= VARIANT ATTRIBUTE KEYS =================
       const variantKeys = variantKeyRows.map((row) => row.attribute_key);
 
       // Remove variant fields from product attributes
@@ -682,15 +712,15 @@ class ProductModel {
       product.custom_attributes = customAttributes;
 
       // ================= PRODUCT VARIANTS =================
-      const [variants] = await db.execute(
-        `
-      SELECT *
-      FROM product_variants
-      WHERE product_id = ?
-      AND is_visible = 1
-      `,
-        [productId],
-      );
+      const imagesByVariant = new Map();
+      for (const img of variantImageRows) {
+        if (!imagesByVariant.has(img.variant_id)) {
+          imagesByVariant.set(img.variant_id, []);
+        }
+        imagesByVariant
+          .get(img.variant_id)
+          .push(getPublicUrl(img.image_url, img.updated_at));
+      }
 
       const attributeMap = {};
 
@@ -708,25 +738,7 @@ class ProductModel {
           attributeMap[key].add(value);
         }
 
-        // Variant images
-        const [variantImages] = await db.execute(
-          `
-        SELECT image_url, updated_at
-        FROM product_variant_images
-        WHERE variant_id = ?
-        ORDER BY
-          CASE
-            WHEN sort_order = 0 THEN 999999
-            ELSE sort_order
-          END ASC,
-          image_id ASC
-        `,
-          [variant.variant_id],
-        );
-
-        variant.images = variantImages.map((img) =>
-          getPublicUrl(img.image_url, img.updated_at),
-        );
+        variant.images = imagesByVariant.get(variant.variant_id) || [];
       }
 
       // ================= VARIANT OPTIONS =================
@@ -1215,13 +1227,15 @@ class ProductModel {
           LIMIT 1
         )
 
-      /* The rating filter reads rev, so the count joins it too. */
-      LEFT JOIN (
+      /* Only the rating filter reads rev, so it is joined only for that. */
+      ${ratingMin !== null
+        ? `LEFT JOIN (
         SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
         FROM product_reviews
         WHERE status = 'approved'
         GROUP BY product_id
-      ) rev ON p.product_id = rev.product_id
+      ) rev ON p.product_id = rev.product_id`
+        : ""}
 
       ${whereClause}
       `,
@@ -1485,9 +1499,11 @@ class ProductModel {
           LIMIT 1
         )
 
-      LEFT JOIN (SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
-        FROM product_reviews WHERE status = 'approved' GROUP BY product_id) rev
-        ON rev.product_id = p.product_id
+      ${ratingMin !== null
+        ? `LEFT JOIN (SELECT product_id, ROUND(AVG(rating), 1) AS avg_rating
+            FROM product_reviews WHERE status = 'approved' GROUP BY product_id) rev
+            ON rev.product_id = p.product_id`
+        : ""}
       ${whereClause}
       `,
         params,

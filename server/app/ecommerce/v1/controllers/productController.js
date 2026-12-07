@@ -721,7 +721,7 @@ class ProductController {
   async getCategories(req, res) {
     try {
       const [rows] = await db.execute(
-        `SELECT * FROM categories
+        `SELECT category_id, category_name, cover_image, updated_at FROM categories
         WHERE status = 1 AND is_visible_in_ui = 1
         ORDER BY category_name ASC`,
       );
@@ -1323,7 +1323,8 @@ class ProductController {
       }
 
       const [data] = await db.execute(
-        `SELECT * FROM sub_categories WHERE category_id = ? AND status = 1`,
+        `SELECT subcategory_id, subcategory_name, cover_image, updated_at
+         FROM sub_categories WHERE category_id = ? AND status = 1`,
         [categoryId],
       );
 

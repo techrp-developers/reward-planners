@@ -571,7 +571,7 @@ class ServiceOrderController {
 
         // cancellation
         const [[cancellation]] = await db.execute(
-          `SELECT soc.*, ocr.reason_text AS reason
+          `SELECT soc.status, soc.refund_status, ocr.reason_text AS reason
            FROM service_order_cancellations soc
            LEFT JOIN order_cancellation_reasons ocr
              ON ocr.reason_id = soc.reason_id
@@ -890,7 +890,7 @@ class ServiceOrderController {
       await InvoiceService.generateInvoice(parentId);
 
       const [[invoice]] = await db.execute(
-        `SELECT si.*
+        `SELECT si.invoice_url, si.invoice_number
          FROM service_invoices si
          WHERE si.parent_order_id = ?
            AND EXISTS (
@@ -1599,7 +1599,12 @@ class ServiceOrderController {
       const [requests] = await db.execute(
         `
       SELECT
-        osr.*,
+        osr.id,
+        osr.service_order_id,
+        osr.issue_id,
+        osr.description,
+        osr.status,
+        osr.created_at,
 
         soit.issue_text
 
@@ -1634,7 +1639,7 @@ class ServiceOrderController {
 
       const [attachments] = await db.execute(
         `
-      SELECT *
+      SELECT id, request_id, file_url, created_at
 
       FROM order_support_attachments
 
