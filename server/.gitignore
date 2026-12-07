@@ -17,3 +17,7 @@ firebase-service-account*.json
 
 # SRDV request/response logs (contain booking data)
 logs/
+
+# Test coverage and stray logs
+coverage/
+*.log
