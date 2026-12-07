@@ -103,8 +103,8 @@ class NotificationAudienceModel {
         SUM(COALESCE(np.language, 'en') = 'en') AS lang_en,
         SUM(np.language = 'hi') AS lang_hi,
         SUM(np.language = 'mr') AS lang_mr,
-        SUM(np.user_id IS NOT NULL AND np.marketing_enabled = 1) AS marketing_consented,
-        SUM(np.user_id IS NOT NULL AND np.engagement_enabled = 1) AS engagement_consented,
+        SUM(np.user_id IS NULL OR np.marketing_enabled = 1) AS marketing_consented,
+        SUM(np.user_id IS NULL OR np.engagement_enabled = 1) AS engagement_consented,
         SUM(np.user_id IS NULL) AS no_preference_record,
         SUM(EXISTS (
           SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
@@ -137,7 +137,8 @@ class NotificationAudienceModel {
     const { sql, params } = this.audienceWhere(audienceType, filter, scope);
     const needsConsent = category === "marketing" || category === "engagement";
     const consentColumn = category === "engagement" ? "engagement_enabled" : "marketing_enabled";
-    const consented = needsConsent ? `(np.user_id IS NOT NULL AND np.${consentColumn} = 1)` : "1 = 1";
+    // Opt-out model: no preference row counts as on; only a stored 0 excludes.
+    const consented = needsConsent ? `(np.user_id IS NULL OR np.${consentColumn} = 1)` : "1 = 1";
     const projects = projectIds.length ? projectIds : [""];
     const [[row]] = await db.query(
       `

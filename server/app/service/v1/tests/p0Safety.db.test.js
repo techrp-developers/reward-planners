@@ -154,7 +154,7 @@ test('P0 MariaDB: migrations, customer pricing, wallet concurrency and durable r
       const [[service]]=await pool.query('SELECT * FROM services WHERE id=2');await classify('services',2,{service_scope:'partner',version:JSON.stringify(service),reason:'Approved fixture classification',review_reference:'fixture-approval'},35);
       assert.equal((await pool.query('SELECT price FROM service_orders WHERE id=100'))[0][0].price,'100.00');
     });
-    const checkout=load(path.join(base,'controllers/serviceCheckoutController.js'),{'../../../../config/database':pool,'../models/serviceCartModel':{},'../models/serviceOrderModel':model,'../utils/serviceMoney':M,'../utils/checkoutGuards':require('../utils/checkoutGuards'),'../utils/serviceRewards':require('../utils/serviceRewards'),'../utils/serviceOffers':scopedOffers,'../../../../services/rewards/serviceWalletService':require('../../../../services/rewards/serviceWalletService')});
+    const checkout=load(path.join(base,'controllers/serviceCheckoutController.js'),{'../../../../config/database':pool,'../models/serviceCartModel':{},'../models/serviceOrderModel':model,'../models/serviceBookingModel':require('../models/serviceBookingModel'),'../utils/serviceReadinessSchema':require('../utils/serviceReadinessSchema'),'../utils/serviceMoney':M,'../utils/checkoutGuards':require('../utils/checkoutGuards'),'../utils/checkoutPricing':require('../utils/checkoutPricing'),'../utils/customerCheckoutPricing':require('../utils/customerCheckoutPricing'),'../utils/serviceMasterSchema':require('../utils/serviceMasterSchema'),'../utils/serviceRewards':require('../utils/serviceRewards'),'../utils/serviceOffers':scopedOffers,'../../../../services/rewards/serviceWalletService':require('../../../../services/rewards/serviceWalletService')});
     const call=async body=>{let code=200,result;await checkout.buyNow({user:{user_id:1},body},{status:n=>{code=n;return {json:r=>{result=r;}};},json:r=>{result=r;}});return {code,result};};
     await t.test('real checkout rejects another customer address and inactive variants',async()=>{
       assert.equal((await call({service_id:1,variant_id:1,address_id:22})).code,400);
@@ -168,6 +168,9 @@ test('P0 MariaDB: migrations, customer pricing, wallet concurrency and durable r
     if(pool)await pool.end();
     if(owned){assert.match(name,/^service_p0_test_\d+_[a-f0-9]{6}$/);await admin.query(`DROP DATABASE \`${name}\``);}
     await admin.end();
+    // Modules loaded by this test create the shared application pool (config/database); close it
+    // so the process exits on its own (no --test-force-exit needed).
+    const shared=require.cache[require.resolve('../../../../config/database')];if(shared)await shared.exports.end();
     for(const [key,value]of Object.entries({SERVICE_WALLET_SETTLEMENT_ENABLED:previous.wallet,SERVICE_REFUND_EXECUTION_ENABLED:previous.refund})){if(value===undefined)delete process.env[key];else process.env[key]=value;}
   }
 });

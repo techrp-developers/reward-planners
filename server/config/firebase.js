@@ -132,6 +132,22 @@ function parseJson(text, source) {
   }
 }
 
+/**
+ * What the loader looked at, for startup errors. Names and paths only: never a
+ * credential value. FIREBASE_SERVICE_ACCOUNT is reported as set/not set.
+ */
+function describeCredentialSources(keyPath = null) {
+  const mode = String(process.env.FIREBASE_CREDENTIAL_MODE || "").trim() || "(unset: service-account key)";
+  const resolved = keyPath || (process.env.FIREBASE_SERVICE_ACCOUNT_PATH
+    ? path.resolve(SERVER_ROOT, process.env.FIREBASE_SERVICE_ACCOUNT_PATH)
+    : path.join(__dirname, "firebase-service-account.json"));
+  return [
+    `FIREBASE_CREDENTIAL_MODE=${mode}`,
+    `FIREBASE_SERVICE_ACCOUNT ${process.env.FIREBASE_SERVICE_ACCOUNT ? "set" : "not set"}`,
+    `key file ${resolved} (${fs.existsSync(resolved) ? "exists" : "missing"})`,
+  ].join("; ");
+}
+
 function getServiceAccount() {
   if (process.env.FIREBASE_SERVICE_ACCOUNT) {
     return {
@@ -145,7 +161,12 @@ function getServiceAccount() {
     ? path.resolve(SERVER_ROOT, configured)
     : path.join(__dirname, "firebase-service-account.json");
   if (!fs.existsSync(credentialPath)) {
-    if (configured) throw new CredentialError("FIREBASE_SERVICE_ACCOUNT_PATH does not point to an existing file (paths are relative to server/).");
+    if (configured) {
+      throw new CredentialError(
+        "FIREBASE_SERVICE_ACCOUNT_PATH does not point to an existing file (paths are relative to server/). "
+        + `Tried: ${describeCredentialSources(credentialPath)}.`,
+      );
+    }
     return null;
   }
 
@@ -183,7 +204,8 @@ try {
     status.serviceAccountEmail = adc.email;
   } else {
     throw new CredentialError(
-      "Missing Firebase credentials. Set FIREBASE_SERVICE_ACCOUNT, FIREBASE_SERVICE_ACCOUNT_PATH, or FIREBASE_CREDENTIAL_MODE=application_default.",
+      "Missing Firebase credentials. Set FIREBASE_SERVICE_ACCOUNT, FIREBASE_SERVICE_ACCOUNT_PATH, or FIREBASE_CREDENTIAL_MODE=application_default. "
+      + `Tried: ${describeCredentialSources()}.`,
     );
   }
 

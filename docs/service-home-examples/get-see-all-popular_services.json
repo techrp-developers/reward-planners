@@ -1,0 +1,151 @@
+{
+  "success": true,
+  "data": {
+    "section_key": "popular_services",
+    "renderer": "service_offer_cards",
+    "title": "Most Booked Services",
+    "subtitle": null,
+    "columns": null,
+    "aspect_ratio": "343:140",
+    "see_all": {
+      "enabled": true,
+      "destination": {
+        "type": "section",
+        "section_key": "popular_services"
+      },
+      "total_items": 3
+    },
+    "items": [
+      {
+        "item_type": "service",
+        "service_id": 9,
+        "variant_id": 23,
+        "title": "Rent Agreement",
+        "subtitle": null,
+        "service_name": "Rent Agreement",
+        "variant_title": "Rent Agreement Services",
+        "category_name": "Government Documents",
+        "image_url": "https://cdn.rewardplanners.com/public/services/9/service-1778821646585-dcr5uq.png?v=1796189641000",
+        "background_color": null,
+        "background": {
+          "type": "gradient",
+          "from": "#fd8bf4",
+          "to": "#510af5"
+        },
+        "cta_label": "Book Now",
+        "rating": 0,
+        "total_orders": 0,
+        "pricing": {
+          "pricing_mode": "legacy",
+          "pricing_version": 1,
+          "enquiry_only": false,
+          "cta": "book",
+          "payable": "1000.00",
+          "regular_payable": "1000.00",
+          "offer_payable": null,
+          "discount_percent": null,
+          "payable_with_max_redemption": "850.00",
+          "max_reward_redemption": "150.00",
+          "max_redemption_is_conditional": true,
+          "gst_included": true,
+          "gst_rate": null,
+          "gst_amount": null,
+          "has_additional_fees": false,
+          "additional_fee_notice": null,
+          "reward_gain": "150.00",
+          "can_redeem": true,
+          "can_earn": true,
+          "offer": null
+        },
+        "navigation": {
+          "type": "service",
+          "service_id": 9
+        }
+      },
+      {
+        "item_type": "service",
+        "service_id": 7,
+        "variant_id": 20,
+        "title": "Domicile Certificate",
+        "subtitle": null,
+        "service_name": "Domicile Certificate",
+        "variant_title": "Domicile Certificate",
+        "category_name": "Government Documents",
+        "image_url": "https://cdn.rewardplanners.com/public/services/7/service-1778821619990-9es5y7.png?v=1796189641000",
+        "background_color": null,
+        "background": null,
+        "cta_label": "Book Now",
+        "rating": 5,
+        "total_orders": 0,
+        "pricing": {
+          "pricing_mode": "legacy",
+          "pricing_version": 1,
+          "enquiry_only": false,
+          "cta": "book",
+          "payable": "1000.00",
+          "regular_payable": "1000.00",
+          "offer_payable": null,
+          "discount_percent": null,
+          "payable_with_max_redemption": "800.00",
+          "max_reward_redemption": "200.00",
+          "max_redemption_is_conditional": true,
+          "gst_included": true,
+          "gst_rate": null,
+          "gst_amount": null,
+          "has_additional_fees": false,
+          "additional_fee_notice": null,
+          "reward_gain": "200.00",
+          "can_redeem": true,
+          "can_earn": true,
+          "offer": null
+        },
+        "navigation": {
+          "type": "service",
+          "service_id": 7
+        }
+      },
+      {
+        "item_type": "service",
+        "service_id": 3,
+        "variant_id": 17,
+        "title": "Two-Wheeler Driving License",
+        "subtitle": null,
+        "service_name": "Two-Wheeler Driving License",
+        "variant_title": "Two-Wheeler Driving License",
+        "category_name": "Government Documents",
+        "image_url": "https://cdn.rewardplanners.com/public/services/3/service-1778821562712-q6blhw.png?v=1796189641000",
+        "background_color": null,
+        "background": null,
+        "cta_label": "Book Now",
+        "rating": 0,
+        "total_orders": 0,
+        "pricing": {
+          "pricing_mode": "legacy",
+          "pricing_version": 1,
+          "enquiry_only": false,
+          "cta": "book",
+          "payable": "3000.00",
+          "regular_payable": "3000.00",
+          "offer_payable": null,
+          "discount_percent": null,
+          "payable_with_max_redemption": "2600.00",
+          "max_reward_redemption": "400.00",
+          "max_redemption_is_conditional": true,
+          "gst_included": true,
+          "gst_rate": null,
+          "gst_amount": null,
+          "has_additional_fees": false,
+          "additional_fee_notice": null,
+          "reward_gain": "400.00",
+          "can_redeem": true,
+          "can_earn": true,
+          "offer": null
+        },
+        "navigation": {
+          "type": "service",
+          "service_id": 3
+        }
+      }
+    ]
+  }
+}

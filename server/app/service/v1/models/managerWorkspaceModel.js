@@ -92,11 +92,22 @@ function createWorkspaceModel(db) {
           // Classification of existing records is explicit, not an automatic backfill.
         }
       }
+      // Service Master: drafts/archived services go live only through Publish, which
+      // validates GST, HSN/SAC, staged pricing and reward activation. Keep the two
+      // status fields in step when the legacy catalogue hides a published service.
+      let publication = null;
+      if (kind === 'services' && before && before.publication_status !== undefined) {
+        if (data.status === 1 && Number(before.status) !== 1 && before.publication_status !== 'published') {
+          throw P.invalid('This service is a Service Master draft. Publish it from Service Master so its pricing is validated.', 409);
+        }
+        if (data.status === 0 && before.publication_status === 'published') publication = 'draft';
+      }
       const imageField = kind === 'categories' ? 'icon' : kind === 'services' ? 'service_image' : 'image_url';
       if (uploadPath) data[imageField]=uploadPath;
       const keys = Object.keys(data).filter(key => e.fields.includes(key));
       let savedId=recordId;
       if (recordId) await conn.execute(`UPDATE ${e.table} SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
+      if (recordId && publication) await conn.execute('UPDATE services SET publication_status=? WHERE id=?',[publication,recordId]);
       else { const [result]=await conn.execute(`INSERT INTO ${e.table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`,keys.map(key=>data[key])); savedId=result.insertId; }
       const [[after]]=await conn.execute(`SELECT * FROM ${e.table} WHERE id=?`,[savedId]);
       await audit(conn,actor,kind,savedId,before?'updated':'created',reason,before,after);
@@ -191,6 +202,7 @@ function createWorkspaceModel(db) {
     return {service,rows};
   }
   async function saveDocument(serviceId,documentId,body,actor) {
+    await require('./serviceDocumentVersionModel').assertNoDirectDocumentWrites(db);
     return transaction(async conn=>{
       const service=await record(conn,'services',serviceId);
       if(service.service_scope!=='in_house')throw P.invalid('Classify this service before configuring documents.',409);

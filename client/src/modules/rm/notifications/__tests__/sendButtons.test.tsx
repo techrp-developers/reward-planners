@@ -95,12 +95,12 @@ describe("Send now", () => {
   };
   const companyMeta = () => ready({ audienceTypes: ["test", "company"] } as Partial<ManagerMeta>);
 
-  it("stays disabled and says why when nobody in the audience opted in", async () => {
+  it("stays disabled and says why when everyone in the audience turned the category off", async () => {
     const user = userEvent.setup();
     api.previewAudience.mockResolvedValue(audience);
     renderCompose(companyMeta());
     await pickCompany(user);
-    expect(await screen.findByText(/No employee in this audience has opted in to marketing/)).toBeTruthy();
+    expect(await screen.findByText(/Every employee in this audience has turned marketing notifications off/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Send now/ }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByText(/2 opted out/)).toBeTruthy();
   });

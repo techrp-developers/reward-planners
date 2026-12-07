@@ -157,6 +157,16 @@ const ServiceActivityPage = lazy(() => import('./modules/service/serviceManager/
 const WorkspaceFoundationPage = lazy(() => import('./modules/service/serviceManager/WorkspaceFoundationPage'));
 const ServiceDocumentsPage = lazy(() => import('./modules/service/serviceManager/ServiceDocumentsPage'));
 const ServiceCatalogPage = lazy(() => import("./modules/service/serviceManager/serviceListings/pages/ServiceCatalogPage.tsx"));
+const ServiceMasterPage = lazy(() => import('./modules/service/serviceManager/master/ServiceMasterPage'));
+const ServiceMasterEditor = lazy(() => import('./modules/service/serviceManager/master/ServiceMasterEditor'));
+const ServiceImportPage = lazy(() => import('./modules/service/serviceManager/master/ServiceImportPage'));
+const PricingHistoryPage = lazy(() => import('./modules/service/serviceManager/master/PricingHistoryPage'));
+const PricingAuditPage = lazy(() => import('./modules/service/serviceManager/master/PricingAuditPage'));
+const ContentDiagnosticsPage = lazy(() => import('./modules/service/serviceManager/master/ContentDiagnostics'));
+const SupportTrustPage = lazy(() => import('./modules/service/serviceManager/settings/SupportTrustPage'));
+const UnpaidOrdersPage = lazy(() => import('./modules/service/serviceManager/master/UnpaidOrdersPage'));
+const HomeScreenPage = lazy(() => import('./modules/service/serviceManager/home/HomeScreenPage'));
+const BundlePricingPage = lazy(() => import('./modules/service/serviceManager/bundles/BundlePricingPage'));
 
 // Service Partner self-service portal
 const ServicePartnerDashboard = lazy(() => import("./modules/service/servicePartner/dashboard/pages/ServicePartnerDashboard.tsx"));
@@ -480,6 +490,17 @@ export default function App() {
         <Route path="/service/external-enquiries" element={<CleaningRestoEnquiryList />} />
         <Route path="/service/external-enquiries/:id" element={<CleaningRestoEnquiryDetail />} />
         <Route path="/service/in-house" element={<ServiceDashboard inHouse />} />
+        <Route path="/service/master" element={<ServiceMasterPage />} />
+        <Route path="/service/master/:serviceId" element={<ServiceMasterEditor />} />
+        <Route path="/service/master-import" element={<ServiceImportPage />} />
+        <Route path="/service/master-history" element={<PricingHistoryPage />} />
+        <Route path="/service/pricing-audit" element={<PricingAuditPage />} />
+        <Route path="/service/content-check" element={<ContentDiagnosticsPage />} />
+        <Route path="/service/support-trust" element={<SupportTrustPage />} />
+        <Route path="/service/unpaid-orders" element={<UnpaidOrdersPage />} />
+        <Route path="/service/home" element={<Navigate to="/service/home/layout" replace />} />
+        <Route path="/service/home/:tab" element={<HomeScreenPage />} />
+        <Route path="/service/bundles/pricing" element={<BundlePricingPage />} />
         <Route path="/service/pricing" element={<CommercialPage key="pricing" />} />
         <Route path="/service/rewards" element={<CommercialPage key="rewards" rewards />} />
         <Route path="/service/activity" element={<ServiceActivityPage />} />

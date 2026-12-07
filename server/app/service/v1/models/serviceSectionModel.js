@@ -1,6 +1,4 @@
 const db = require("../../../../config/database");
-const fs = require("fs");
-const path = require("path");
 
 class ServiceSectionModel {
   async findByServiceId(serviceId) {

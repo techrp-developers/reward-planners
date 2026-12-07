@@ -5,8 +5,8 @@ const {
 } = require("./paymentFinalizer");
 const { notifyUser } = require("../../../common/utils/notification");
 const { notifyNewServiceOrder } = require("../../../../services/whatsapp/adminNotificationService");
-const { releaseServiceCoins } = require("../../../../services/rewards/serviceWalletService");
 const ServiceOrderModel = require("../models/serviceOrderModel");
+const { closureFor } = require("./paymentClosure");
 
 async function processEvent(req) {
   const body = req.parsedBody;
@@ -77,6 +77,28 @@ async function processEvent(req) {
 
       await connection.commit();
 
+      // Captured after the order closed and could not be reopened: kept for review, not confirmed.
+      const closure = await closureFor(db, parentOrderId);
+      if (closure?.state === "review" && closure.late_payment_id === paymentId) {
+        const [[reviewUser]] = await db.execute("SELECT user_id FROM service_orders WHERE parent_order_id = ? LIMIT 1", [parentOrderId]);
+        notifyUser(
+          {
+            userId: reviewUser?.user_id,
+            module: "service",
+            type: "service_late_payment_review",
+            title: "Payment received after order closed",
+            message: "We received your payment after this order had closed. Our team will review it and contact you; if the order cannot be resumed the amount will be refunded.",
+            icon: "credit-card",
+            reference_type: "service_order",
+            reference_id: parentOrderId,
+            action_url: `/service-orders/${parentOrderId}`,
+            priority: "high",
+          },
+          "service late payment review notification",
+        );
+        return;
+      }
+
       notifyNewServiceOrder(parentOrderId).catch((err) => {
         console.error("[webhook] Admin service-order WhatsApp failed:", err.message);
       });
@@ -131,25 +153,18 @@ async function processEvent(req) {
 
     const parentOrderId = rpOrder[0].ref_id;
 
-    const failureConn = await db.getConnection();
-    try {
-      await failureConn.beginTransaction();
-      const released = await releaseServiceCoins(failureConn, parentOrderId);
-      await failureConn.execute(
+    // A failed attempt does not close the Razorpay order: Razorpay lets the customer retry the
+    // same order, whose amount already deducts the redeemed coins. Releasing the coins here let a
+    // retry be paid at the discounted amount while verification then failed on the released
+    // reservation (payment captured, order unpaid). Coins therefore stay reserved; they are
+    // released only when the unpaid order is cancelled (manager cancellation path).
+    await db.execute(
       `UPDATE service_orders
-       SET payment_status = 'failed',
-           reward_coins_used = CASE WHEN ? THEN 0 ELSE reward_coins_used END
+       SET payment_status = 'failed'
        WHERE parent_order_id = ?
        AND COALESCE(payment_status, 'pending') NOT IN ('paid', 'failed')`,
-      [released ? 1 : 0, parentOrderId],
-      );
-      await failureConn.commit();
-    } catch (error) {
-      await failureConn.rollback();
-      throw error;
-    } finally {
-      failureConn.release();
-    }
+      [parentOrderId],
+    );
 
     const [[orderUser]] = await db.execute(
       `SELECT user_id FROM service_orders WHERE parent_order_id = ? LIMIT 1`,

@@ -49,7 +49,9 @@ function rewards(body) {
 function transition(order, next) {
   if (order.status === next) return;
   if (order.payment_status !== 'paid') throw invalid('Only paid orders can move through fulfilment.',409);
-  const allowed={documents_uploaded:['in_progress'],in_progress:['completed']};
+  // payment_done: paid orders whose frozen requirements contain no mandatory document.
+  // documents_pending never moves to in_progress: processing waits for mandatory documents.
+  const allowed={payment_done:['in_progress'],documents_uploaded:['in_progress'],in_progress:['completed']};
   if (!(allowed[order.status]||[]).includes(next)) throw invalid('Invalid fulfilment transition. Use the cancellation review workflow for cancellations.',409);
 }
 module.exports = { invalid, id, text, cents, money, integer, status, dates, page, price, rewards, transition };

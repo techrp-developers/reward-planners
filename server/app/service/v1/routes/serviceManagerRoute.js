@@ -18,6 +18,46 @@ router.use(require('express-rate-limit').rateLimit({windowMs:15*60*1000,limit:60
   keyGenerator:req=>String(req.user.user_id),skip:req=>['GET','HEAD','OPTIONS'].includes(req.method),
   standardHeaders:'draft-8',legacyHeaders:false,message:{success:false,message:'Too many service changes. Please retry later.'}}));
 router.use(async(_req,_res,next)=>{try{await workspace.ready();next();}catch(error){next(error);}});
+// Catalogue, pricing and publication changes alter what the home screen resolves to.
+router.use((req,res,next)=>{if(!['GET','HEAD','OPTIONS'].includes(req.method))res.on('finish',()=>{if(res.statusCode<400)require('../utils/serviceHomeCache').invalidate(`service manager ${req.method} ${req.path}`);});next();});
+router.use('/master',require('./serviceMasterRoute'));
+router.use('/home',require('./serviceHomeRoute'));
+{
+  const bundles=require('../models/serviceBundlePricingModel').createBundlePricingModel(db);
+  router.get('/bundles/pricing',handle(async(_req,res)=>res.json({success:true,data:await bundles.list()})));
+  router.patch('/bundles/:id/pricing',handle(async(req,res)=>res.json({success:true,data:await bundles.update(P.id(req.params.id),req.body||{},req.user.user_id)})));
+}
+{
+  // Support contacts and trust statistics: saved as drafts, shown to customers only once approved.
+  const st=require('../models/serviceSupportTrustModel').createSupportTrustModel(db);
+  router.get('/support-contacts',handle(async(_req,res)=>res.json({success:true,data:await st.listSupport()})));
+  router.put('/support-contacts',handle(async(req,res)=>res.json({success:true,data:await st.saveSupport(req.body||{},req.user.user_id)})));
+  router.post('/support-contacts/:id/approve',handle(async(req,res)=>res.json({success:true,data:await st.approveSupport(req.params.id,req.body||{},req.user.user_id,req.user.role)})));
+  router.get('/trust-claims',handle(async(_req,res)=>res.json({success:true,data:await st.listClaims()})));
+  router.post('/trust-claims',handle(async(req,res)=>res.status(201).json({success:true,data:await st.saveClaim(null,req.body||{},req.user.user_id)})));
+  router.patch('/trust-claims/:id',handle(async(req,res)=>res.json({success:true,data:await st.saveClaim(P.id(req.params.id),req.body||{},req.user.user_id)})));
+  router.post('/trust-claims/:id/:decision(approve|reject|retire)',handle(async(req,res)=>res.json({success:true,data:await st.reviewClaim(req.params.id,{approve:'approved',reject:'rejected',retire:'retired'}[req.params.decision],req.body||{},req.user.user_id,req.user.role)})));
+  // Read-only diagnostics.
+  const diag=require('../models/serviceDiagnosticsModel').createDiagnosticsModel(db);
+  router.get('/diagnostics/content-duplicates',handle(async(req,res)=>res.json({success:true,data:await diag.contentDuplicates({serviceId:req.query.service_id||null})})));
+  router.get('/diagnostics/pricing',handle(async(req,res)=>res.json({success:true,data:await diag.pricingAudit({variantId:req.query.variant_id,actor:req.user.user_id})})));
+  router.get('/diagnostics/reward-fractions',handle(async(_req,res)=>res.json({success:true,data:await diag.rewardFractions()})));
+  router.get('/diagnostics/tax-configuration',handle(async(_req,res)=>res.json({success:true,data:await diag.taxConfiguration()})));
+}
+{
+  // Unpaid orders: read-only report, read-only Razorpay check, and the reconciled close action.
+  const closure=require('../utils/paymentClosure');
+  const parentId=value=>{if(!/^[a-f0-9-]{36}$/i.test(String(value)))throw P.invalid('A valid parent order reference is required.');return String(value);};
+  router.get('/unpaid-orders',handle(async(_req,res)=>res.json({success:true,data:await closure.unpaidReport(db)})));
+  router.get('/unpaid-orders/:parentOrderId/reconcile',handle(async(req,res)=>res.json({success:true,data:await closure.reconcileRazorpay(db,parentId(req.params.parentOrderId),closure.reconciliationClient(require('../middlewares/razorpay')))})));
+  router.post('/unpaid-orders/:parentOrderId/close',handle(async(req,res)=>{
+    P.text(req.body?.reason,'Reason',500);
+    if(req.body?.confirm!==true)throw P.invalid('Confirm that this unpaid order should be closed after Razorpay reconciliation.',409);
+    const result=await closure.closeUnpaidParent(db,parentId(req.params.parentOrderId),{reason:'manager_cancel',actor:req.user.user_id,client:closure.reconciliationClient(require('../middlewares/razorpay')),finalize:require('../utils/paymentFinalizer').finalizePaidServiceOrder});
+    await db.execute("INSERT INTO service_manager_audit_logs (actor_id,service_scope,entity_type,entity_id,action,reason,before_json,after_json) VALUES (?,'in_house','orders',0,'close_unpaid',?,?,?)",[req.user.user_id,String(req.body.reason).slice(0,500),JSON.stringify({parent_order_id:req.params.parentOrderId}),JSON.stringify(result)]);
+    res.json({success:true,data:result});
+  }));
+}
 router.get('/dashboard/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/in-house/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/audit-logs',handle(async(req,res)=>res.json({success:true,data:await workspace.history(req.query)})));
@@ -60,6 +100,6 @@ router.post('/reward-rules/preview',handle(async(req,res)=>{
 router.use((error,_req,res,_next)=>{
   const status=error.status|| (error instanceof multer.MulterError?400:500);
   if(status===500)console.error('[service-manager]',error.code||error.message);
-  res.status(status).json({success:false,message:status===500?'Unable to complete the service operation. Please retry.':error.message});
+  res.status(status).json({success:false,message:status===500?'Unable to complete the service operation. Please retry.':error.message,...(status<500&&error.code&&/^[A-Z_]+$/.test(error.code)?{code:error.code}:{}),...(status<500&&Array.isArray(error.errors)?{errors:error.errors,warnings:error.warnings||[]}:{})});
 });
 module.exports=router;

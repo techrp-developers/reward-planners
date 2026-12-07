@@ -192,9 +192,9 @@ function isWithinQuietHours(start, end, nowMinutes) {
 
 /**
  * Transactional templates (orders, payments, reminders) and approved
- * announcements always pass. Marketing and engagement require a stored
- * preference row (no row is not consent), respect opt-outs and quiet hours,
- * and are capped per employee per day.
+ * announcements always pass. Marketing and engagement are opt-out (business
+ * decision 2026-11-30): an employee with no stored preference row receives
+ * them, a stored 0 is an opt-out. Quiet hours and the daily cap still apply.
  */
 function checkPromotionalEligibility({ category, preferences, sentToday = 0, dailyCap = 2, nowMinutes = 0 }) {
   // Announcements need no marketing consent, but they are not a way around
@@ -209,11 +209,8 @@ function checkPromotionalEligibility({ category, preferences, sentToday = 0, dai
   }
   if (category !== "marketing" && category !== "engagement") return { allowed: true };
   if (!preferences) return { allowed: false, reason: "preferences_unavailable" };
-  if (preferences.missing) return { allowed: false, reason: "no_consent_record" };
-
-  const optedIn = category === "marketing"
-    ? Number(preferences.marketing_enabled ?? 0) === 1
-    : Number(preferences.engagement_enabled ?? 0) === 1;
+  const field = category === "marketing" ? "marketing_enabled" : "engagement_enabled";
+  const optedIn = preferences.missing || Number(preferences[field] ?? 1) === 1;
   if (!optedIn) return { allowed: false, reason: "opted_out" };
 
   if (isWithinQuietHours(preferences.quiet_hours_start, preferences.quiet_hours_end, nowMinutes)) {

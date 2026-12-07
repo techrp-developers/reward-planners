@@ -5,7 +5,7 @@ export function PageHeader({ eyebrow, title, description, children }: { eyebrow?
 }
 export function StatusBadge({ status }: { status: string | number }) {
   const label = typeof status === 'number' ? status === 1 ? 'Active' : 'Inactive' : status.replaceAll('_', ' ');
-  return <span className={`sm-badge ${['Active','completed','converted','paid','approved'].includes(label) ? 'sm-success' : ['Inactive','cancelled','rejected','failed'].includes(label) ? 'sm-muted' : 'sm-warning'}`}><span aria-hidden="true">●</span> {label}</span>;
+  return <span className={`sm-badge ${['Active','completed','converted','paid','approved','published'].includes(label) ? 'sm-success' : ['Inactive','cancelled','rejected','failed','archived'].includes(label) ? 'sm-muted' : 'sm-warning'}`}><span aria-hidden="true">●</span> {label}</span>;
 }
 export function ErrorState({ message, retry }: { message: string; retry?: () => void }) { return <div role="alert" className="sm-error"><AlertCircle size={20} /><div><strong>Workspace unavailable</strong><p>{message}</p>{retry && <button className="sm-btn" onClick={retry}><RefreshCw size={15} />Try again</button>}</div></div>; }
 export function EmptyState({ title = 'No records yet', description = 'Records will appear here when available.' }: { title?: string; description?: string }) { return <div className="sm-empty"><strong>{title}</strong><p>{description}</p></div>; }

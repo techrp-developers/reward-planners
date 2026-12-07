@@ -1,6 +1,11 @@
 const db = require("../../../../config/database");
 const CartModel = require("../models/serviceCartModel");
 const { getBestServiceOffer, getBestBundleOffer } = require("../utils/serviceOffers");
+const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
+const { liveServiceSql } = require("../utils/serviceMasterSchema");
+const { walletCapability } = require("../utils/serviceReadinessSchema");
+const { getWalletBalance } = require("../../../../services/rewards/serviceWalletService");
+const { customerRp, customerBill, attachLineCatalogPricing } = require("../utils/customerCheckoutPricing");
 
 class ServiceCartController {
   async addToCart(req, res) {
@@ -24,9 +29,11 @@ class ServiceCartController {
         });
       }
 
-      // get variant price
+      // get variant price (only live services can be added)
       const [[variant]] = await db.execute(
-        `SELECT price FROM service_variants WHERE id = ? AND service_id = ?`,
+        `SELECT v.price, s.name AS service_name FROM service_variants v
+         JOIN services s ON s.id = v.service_id
+         WHERE v.id = ? AND v.service_id = ? AND v.status = 1 AND ${await liveServiceSql(db, "s")}`,
         [variant_id, service_id],
       );
 
@@ -39,13 +46,17 @@ class ServiceCartController {
 
       // The cart re-prices live; this records the offer in effect when added.
       const offer = await getBestServiceOffer(variant_id);
+      // Fixed-price (GST) services record the customer-facing payable amount;
+      // enquiry-only services are refused here.
+      const line = { variant_id, service_name: variant.service_name, offer_fee: offer ? offer.price : null, price: offer ? offer.price : variant.price };
+      await priceStandaloneLines([line], db);
 
       const cart = await CartModel.getOrCreateCart(userId);
 
       await CartModel.addItem(cart.id, {
         service_id,
         variant_id,
-        price: offer ? offer.price : variant.price,
+        price: line.price,
         promotional_content_id: offer ? offer.contentId : null,
       });
 
@@ -98,7 +109,7 @@ class ServiceCartController {
         message: "Added to cart",
       });
     } catch (err) {
-      res.status(500).json({ success: false, message: err.message });
+      res.status(err.status || 500).json({ success: false, code: err.code, message: err.message });
     }
   }
 
@@ -174,6 +185,7 @@ class ServiceCartController {
         });
       }
 
+      await bundleIndividualPrices(items, db);
       const hasOptional = items.some((i) => i.is_required === 0);
 
       if (
@@ -228,8 +240,9 @@ class ServiceCartController {
         },
       });
     } catch (err) {
-      res.status(500).json({
+      res.status(err.status || 500).json({
         success: false,
+        code: err.code,
         message: err.message,
       });
     }
@@ -256,11 +269,21 @@ class ServiceCartController {
         cartData.individual_items.reduce((s, i) => s + Number(i.price), 0) +
         cartData.bundles.reduce((s, b) => s + Number(b.bundle_total), 0);
 
+      // Catalogue pricing per line and this customer's wallet eligibility (no coins applied).
+      const lines = [...cartData.individual_items, ...cartData.bundles.flatMap((b) => b.items || [])];
+      const capability = await walletCapability(db);
+      await attachLineCatalogPricing(lines, db, capability);
+      const walletBalance = await getWalletBalance(db, userId);
+      const pricing = customerRp(lines, walletBalance, capability);
+
       res.json({
         success: true,
         data: {
           ...cartData,
           total,
+          pricing,
+          bill: customerBill(lines),
+          wallet_capabilities: { settlement_enabled: capability.settlement_enabled, redemption_enabled: capability.redemption_enabled, earning_enabled: capability.earning_enabled, unavailable_reason: capability.unavailable_reason },
         },
       });
     } catch (err) {

@@ -1,6 +1,7 @@
 const db = require("../config/database");
 const { validateDiscount } = require('../utils/contentDiscount');
 const { contentTargetIds } = require('../utils/contentNavigation');
+const { liveServiceSql } = require('../app/service/v1/utils/serviceMasterSchema');
 const {
   motionFields,
   motionValues,
@@ -557,7 +558,7 @@ class ContentZoneModel {
     if (!['service', 'service_category'].includes(entry.target_type)) return [];
     let ids = contentTargetIds(entry);
     if (entry.target_type === 'service_category') {
-      const [services] = await db.query('SELECT id FROM services WHERE category_id = ? AND status = 1 ORDER BY sort_order, id', [entry.target_id]);
+      const [services] = await db.query(`SELECT id FROM services s WHERE s.category_id = ? AND ${await liveServiceSql(db, 's')} ORDER BY s.sort_order, s.id`, [entry.target_id]);
       ids = services.map(service => Number(service.id));
     }
     if (!ids.length) return [];
@@ -565,7 +566,7 @@ class ContentZoneModel {
     const [rows] = await db.query(
       `SELECT s.*, c.name AS category_name FROM services s
        JOIN service_categories c ON c.id = s.category_id
-       WHERE s.status = 1 AND c.status = 1 AND s.id IN (${placeholders})
+       WHERE ${await liveServiceSql(db, 's')} AND c.status = 1 AND s.id IN (${placeholders})
        ORDER BY FIELD(s.id, ${placeholders})`,
       [...ids, ...ids],
     );

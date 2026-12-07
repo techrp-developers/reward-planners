@@ -1,4 +1,7 @@
 const db = require("../config/database");
+// Draft/archived (Service Master) services never appear in customer campaign lists.
+const { liveServiceSql } = require("../app/service/v1/utils/serviceMasterSchema");
+const liveService = () => liveServiceSql(db, "s");
 const { contentTargetIds, campaignNavigation } = require("../utils/contentNavigation");
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 function getPublicUrl(path, updatedAt) {
@@ -576,7 +579,7 @@ class CampaignModel {
         FROM services s
         JOIN service_categories sc ON sc.id = s.category_id
         JOIN service_variants sv ON sv.service_id = s.id
-        WHERE s.status = 1 AND sc.status = 1 AND sv.status = 1
+        WHERE ${await liveService()} AND sc.status = 1 AND sv.status = 1
           AND sv.id NOT IN (
             SELECT variant_id FROM campaign_service_items WHERE campaign_id = ?
           )
@@ -929,7 +932,7 @@ class CampaignModel {
         JOIN service_categories sc ON sc.id = s.category_id
         JOIN service_variants sv ON sv.id = csi.variant_id AND sv.service_id = s.id
         WHERE csi.campaign_id = campaigns.campaign_id
-          AND s.status = 1 AND sc.status = 1 AND sv.status = 1
+          AND ${await liveService()} AND sc.status = 1 AND sv.status = 1
           AND csi.offer_price > 0 AND csi.offer_price < sv.price`
       : `
         SELECT 1 FROM campaign_items ci
@@ -1129,7 +1132,7 @@ class CampaignModel {
         JOIN service_variants sv ON sv.id = csi.variant_id AND sv.service_id = s.id
         WHERE csi.campaign_id = ?
           AND csi.offer_price > 0 AND csi.offer_price < sv.price
-          AND s.status = 1 AND sc.status = 1 AND sv.status = 1
+          AND ${await liveService()} AND sc.status = 1 AND sv.status = 1
           AND c.status = 'active' AND NOW() BETWEEN c.start_at AND c.end_at
         ORDER BY s.sort_order, s.name, sv.id
         `,
@@ -1168,7 +1171,7 @@ class CampaignModel {
       FROM services s
       JOIN service_categories sc ON sc.id = s.category_id
       WHERE ${column} IN (?)
-        AND s.status = 1 AND sc.status = 1
+        AND ${await liveService()} AND sc.status = 1
       ORDER BY ${curated ? "FIELD(s.id, ?)" : "s.sort_order, s.name"}
       LIMIT ? OFFSET ?
       `,

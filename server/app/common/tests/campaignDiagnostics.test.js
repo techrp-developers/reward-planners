@@ -14,7 +14,7 @@ const diwali = {
   next_run_at: new Date("2026-10-30T10:44:14Z"), scheduled_at: new Date("2026-10-30T10:44:14Z"),
   expires_at: new Date("2026-10-30T10:45:00Z"), timezone: "Asia/Kolkata",
 };
-const noConsent = { candidates: 1, consented: 0, noPreferenceRecord: 1, optedOut: 0, reachable: 0, unknownProjectDevices: 0 };
+const noConsent = { candidates: 1, consented: 0, noPreferenceRecord: 0, optedOut: 1, reachable: 0, unknownProjectDevices: 0 };
 const ready = { candidates: 1, consented: 1, noPreferenceRecord: 0, optedOut: 0, reachable: 1, unknownProjectDevices: 0 };
 const firebase = { enabled: true, projectId: "reward-planners-2324d" };
 
@@ -59,7 +59,7 @@ test("the Diwali campaign is reported as blocked, with every reason, before its 
     tokens: "pending", queue: "pending", submitted: "pending", result: "pending", // never claims progress it did not make
   });
   const consent = result.checks.find((check) => check.key === "consent").detail;
-  assert.equal(consent, "0 eligible · 1 excluded (1 no consent record, 0 opted out)");
+  assert.equal(consent, "0 eligible · 1 excluded (1 turned it off; 0 with no saved choice are included)");
 });
 
 test("after its expiry the campaign says so instead of 'queued'", () => {
