@@ -147,12 +147,12 @@ class orderModel {
     }
 
     if (fromDate) {
-      conditions.push("DATE(o.created_at) >= ?");
+      conditions.push("o.created_at >= ?");
       params.push(fromDate);
     }
 
     if (toDate) {
-      conditions.push("DATE(o.created_at) <= ?");
+      conditions.push("o.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
       params.push(toDate);
     }
 
@@ -164,8 +164,8 @@ class orderModel {
       } else if (timeFilter === "6months") {
         conditions.push("o.created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)");
       } else if (/^\d{4}$/.test(timeFilter)) {
-        conditions.push("YEAR(o.created_at) = ?");
-        params.push(Number(timeFilter));
+        conditions.push("o.created_at >= MAKEDATE(?, 1) AND o.created_at < DATE_ADD(MAKEDATE(?, 1), INTERVAL 1 YEAR)");
+        params.push(Number(timeFilter), Number(timeFilter));
       }
     }
 

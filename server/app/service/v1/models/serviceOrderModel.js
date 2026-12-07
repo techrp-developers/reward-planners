@@ -164,12 +164,12 @@ class ServiceOrderModel {
     }
 
     if (fromDate) {
-      sql += ` AND DATE(so.created_at) >= ?`;
+      sql += ` AND so.created_at >= ?`;
       params.push(fromDate);
     }
 
     if (toDate) {
-      sql += ` AND DATE(so.created_at) <= ?`;
+      sql += ` AND so.created_at < DATE_ADD(?, INTERVAL 1 DAY)`;
       params.push(toDate);
     }
 
@@ -191,10 +191,11 @@ class ServiceOrderModel {
     `;
       } else if (/^\d{4}$/.test(timeFilter)) {
         sql += `
-      AND YEAR(so.created_at) = ?
+      AND so.created_at >= MAKEDATE(?, 1)
+      AND so.created_at < DATE_ADD(MAKEDATE(?, 1), INTERVAL 1 YEAR)
     `;
 
-        params.push(Number(timeFilter));
+        params.push(Number(timeFilter), Number(timeFilter));
       }
     }
 

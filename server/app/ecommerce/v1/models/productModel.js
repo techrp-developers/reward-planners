@@ -10,6 +10,7 @@ const {
   calculateRedeemableCoins,
 } = require("../utils/rewardCalculate");
 const { applyActiveOffers } = require("../utils/activeOffers");
+const { attachProductCardDetails } = require("../utils/productCardDetails");
 
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 function getPublicUrl(path, updatedAt) {
@@ -2202,10 +2203,10 @@ class ProductModel {
         v.sale_price,
         v.mrp,
 
-        COALESCE(rev.avg_rating, 0) AS avg_rating,
-        COALESCE(rev.total_reviews, 0) AS total_reviews,
+        0 AS avg_rating,
+        0 AS total_reviews,
 
-        img.images
+        NULL AS images
 
       FROM eproducts p
 
@@ -2233,30 +2234,9 @@ class ProductModel {
           LIMIT 1
         )
 
-      LEFT JOIN (
-          SELECT
-            product_id,
-            ROUND(AVG(rating), 1) AS avg_rating,
-            COUNT(*) AS total_reviews
-          FROM product_reviews
-          WHERE status = 'approved'
-          GROUP BY product_id
-        ) rev
-        ON rev.product_id = p.product_id
 
-      /* Images, one row per product; every other join is one row per
-         product too, so there is no outer GROUP BY. */
-      LEFT JOIN (
-          SELECT
-            product_id,
-            GROUP_CONCAT(
-              DISTINCT CONCAT(image_id,'::',image_url,'::',sort_order,'::',updated_at)
-              ORDER BY sort_order ASC, image_id ASC
-            ) AS images
-          FROM product_images
-          GROUP BY product_id
-        ) img ON img.product_id = p.product_id
 
+      /* Display-only images and ratings are loaded after pagination. */
       WHERE p.status = 'approved'
         AND p.is_deleted = 0
         AND p.is_visible = 1
@@ -2275,6 +2255,7 @@ class ProductModel {
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
       const [rows] = await db.execute(query, [search, search, ...sectionParams, String(limit), String(offset)]);
+      await attachProductCardDetails(rows);
       await applyActiveOffers(rows);
 
       /* ===============================
@@ -2749,12 +2730,12 @@ class ProductModel {
         v.sale_price,
         v.mrp,
 
-        COALESCE(rev.avg_rating, 0) AS avg_rating,
-        COALESCE(rev.total_reviews, 0) AS total_reviews,
+        0 AS avg_rating,
+        0 AS total_reviews,
 
         sales.total_sold,
 
-        img.images
+        NULL AS images
 
       /* Quantities are summed per product first, over eligible orders only,
          so image rows can never multiply them. */
@@ -2782,30 +2763,9 @@ class ProductModel {
           LIMIT 1
         )
 
-      LEFT JOIN (
-        SELECT
-          product_id,
-          ROUND(AVG(rating), 1) AS avg_rating,
-          COUNT(*) AS total_reviews
-        FROM product_reviews
-        WHERE status = 'approved'
-        GROUP BY product_id
-      ) rev
-      ON rev.product_id = p.product_id
 
-      /* Images, one row per product; every join here is one row per
-         product, so there is no outer GROUP BY. */
-      LEFT JOIN (
-        SELECT
-          product_id,
-          GROUP_CONCAT(
-            DISTINCT CONCAT(image_id,'::',image_url,'::',sort_order,'::',updated_at)
-            ORDER BY sort_order ASC, image_id ASC
-          ) AS images
-        FROM product_images
-        GROUP BY product_id
-      ) img ON img.product_id = p.product_id
 
+      /* Display-only images and ratings are loaded after pagination. */
       WHERE p.status = 'approved'
         AND p.is_deleted = 0
         AND p.is_visible = 1
@@ -2818,6 +2778,7 @@ class ProductModel {
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
       const [rows] = await db.execute(query, [days, search, search, String(limit), String(offset)]);
+      await attachProductCardDetails(rows);
       await applyActiveOffers(rows);
 
       /* ===============================
@@ -2931,12 +2892,12 @@ class ProductModel {
         v.sale_price,
         v.mrp,
 
-        COALESCE(rev.avg_rating, 0) AS avg_rating,
-        COALESCE(rev.total_reviews, 0) AS total_reviews,
+        0 AS avg_rating,
+        0 AS total_reviews,
 
         views.view_count,
 
-        img.images
+        NULL AS images
 
       /* Views are counted per product first, so image rows can never
          multiply them. */
@@ -2962,27 +2923,9 @@ class ProductModel {
           LIMIT 1
         )
 
-      LEFT JOIN (
-        SELECT
-          product_id,
-          ROUND(AVG(rating), 1) AS avg_rating,
-          COUNT(*) AS total_reviews
-        FROM product_reviews
-        WHERE status = 'approved'
-        GROUP BY product_id
-      ) rev
-      ON rev.product_id = p.product_id
 
-      LEFT JOIN (
-          SELECT
-            product_id,
-            GROUP_CONCAT(
-              DISTINCT CONCAT(image_id,'::',image_url,'::',sort_order,'::',updated_at)
-              ORDER BY sort_order ASC, image_id ASC
-            ) AS images
-          FROM product_images
-          GROUP BY product_id
-        ) img ON img.product_id = p.product_id
+
+
 
       WHERE p.status = 'approved'
         AND p.is_deleted = 0
@@ -2996,6 +2939,7 @@ class ProductModel {
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
       const [rows] = await db.execute(query, [days, search, search, String(limit), String(offset)]);
+      await attachProductCardDetails(rows);
       await applyActiveOffers(rows);
 
       /* ===============================
@@ -3112,7 +3056,7 @@ class ProductModel {
         rev.avg_rating,
         rev.total_reviews,
 
-        img.images
+        NULL AS images
 
       /* Approved reviews per product, counted before any other join (image
          rows used to multiply the count), at least three to qualify. */
@@ -3138,16 +3082,7 @@ class ProductModel {
           LIMIT 1
         )
 
-      LEFT JOIN (
-        SELECT
-          product_id,
-          GROUP_CONCAT(
-            DISTINCT CONCAT(image_id,'::',image_url,'::',sort_order,'::',updated_at)
-            ORDER BY sort_order ASC, image_id ASC
-          ) AS images
-        FROM product_images
-        GROUP BY product_id
-      ) img ON img.product_id = p.product_id
+
 
       WHERE p.status = 'approved'
         AND p.is_deleted = 0
@@ -3161,6 +3096,7 @@ class ProductModel {
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
       const [rows] = await db.execute(query, [search, search, String(limit), String(offset)]);
+      await attachProductCardDetails(rows, { reviews: false });
       await applyActiveOffers(rows);
 
       /* ===============================
