@@ -16,7 +16,7 @@ const { attachServiceOffers } = require('../../service/v1/utils/serviceOffers');
 
 const SUPPORTED_LAYOUTS = {
   main: ['header', 'birthdays', 'stepProgress', 'exploreModules', 'moduleBanner', 'rewardsOverview'],
-  ecommerce: ['categories', 'bestSeller', 'topRated', 'offerHome', 'newArrivals', 'mostView', 'recommended', 'features', 'recent', 'productCategory'],
+  ecommerce: ['homeBanner', 'categories', 'shopByStyle', 'bestSeller', 'topRated', 'offerHome', 'newArrivals', 'mostView', 'recommended', 'features', 'recent', 'productCategory'],
   services: [],
   bbps: [],
 };
