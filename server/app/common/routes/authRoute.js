@@ -1,6 +1,7 @@
 const express = require("express");
 const router = express.Router();
 const authController = require("../controller/authController");
+const ssoController = require("../controller/ssoController");
 const auth = require("../middlewares/auth");
 const optionalAuth = require("../middlewares/optionalAuth");
 const upload = require("../../../middleware/mediaUpload/serviceCategoryUpload");
@@ -39,6 +40,12 @@ router.post("/set-password", authLimiter, authController.setPassword);
 
 //Login user
 router.post("/login", authLimiter, authController.loginUser);
+
+// Company SSO (Google Workspace / Microsoft Entra ID) for employees.
+router.post("/sso/discover", authLimiter, ssoController.discover);
+router.get("/sso/start", authLimiter, ssoController.start);
+router.get("/sso/:provider(google|microsoft)/callback", authLimiter, ssoController.callback);
+router.post("/sso/exchange", authLimiter, ssoController.exchange);
 
 // refresh(not updated)
 router.post("/refresh", authLimiter, authController.refreshAccessToken);

@@ -1,4 +1,5 @@
 const multer = require("multer");
+const { isVoiceMime, maxVoiceBytes } = require("./voiceFormat");
 
 const allowed = new Set([
   "application/pdf",
@@ -14,9 +15,9 @@ const allowed = new Set([
 
 module.exports = multer({
   storage: multer.memoryStorage(),
-  limits: { files: 1, fileSize: 25 * 1024 * 1024 },
+  limits: { files: 1, fileSize: maxVoiceBytes },
   fileFilter: (_req, file, callback) => {
-    if (!allowed.has(file.mimetype)) return callback(new Error("Unsupported document type"));
+    if (!allowed.has(file.mimetype) && !isVoiceMime(file.mimetype)) return callback(new Error("Unsupported document type"));
     callback(null, true);
   },
 });

@@ -22,6 +22,7 @@ router.post("/uploads/documents", (req, res, next) => {
     return res.status(422).json({ success: false, message });
   });
 }, controller.uploadDocument);
+router.get("/conversations/:id/audio/:owner/:asset", controller.playVoice);
 router.get("/conversations", controller.list);
 router.post("/conversations", controller.create);
 router.get("/conversations/:id/messages", controller.messages);

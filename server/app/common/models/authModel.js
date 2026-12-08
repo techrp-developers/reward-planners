@@ -4,6 +4,11 @@ const fs = require("fs");
 const path = require("path");
 const { getPublicUrl } = require("../../../utils/publicUrl");
 
+const {
+  normalizeEmployeePhone,
+  phoneCandidateSql,
+} = require("../utils/employeePhone");
+
 class authModel {
   /* ======================================================
      BASIC USER QUERIES
@@ -54,6 +59,8 @@ class authModel {
   }
 
   async findByEmailOrPhone({ email, phone }) {
+    const columns = `user_id, name, email, phone, company_user_id, password,
+        status, is_verified, deleted_at, device_id, device_name`;
     const conditions = [];
     const params = [];
 
@@ -70,25 +77,30 @@ class authModel {
     if (!conditions.length) return null;
 
     const [rows] = await db.execute(
-      `SELECT
-        user_id,
-        name,
-        email,
-        phone,
-        company_user_id,
-        password,
-        status,
-        is_verified,
-        deleted_at,
-        device_id,
-        device_name
+      `SELECT ${columns}
      FROM customer
      WHERE ${conditions.join(" OR ")}
      LIMIT 1`,
       params,
     );
 
-    return rows[0];
+    if (rows[0] || !phone) return rows[0];
+
+    // Employee contacts are saved as typed by HR (e.g. "+91 98765 43210") and
+    // copied to the customer on activation, while login normalises the input to
+    // 10 digits. Compare normalised digits; refuse rather than guess when more
+    // than one account shares the number.
+    const [candidates] = await db.execute(
+      `SELECT ${columns}
+     FROM customer
+     WHERE ${phoneCandidateSql("phone")}
+     LIMIT 5`,
+      [String(phone).slice(-10)],
+    );
+    const matches = candidates.filter(
+      (row) => normalizeEmployeePhone(row.phone) === phone,
+    );
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   async findByCompanyUserId(company_user_id) {
@@ -184,7 +196,10 @@ class authModel {
     return rows[0];
   }
 
-  async findEmployeeByPhone(phone) {
+  // Active employees whose stored contact normalises to `phone` (already
+  // normalised by the caller). Same scope as before: all active employees.
+  async findActiveEmployeesByPhone(phone) {
+    if (!phone) return [];
     const [rows] = await db.execute(
       `SELECT
         id,
@@ -193,16 +208,36 @@ class authModel {
         email,
         contact AS phone
      FROM company_users
-     WHERE TRIM(contact) = ? AND status = 1
-     LIMIT 1`,
-      [phone],
+     WHERE ${phoneCandidateSql("contact")} AND status = 1
+     LIMIT 20`,
+      [String(phone).slice(-10)],
     );
 
-    return rows[0];
+    return rows.filter((row) => normalizeEmployeePhone(row.phone) === phone);
+  }
+
+  // Exactly one active employee must own the number; a shared number never
+  // resolves to an arbitrary employee.
+  async findEmployeeByPhone(phone) {
+    const matches = await this.findActiveEmployeesByPhone(phone);
+    return matches.length === 1 ? matches[0] : undefined;
   }
 
   // Employee that exists but was deactivated by HR.
   async isEmployeeInactive({ id, email, phone }) {
+    if (!id && !email && phone) {
+      // Inactive only when no active employee shares the number; a number that
+      // is duplicated across active employees is ambiguous, not inactive.
+      if ((await this.findActiveEmployeesByPhone(phone)).length) return false;
+      const [rows] = await db.execute(
+        `SELECT id, contact FROM company_users
+         WHERE ${phoneCandidateSql("contact")} AND status != 1
+         LIMIT 20`,
+        [String(phone).slice(-10)],
+      );
+      return rows.some((row) => normalizeEmployeePhone(row.contact) === phone);
+    }
+
     let where;
     let value;
     if (id) [where, value] = ["id = ?", id];

@@ -29,6 +29,15 @@ router.delete(
   companyController.deleteCompany,
 );
 
+// Company SSO settings: security-sensitive, so RP admins only.
+const companySso = require("../controllers/companySsoController");
+const ssoAdminGuard = [authenticateToken, authorizeRoles("admin")];
+router.get("/:id/sso", ...ssoAdminGuard, companySso.get);
+router.put("/:id/sso", ...ssoAdminGuard, companySso.save);
+router.post("/:id/sso/domains", ...ssoAdminGuard, companySso.addDomain);
+router.post("/:id/sso/domains/:domainId/verify", ...ssoAdminGuard, companySso.verifyDomain);
+router.delete("/:id/sso/domains/:domainId", ...ssoAdminGuard, companySso.deleteDomain);
+
 router.get("/", companyController.getCompanies);
 
 router.get("/:id", companyController.getCompanyById);

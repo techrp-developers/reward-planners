@@ -34,6 +34,8 @@ const { uploadToR2 } = require("../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../utils/r2delete");
 const { getPublicUrl } = require("../../../utils/publicUrl");
 const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
+const { completeEmployeeLogin } = require("../services/employeeLoginCompletion");
+const { normalizeEmployeePhone } = require("../utils/employeePhone");
 
   function generateOTP() {
     const otp = crypto.randomInt(100000, 1000000).toString();
@@ -52,14 +54,8 @@ const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
     return typeof email === "string" ? email.trim().toLowerCase() : "";
   }
 
-  function normalizePhone(phone) {
-    if (typeof phone !== "string" && typeof phone !== "number") return "";
-    const digits = String(phone).replace(/\D/g, "");
-    // Employee contacts are stored as Indian 10-digit mobile numbers.
-    if (digits.length === 12 && digits.startsWith("91")) return digits.slice(2);
-    if (digits.length === 11 && digits.startsWith("0")) return digits.slice(1);
-    return digits;
-  }
+  // Shared with authModel so login and activation normalise identically.
+  const normalizePhone = normalizeEmployeePhone;
 
   // Dummy/test accounts that always use the fixed OTP below — no email/WhatsApp
   // code is generated or sent for them, and the fixed code always verifies.
@@ -926,14 +922,29 @@ const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
             .status(403)
             .json({ success: false, message: "Email not verified" });
 
-        const employee = user.company_user_id
-          ? await AuthModel.findEmployeeById(user.company_user_id)
-          : await AuthModel.findEmployeeByEmail(user.email);
+        // Linked customers resolve by employee id, so any registered email
+        // (personal or work) or mobile works. Unlinked legacy customers fall
+        // back to their stored email, or their mobile when they have no email.
+        const storedPhone = normalizePhone(user.phone || "");
+        const employeeLookup = user.company_user_id
+          ? { id: user.company_user_id }
+          : user.email
+            ? { email: user.email }
+            : storedPhone
+              ? { phone: storedPhone }
+              : null;
+        const employee = !employeeLookup
+          ? null
+          : employeeLookup.id
+            ? await AuthModel.findEmployeeById(employeeLookup.id)
+            : employeeLookup.email
+              ? await AuthModel.findEmployeeByEmail(employeeLookup.email)
+              : await AuthModel.findEmployeeByPhone(employeeLookup.phone);
 
         if (!employee) {
-          const employmentInactive = await AuthModel.isEmployeeInactive(
-            user.company_user_id ? { id: user.company_user_id } : { email: user.email },
-          );
+          const employmentInactive = employeeLookup
+            ? await AuthModel.isEmployeeInactive(employeeLookup)
+            : false;
           if (employmentInactive) return sendUserInactive(res);
 
           return res.status(404).json({
@@ -941,68 +952,11 @@ const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
             message: "Employee not found",
           });
         }
-        // const tokenVersion = Number(user.token_version || 0);
-        const { accessToken, refreshToken } = await issueCustomerSession(
-          user.user_id,
-          req,
-          res,
+        // Session issuance, login metadata and the first-login reward are
+        // shared with SSO so both login paths create the same RP session.
+        return res.json(
+          await completeEmployeeLogin({ user, employee, req, res }),
         );
-
-        await AuthModel.updateLoginMeta(user.user_id, req.ip);
-
-        const firstLoginBonus = await WalletModel.createWalletOnFirstLogin(
-          user.user_id,
-        );
-
-        if (firstLoginBonus) {
-          notifyUser(
-            {
-              userId: user.user_id,
-              module: "wallet",
-              type: "first_login_reward",
-              title: "Coins credited",
-              message: `You received ${FIRST_LOGIN_REWARD_COINS} reward coins for your first login.`,
-              icon: "wallet",
-              reference_type: "wallet",
-              reference_id: user.user_id,
-              action_url: "/wallet",
-              metadata: { coins: FIRST_LOGIN_REWARD_COINS },
-            },
-            "first login reward notification",
-          );
-
-          setImmediate(() => {
-            rewardCreditMail({
-              email: user.email,
-              name: user.name,
-              coins: FIRST_LOGIN_REWARD_COINS,
-            }).catch((err) => {
-              console.error("First login reward email failed:", err);
-            });
-
-            enqueueWhatsApp({
-              eventName: "wallet_credit_first_login",
-              ctx: {
-                phone: employee.phone,
-                company_id: employee.company_id,
-                customer_name: employee.name || "User",
-                coins: FIRST_LOGIN_REWARD_COINS,
-              },
-            }).catch((err) => {
-              console.error("First login reward WhatsApp failed:", err);
-            });
-          });
-        }
-
-        return res.json({
-          success: true,
-          accessToken,
-          refreshToken,
-          firstLoginReward: {
-            awarded: firstLoginBonus,
-            coins: firstLoginBonus ? FIRST_LOGIN_REWARD_COINS : 0,
-          },
-        });
       } catch (err) {
         return res.status(500).json({ success: false });
       }

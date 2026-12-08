@@ -58,6 +58,14 @@ class ChatModel {
     return rows[0] || null;
   }
 
+  async hasVoiceAttachment(conversationId, attachmentUrl) {
+    const [rows] = await db.execute(
+      `SELECT 1 FROM chat_messages
+       WHERE conversation_id = ? AND message_type = 'file' AND attachment_url = ? AND deleted_at IS NULL LIMIT 1`,
+      [conversationId, attachmentUrl]);
+    return rows.length > 0;
+  }
+
   async createConversation(userId, data) {
     const conn = await db.getConnection();
     try {
