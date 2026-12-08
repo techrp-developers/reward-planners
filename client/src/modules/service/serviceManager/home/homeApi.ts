@@ -22,6 +22,8 @@ export interface HomeConfig {
   registry: Record<string, SectionDef>; destinations: string[]; order_statuses: string[];
   published: { id: number; version_no: number; published_at: string; snapshot: Snapshot } | null;
   draft: { id: number; token: string; updated_at: string; snapshot: Snapshot } | null;
+  /** What the app shows today; sent only while no layout has been published. */
+  baseline?: Snapshot | null;
 }
 export interface PreviewSection { section_key: string; renderer: string; title: string; subtitle?: string | null; columns?: number | null; see_all: { enabled: boolean; total_items?: number }; items?: PreviewItem[]; content?: Record<string, unknown>; }
 export interface PreviewItem { item_type: string; title: string; subtitle?: string | null; image_url?: string | null; icon_url?: string | null; background_color?: string | null; cta_label?: string | null; label?: string | null; pricing?: { enquiry_only?: boolean; payable?: string; regular_payable?: string; discount_percent?: number | null; payable_with_max_redemption?: string; from_price?: string; individual_total?: string | null; reward_gain?: string | null; has_additional_fees?: boolean }; service_count?: number; }

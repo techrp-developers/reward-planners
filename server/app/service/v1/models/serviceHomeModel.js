@@ -66,23 +66,33 @@ function createServiceHomeModel(db) {
    * current app already shows from other sources (Explore Services = active categories,
    * Popular Offers = all active bundles, CMS header/offer banners). Nothing customer-visible changes.
    */
+  /**
+   * What the app shows today, as a layout snapshot (read-only): the live tables plus the
+   * sections the built-in app screen fills from other sources (Explore Services = active
+   * categories, Popular Offers = all active bundles, CMS header/offer banners), in the
+   * built-in app order. Used for the first version, so publishing it changes nothing visible.
+   */
+  async function baselineSnapshot(conn = db) {
+    const snapshot = await snapshotFromTables(conn);
+    const have = new Set(snapshot.sections.map(section => section.section_key));
+    if (!have.has('explore_services')) {
+      const [categories] = await conn.query('SELECT id FROM service_categories WHERE status=1 ORDER BY created_at DESC');
+      snapshot.sections.push({ section_key: 'explore_services', title: 'Explore Services', is_active: 1, source_type: 'manual', show_see_all: 0,
+        items: categories.map(row => ({ item_type: 'category', category_id: row.id, is_active: 1 })) });
+    }
+    if (!have.has('popular_offers')) snapshot.sections.push({ section_key: 'popular_offers', title: 'Popular Offers', is_active: 1, source_type: 'all_active', show_see_all: 0, items: [] });
+    for (const key of ['promotional_banner', 'brand_promotional_banner', 'offers_banner']) {
+      if (!have.has(key)) snapshot.sections.push({ section_key: key, title: SECTIONS[key].label, is_active: 1, source_type: 'cms', show_see_all: 0, items: [] });
+    }
+    snapshot.sections.sort((a, b) => CURRENT_APP_ORDER.indexOf(a.section_key) - CURRENT_APP_ORDER.indexOf(b.section_key));
+    return normalise(snapshot);
+  }
+
   async function seed(actor) {
     return transaction(async conn => {
       const existing = await published(conn);
       if (existing) return { seeded: false, version_no: existing.version_no };
-      const snapshot = await snapshotFromTables(conn);
-      const have = new Set(snapshot.sections.map(section => section.section_key));
-      if (!have.has('explore_services')) {
-        const [categories] = await conn.query('SELECT id FROM service_categories WHERE status=1 ORDER BY created_at DESC');
-        snapshot.sections.push({ section_key: 'explore_services', title: 'Explore Services', is_active: 1, source_type: 'manual', show_see_all: 0,
-          items: categories.map(row => ({ item_type: 'category', category_id: row.id, is_active: 1 })) });
-      }
-      if (!have.has('popular_offers')) snapshot.sections.push({ section_key: 'popular_offers', title: 'Popular Offers', is_active: 1, source_type: 'all_active', show_see_all: 0, items: [] });
-      for (const key of ['promotional_banner', 'brand_promotional_banner', 'offers_banner']) {
-        if (!have.has(key)) snapshot.sections.push({ section_key: key, title: SECTIONS[key].label, is_active: 1, source_type: 'cms', show_see_all: 0, items: [] });
-      }
-      snapshot.sections.sort((a, b) => CURRENT_APP_ORDER.indexOf(a.section_key) - CURRENT_APP_ORDER.indexOf(b.section_key));
-      normalise(snapshot);
+      const snapshot = await baselineSnapshot(conn);
       await syncTables(conn, snapshot, actor);
       const [result] = await conn.query("INSERT INTO service_home_layout_versions (version_no,state,snapshot,note,created_by,published_by,published_at) VALUES (1,'published',?,?,?,?,NOW())",
         [json(snapshot), 'Initial layout captured from the live home configuration', actor, actor]);
@@ -214,6 +224,11 @@ function createServiceHomeModel(db) {
       if (seeAll && seeAll.type !== 'section' && seeAll.type !== 'external_url' && !seeAllDestination(cat, seeAll, now)) errors.push(`${where}: See All points to an unavailable ${seeAll.type}.`);
       if (Number(section.is_active) === 1 && SECTIONS[section.section_key].item_types.length && !(section.items || []).length && section.source_type === 'manual') warnings.push(`${where} has no items; it will be omitted from the app.`);
     }
+    // Publishing switches off any section left out of the layout, including in the legacy
+    // response installed apps read by key, so a missing live section is called out.
+    const inLayout = new Set(snapshot.sections.map(section => section.section_key));
+    const [liveRows] = await conn.query('SELECT section_key, title FROM service_home_sections WHERE is_active=1');
+    for (const row of liveRows) if (SECTIONS[row.section_key] && !inLayout.has(row.section_key)) warnings.push(`"${row.title}" (${row.section_key}) is live today but missing from this layout; publishing hides it, including in installed apps.`);
     return { errors, warnings };
   }
 
@@ -271,10 +286,14 @@ function createServiceHomeModel(db) {
     await ready();
     const live = await published();
     const draft = await draftRow();
+    // Until a first version is published the app draws its built-in home; the dashboard
+    // starts from that same content instead of an empty layout.
+    const baseline = live ? null : await baselineSnapshot();
     return { registry: SECTIONS, destinations: DESTINATIONS, order_statuses: ORDER_STATUSES,
       published: live && { id: live.id, version_no: live.version_no, published_at: live.published_at, snapshot: live.snapshot },
       draft: draft && { id: draft.id, based_on_version_id: draft.based_on_version_id, updated_at: draft.updated_at, token: tokenOf(draft), snapshot: draft.snapshot },
-      labels: await labels([live?.snapshot, draft?.snapshot]) };
+      baseline,
+      labels: await labels([live?.snapshot, draft?.snapshot, baseline]) };
   }
 
   /** Display names and live state for every target referenced by the given snapshots. */
