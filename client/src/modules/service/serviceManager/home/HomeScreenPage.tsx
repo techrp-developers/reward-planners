@@ -37,7 +37,9 @@ export default function HomeScreenPage() {
     try {
       const data = await getHomeConfig();
       setConfig(data); setLabels((data as HomeConfig & { labels: Labels }).labels || {});
-      setSnapshot(clone(data.draft?.snapshot || data.published?.snapshot || { sections: [] })); setToken(data.draft?.token); setDirty(false);
+      // Nothing published and no draft: start from what the app shows today, ready to save.
+      const fromBaseline = !data.draft && !data.published && Boolean(data.baseline?.sections.length);
+      setSnapshot(clone(data.draft?.snapshot || data.published?.snapshot || data.baseline || { sections: [] })); setToken(data.draft?.token); setDirty(fromBaseline);
     } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -74,13 +76,17 @@ export default function HomeScreenPage() {
       <button className="sm-btn sm-primary" disabled={busy || !hasDraft} onClick={() => setDialog('publish')}><Send size={15} />Publish changes</button>
     </PageHeader>
     <nav className="sm-tabs" aria-label="Home screen sections">{HOME_TABS.map(item => <Link key={item.key} to={`/service/home/${item.key}`} className={item.key === tab ? 'sm-tab-active' : ''} aria-current={item.key === tab ? 'page' : undefined}>{item.label}</Link>)}</nav>
+    {!config.published && <div className="sm-notice" role="status">
+      No home layout has been published yet, so the app still shows its built-in home screen and ignores the order set here. {config.baseline ? `The current app home has ${config.baseline.sections.length} sections; ` : ''}save it as a draft, check the preview, then publish to put this screen in control.
+      {config.baseline && config.draft && <> <button className="sm-text-btn" disabled={busy} onClick={() => { if (window.confirm('Replace the current draft with the sections the app shows today?')) update(clone(config.baseline!)); }}>Start the draft from the current app home</button></>}
+    </div>}
     {dirty && <div className="sm-notice" role="status">Unsaved changes. Save the draft before leaving this page.</div>}
     {notice && <p className="sm-notice" role="status">{notice}</p>}
     {error && <ErrorState message={error} />}
     <div className={previewOpen ? 'shm-split' : undefined}>
       <div>
         {tab === 'layout' && <LayoutTab config={config} snapshot={snapshot} onChange={update} />}
-        {tab === 'banners' && <BannersTab config={config} snapshot={snapshot} labels={labels} onSection={change => updateSection('home_banners', change)} addLabel={addLabel} onNotice={setNotice} />}
+        {tab === 'banners' && <BannersTab config={config} snapshot={snapshot} labels={labels} onSection={change => updateSection('home_banners', change)} onAdd={() => update({ sections: [...snapshot.sections, newSection('home_banners', config.registry.home_banners, snapshot.sections.length)] })} addLabel={addLabel} onNotice={setNotice} />}
         {'section' in current && current.key !== 'banners' && <SectionItemsTab def={config.registry[current.section]} section={snapshot.sections.find(section => section.section_key === current.section)} labels={labels} addLabel={addLabel} onChange={change => updateSection(current.section, change)} onAdd={() => update({ sections: [...snapshot.sections, newSection(current.section, config.registry[current.section], snapshot.sections.length)] })} />}
         {tab === 'promotions' && <PromotionsTab config={config} snapshot={snapshot} onChange={update} />}
       </div>
@@ -194,7 +200,7 @@ function Picker({ types, existing, onPick, onClose }: { types: ItemType[]; exist
     let active = true;
     const timer = window.setTimeout(() => {
       if (kind === 'banner') void listBanners().then(list => { if (active) setBanners(list.filter(b => b.title.toLowerCase().includes(query.toLowerCase()))); }).catch(err => setError(workspaceError(err)));
-      else void searchHome(`${kind}s` as 'services', { q: query }).then(list => { if (active) setRows(list); }).catch(err => setError(workspaceError(err)));
+      else void searchHome(kind === 'category' ? 'categories' : `${kind}s` as 'services' | 'bundles' | 'campaigns', { q: query }).then(list => { if (active) setRows(list); }).catch(err => setError(workspaceError(err)));
     }, 200);
     return () => { active = false; window.clearTimeout(timer); };
   }, [kind, query]);
@@ -246,7 +252,7 @@ function ItemDrawer({ def, item, name, onSave, onClose }: { def: SectionDef; ite
 }
 
 // ------------------------------------------------------------------ banners
-function BannersTab({ config, snapshot, labels, onSection, addLabel, onNotice }: { config: HomeConfig; snapshot: Snapshot; labels: Labels; onSection: (change: (section: HomeSection) => HomeSection) => void; addLabel: (key: string, value: Labels[string]) => void; onNotice: (message: string) => void }) {
+function BannersTab({ config, snapshot, labels, onSection, onAdd, addLabel, onNotice }: { config: HomeConfig; snapshot: Snapshot; labels: Labels; onSection: (change: (section: HomeSection) => HomeSection) => void; onAdd: () => void; addLabel: (key: string, value: Labels[string]) => void; onNotice: (message: string) => void }) {
   const [banners, setBanners] = useState<Banner[]>([]), [status, setStatus] = useState(''), [loading, setLoading] = useState(true), [error, setError] = useState('');
   const [editing, setEditing] = useState<Banner | null | 'new'>(null), [action, setAction] = useState<{ banner: Banner; action: 'publish' | 'unpublish' | 'archive' } | null>(null);
   const load = useCallback(async () => { setLoading(true); setError(''); try { setBanners(await listBanners(status || undefined)); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [status]);
@@ -254,7 +260,7 @@ function BannersTab({ config, snapshot, labels, onSection, addLabel, onNotice }:
   const section = snapshot.sections.find(row => row.section_key === 'home_banners');
   const placed = new Set((section?.items || []).map(item => Number(item.banner_id)));
   return <>
-    <SectionItemsTab def={config.registry.home_banners} section={section} labels={labels} addLabel={addLabel} onChange={onSection} onAdd={() => undefined} />
+    <SectionItemsTab def={config.registry.home_banners} section={section} labels={labels} addLabel={addLabel} onChange={onSection} onAdd={onAdd} />
     <section className="sm-panel">
       <div className="sm-toolbar"><div><strong>Banner library</strong><small> Artwork 1080 × 472 px (16:7). Publishing a banner makes it eligible; it appears in the app only when it is placed in Main Banners above and the layout is published.</small></div>
         <div className="sm-actions"><select aria-label="Banner status" value={status} onChange={event => setStatus(event.target.value)}><option value="">Draft and published</option><option value="published">Published</option><option value="draft">Draft</option><option value="archived">Archived</option></select><button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} /></button><button className="sm-btn sm-primary" onClick={() => setEditing('new')}><Plus size={15} />New banner</button></div></div>
