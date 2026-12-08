@@ -194,7 +194,7 @@ function Picker({ types, existing, onPick, onClose }: { types: ItemType[]; exist
     let active = true;
     const timer = window.setTimeout(() => {
       if (kind === 'banner') void listBanners().then(list => { if (active) setBanners(list.filter(b => b.title.toLowerCase().includes(query.toLowerCase()))); }).catch(err => setError(workspaceError(err)));
-      else void searchHome(`${kind}s` as 'services', { q: query }).then(list => { if (active) setRows(list); }).catch(err => setError(workspaceError(err)));
+      else void searchHome(kind === 'category' ? 'categories' : `${kind}s` as 'services' | 'bundles' | 'campaigns', { q: query }).then(list => { if (active) setRows(list); }).catch(err => setError(workspaceError(err)));
     }, 200);
     return () => { active = false; window.clearTimeout(timer); };
   }, [kind, query]);
