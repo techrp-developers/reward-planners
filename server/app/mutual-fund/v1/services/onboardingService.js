@@ -354,6 +354,33 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
 
   /* ---------------- Status and journey ---------------- */
 
+  /**
+   * Looks for a registrar rejection of the uploaded eLOG or AOF. A missing row proves
+   * nothing, so the consent stays SUBMITTED; a clear rejection resets it to PENDING and
+   * returns the reason.
+   */
+  async function checkDocuments(investor) {
+    if (investor.consent_status !== "SUBMITTED") return null;
+    const today = todayIso(now());
+    const paperless = investor.paperless_flag === "Z" && investor.holding_nature === "SI";
+    let rows;
+    try {
+      rows = access.onlyOwnRows(envelope.reportRows(await nse.post(paperless ? "elogReport" : "aofReport", {
+        client_code: investor.client_code, from_date: dash(addDays(today, -30)), to_date: dash(today),
+      })), investor.client_code);
+    } catch (error) {
+      if (error instanceof NseError) return null;
+      throw error;
+    }
+    const rejected = rows.find((row) => /reject|fail|error|invalid/i.test(`${row.cams_status} ${row.kfin_status}`));
+    if (!rejected) return null;
+    const reason = [rejected.cams_reason, rejected.kfin_reason].map((text) => String(text || "").trim()).filter(Boolean).join("; ");
+    // Back to PENDING (an existing value) so the app asks for the document again.
+    const remark = (`Consent document rejected${reason ? `: ${reason}` : ""}`).slice(0, 500);
+    await setInvestor(investor, { consent_status: "PENDING" });
+    return remark;
+  }
+
   /** Reads the activation state from NSE and stores it. */
   async function refreshStatus(userId) {
     const investor = await access.requireRegistered(repo, userId);
@@ -365,11 +392,12 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code)[0];
     if (!row) return { ...publicInvestor(investor), nse: null };
 
+    const documentRemark = await checkDocuments(investor);
     const clean = (value) => String(value ?? "").trim() || null;
     const active = String(row.ucc_status || "").trim().toUpperCase() === "ACTIVE";
     await setInvestor(investor, {
       status: active ? "ACTIVE" : "REGISTERED",
-      status_remark: String(row.ucc_remediation || "").trim().slice(0, 500) || null,
+      status_remark: String(row.ucc_remediation || "").trim().slice(0, 500) || documentRemark,
       ...(active && !investor.activated_at ? { activated_at: sqlDateTime(now()) } : {}),
     });
     return {

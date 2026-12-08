@@ -43,6 +43,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
 
   // Dashboard maintenance.
   router.post("/admin/schemes/sync", ...adminAuth, mf.syncSchemes);
+  router.post("/admin/payments/:id/release", ...adminAuth, mf.releasePayment);
 
   // Everything below needs a signed-in app user.
   router.use(auth);

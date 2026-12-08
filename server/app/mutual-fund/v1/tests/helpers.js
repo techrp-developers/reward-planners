@@ -91,6 +91,10 @@ function fakeNse() {
     mandate: registered(), sip: registered(), xsip: registered(), stp: registered(), swp: registered(), sipTopup: registered(),
     getLink: () => ({ firstHolderLink: "https://nse.test/auth", errorMessage: "" }),
     resendComm: () => ({ response_status: "S" }),
+    orderLifecycle: () => report([]),
+    allotments: () => report([]),
+    elogReport: () => report([]),
+    aofReport: () => report([]),
   };
 
   const calls = [];

@@ -78,6 +78,7 @@ function createController(services) {
 
     searchSchemes: handle((req) => schemes.search(req.query)),
     syncSchemes: handle(() => schemes.sync(), { message: "Scheme master synced" }),
+    releasePayment: handle((req) => payments.release(id(req), req.body), { message: "Payment released" }),
 
     createMandate: handleCreate((req, key) => mandates.create(uid(req), key, req.body)),
     listMandates: handle((req) => mandates.list(uid(req))),

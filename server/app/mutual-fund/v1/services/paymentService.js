@@ -111,6 +111,9 @@ function createPaymentService({ repo, nse, vault, config, mandates }) {
           status: "INITIATED",
           short_url: response.short_url || null,
           basket_id: response.basket_id ? String(response.basket_id) : null,
+          // Lets the status API be used even if NSE's callback never arrives.
+          ...(input.payment_mode === "UPI" && /^[A-Za-z0-9]{1,20}$/.test(String(response.nse_upi_ref_no || ""))
+            ? { nse_ref_no: String(response.nse_upi_ref_no) } : {}),
           remark: String(response.remark || "").slice(0, 255) || null,
         };
       },
@@ -180,7 +183,27 @@ function createPaymentService({ repo, nse, vault, config, mandates }) {
     if (failed) await setOrders(JSON.parse(payment.order_ids), "INITIATED", "FAILED");
   }
 
-  return { create, get, handleCallback };
+  /**
+   * Dashboard tool for a payment stuck without a result. Marking it failed frees its
+   * orders for another attempt, so the operator must confirm no money was taken
+   * (check NSE's order lifecycle report or the bank first).
+   */
+  async function release(id, body) {
+    if (body?.confirm_not_paid !== true) {
+      throw badRequest("Send confirm_not_paid: true after checking that no money was taken", { field: "confirm_not_paid" });
+    }
+    const payment = /^\d{1,18}$/.test(String(id)) ? await repo.findOne("payments", { id: Number(id) }) : null;
+    if (!payment) throw notFound("Payment");
+    if (!["UNKNOWN", "INITIATED", "AWAITING_CONFIRMATION"].includes(payment.status)) {
+      throw conflict("NOT_RELEASABLE", "Only a payment without a final result can be released");
+    }
+    const note = String(body?.note || "").trim().slice(0, 150);
+    await repo.update("payments", { id: payment.id }, { status: "FAILED", remark: `Released by admin${note ? `: ${note}` : ""}` });
+    await setOrders(JSON.parse(payment.order_ids), "INITIATED", "FAILED");
+    return publicPayment(await repo.findOne("payments", { id: payment.id }));
+  }
+
+  return { create, get, handleCallback, release };
 }
 
 module.exports = { createPaymentService };

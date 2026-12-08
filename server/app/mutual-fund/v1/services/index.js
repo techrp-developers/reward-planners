@@ -8,6 +8,7 @@ const { createPaymentService } = require("./paymentService");
 const { createPlanService } = require("./planService");
 const { createReportService } = require("./reportService");
 const { createLinkService } = require("./linkService");
+const { createSettleService } = require("./settleService");
 
 function createServices({ repo, nse, config }) {
   const vault = createVault(config.dataKey);
@@ -17,7 +18,7 @@ function createServices({ repo, nse, config }) {
   const mandates = createMandateService(base);
   const orders = createOrderService({ ...base, mandates, schemes });
 
-  return {
+  const services = {
     onboarding: createOnboardingService(base),
     schemes,
     mandates,
@@ -27,6 +28,8 @@ function createServices({ repo, nse, config }) {
     reports: createReportService(base),
     links: createLinkService(base),
   };
+  services.settle = createSettleService({ repo, ...services });
+  return services;
 }
 
 module.exports = { createServices };

@@ -20,6 +20,7 @@
     "migrate:ecommerce-returns": "node scripts/migrate-ecommerce-returns.js",
     "test:ecommerce-returns:db": "node --test --test-force-exit tests/integration/ecommerceReturns.db.test.js",
     "mf:sync-schemes": "node scripts/mf-sync-schemes.js",
+    "mf:settle": "node scripts/mf-settle.js",
     "test:mf": "node --test app/mutual-fund/v1/tests/nse.test.js app/mutual-fund/v1/tests/payloads.test.js app/mutual-fund/v1/tests/journey.test.js",
     "test:mf:db": "node --test --test-force-exit app/mutual-fund/v1/tests/repository.db.test.js",
     "start": "node app.js",
