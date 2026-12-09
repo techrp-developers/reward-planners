@@ -100,7 +100,7 @@ FROM (
   SELECT 'module_icons' AS t, 'updated_at' AS c, 'timestamp' AS ty, 'NO' AS nl UNION ALL
   SELECT 'app_icon_campaigns' AS t, 'id' AS c, 'int unsigned' AS ty, 'NO' AS nl UNION ALL
   SELECT 'app_icon_campaigns' AS t, 'platform' AS c, 'enum(''ios'',''android'')' AS ty, 'NO' AS nl UNION ALL
-  SELECT 'app_icon_campaigns' AS t, 'icon_key' AS c, 'enum(''default'',''diwali'',''eid'',''christmas'',''holi'',''independence_day'',''navratri'',''dasera'')' AS ty, 'NO' AS nl UNION ALL
+  SELECT 'app_icon_campaigns' AS t, 'icon_key' AS c, 'enum(''default'',''diwali'',''eid'',''christmas'',''holi'',''independence_day'',''navratri'',''dasera'',''new_year'')' AS ty, 'NO' AS nl UNION ALL
   SELECT 'app_icon_campaigns' AS t, 'starts_at' AS c, 'datetime(3)' AS ty, 'NO' AS nl UNION ALL
   SELECT 'app_icon_campaigns' AS t, 'ends_at' AS c, 'datetime(3)' AS ty, 'NO' AS nl UNION ALL
   SELECT 'app_icon_campaigns' AS t, 'priority' AS c, 'int' AS ty, 'NO' AS nl UNION ALL

@@ -569,7 +569,7 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 CREATE TABLE IF NOT EXISTS `app_icon_campaigns` (
   `id` int unsigned NOT NULL AUTO_INCREMENT,
   `platform` enum('ios','android') NOT NULL,
-  `icon_key` enum('default','diwali','eid','christmas','holi','independence_day','navratri','dasera') NOT NULL,
+  `icon_key` enum('default','diwali','eid','christmas','holi','independence_day','navratri','dasera','new_year') NOT NULL,
   `starts_at` datetime(3) NOT NULL,
   `ends_at` datetime(3) NOT NULL,
   `priority` int NOT NULL DEFAULT '0',
@@ -587,7 +587,7 @@ SET @sql = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schem
   'ALTER TABLE `app_icon_campaigns` ADD COLUMN `platform` enum(''ios'',''android'') NOT NULL AFTER `id`', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @sql = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'app_icon_campaigns' AND column_name = 'icon_key') = 0,
-  'ALTER TABLE `app_icon_campaigns` ADD COLUMN `icon_key` enum(''default'',''diwali'',''eid'',''christmas'',''holi'',''independence_day'',''navratri'',''dasera'') NOT NULL AFTER `platform`', 'SELECT 1');
+  'ALTER TABLE `app_icon_campaigns` ADD COLUMN `icon_key` enum(''default'',''diwali'',''eid'',''christmas'',''holi'',''independence_day'',''navratri'',''dasera'',''new_year'') NOT NULL AFTER `platform`', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @sql = IF((SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND table_name = 'app_icon_campaigns' AND column_name = 'starts_at') = 0,
   'ALTER TABLE `app_icon_campaigns` ADD COLUMN `starts_at` datetime(3) NOT NULL AFTER `icon_key`', 'SELECT 1');
@@ -610,6 +610,8 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 SET @sql = IF((SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND table_name = 'app_icon_campaigns' AND index_name = 'idx_app_icon_resolution') = 0,
   'ALTER TABLE `app_icon_campaigns` ADD KEY `idx_app_icon_resolution` (`platform`,`is_active`,`starts_at`,`ends_at`,`priority`)', 'SELECT 1');
 PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
+-- Widen icon_key on existing tables (adds new_year).
+ALTER TABLE `app_icon_campaigns` MODIFY COLUMN `icon_key` enum('default','diwali','eid','christmas','holi','independence_day','navratri','dasera','new_year') NOT NULL;
 
 -- ===================================================================
 -- content_effective_product_offers (view): Live offer price per product variant from active promotions (fixed price, or percentage/fixed discount).
