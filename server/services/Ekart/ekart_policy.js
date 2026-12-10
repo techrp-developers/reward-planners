@@ -54,6 +54,19 @@ function isEkartRtoDelivered(status) {
   return String(status || "").trim().toLowerCase() === "rto delivered";
 }
 
+// Statuses that need a person: the parcel is not going to arrive on its own.
+const EKART_EXCEPTION_STATUSES = [
+  "lost",
+  "damaged",
+  "not serviceable",
+  "rto failed",
+];
+
+function getEkartException(status) {
+  const normalized = String(status || "").trim().toLowerCase();
+  return EKART_EXCEPTION_STATUSES.includes(normalized) ? String(status).trim() : null;
+}
+
 function toTenDigitPhone(value) {
   return Number(String(value || "").replace(/\D/g, "").slice(-10));
 }
@@ -178,7 +191,8 @@ function buildEkartShipmentPayload(context, serviceType) {
     invoice_number: invoice.invoice_number,
     invoice_date: String(invoice.invoice_date).slice(0, 10),
     consignee_name: order.contact_name,
-    consignee_alternate_phone: String(consigneePhone),
+    // No separate alternate contact is collected; do not duplicate the
+    // primary phone here because Ekart rejects identical phone numbers.
     payment_mode: "Prepaid",
     category_of_goods: CATEGORY_OF_GOODS,
     products_desc: items
@@ -237,10 +251,72 @@ function normalizeEkartTracking(body) {
       current_status: track.status,
       mapped_status: mapEkartStatus(track.status),
       rto_delivered: isEkartRtoDelivered(track.status),
+      exception: getEkartException(track.status),
       history,
       raw: body,
     },
   };
+}
+
+// Reverse pickup: Ekart wants the same location roles as a forward shipment
+// (drop = customer, pickup = seller) even though the parcel moves the other way.
+function buildEkartReversePayload(context, serviceType, { reason, qcEnabled = false }) {
+  const forward = buildEkartShipmentPayload(context, serviceType);
+  const item = context.items[0];
+
+  return {
+    ...forward,
+    payment_mode: "Pickup",
+    return_reason: String(reason || "Customer return").slice(0, PRODUCTS_DESC_MAX_LENGTH),
+    ...(qcEnabled
+      ? {
+          qc_details: {
+            qc_shipment: true,
+            product_name: item.product_name,
+            product_desc: item.product_name,
+            product_sku: item.sku || undefined,
+          },
+        }
+      : {}),
+  };
+}
+
+function buildEkartEstimatePayload(input) {
+  const codAmount = Number(input.codAmount || 0);
+
+  return {
+    pickupPincode: Number(input.pickupPincode),
+    dropPincode: Number(input.dropPincode),
+    weight: toPositiveInteger(input.weight),
+    length: toPositiveInteger(input.length),
+    height: toPositiveInteger(input.height),
+    width: toPositiveInteger(input.width),
+    serviceType: input.serviceType === "EXPRESS" ? "EXPRESS" : "SURFACE",
+    invoiceAmount: Number(input.invoiceAmount || 0),
+    ...(codAmount > 0 ? { codAmount } : {}),
+    // The spec marks these required without describing their values.
+    shippingDirection: input.shippingDirection || "FORWARD",
+    ...(input.billingClientType ? { billingClientType: input.billingClientType } : {}),
+  };
+}
+
+// The spec says the webhook body is signed with our secret but names neither the
+// header nor the encoding, so any header carrying the SHA-256 HMAC is accepted.
+// Producing that value still requires the secret.
+function verifyEkartWebhookSignature(rawBody, headers, secret) {
+  if (!secret || !Buffer.isBuffer(rawBody) || rawBody.length === 0) return false;
+
+  const digest = crypto.createHmac("sha256", secret).update(rawBody).digest();
+  const expected = [digest.toString("hex"), digest.toString("base64")].map((value) =>
+    Buffer.from(value),
+  );
+
+  return Object.values(headers || {}).some((header) => {
+    const received = Buffer.from(String(header).replace(/^sha256=/i, ""));
+    return expected.some(
+      (value) => value.length === received.length && crypto.timingSafeEqual(value, received),
+    );
+  });
 }
 
 function buildEkartNdrPayload({ action, trackingId, address }) {
@@ -265,6 +341,10 @@ function buildEkartNdrPayload({ action, trackingId, address }) {
 }
 
 module.exports = {
+  buildEkartEstimatePayload,
+  buildEkartReversePayload,
+  getEkartException,
+  verifyEkartWebhookSignature,
   buildEkartAddress,
   buildEkartNdrPayload,
   buildEkartPickupAlias,

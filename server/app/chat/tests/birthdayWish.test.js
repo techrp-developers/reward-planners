@@ -72,7 +72,7 @@ test("custom wishes work without a socket server and retry keys are stable", asy
   assert.equal(sends[0][3].clientMessageId.length, 64);
 });
 
-test("recipient lookup scopes employee to sender company and rejects unavailable/self accounts", async () => {
+test("recipient lookup checks company membership and birthday eligibility", async () => {
   let recipient;
   const chat = load("../models/chatModel.js", { "../../../config/database": {
     execute: async (sql, params) => {
@@ -85,9 +85,14 @@ test("recipient lookup scopes employee to sender company and rejects unavailable
   } });
   chat.identity = async () => ({ company_id: 8 });
   await assert.rejects(chat.birthdayRecipient(3, 42), { status: 404 });
-  recipient = { user_id: 3 };
+  recipient = { user_id: 3, is_birthday_today: 1 };
   await assert.rejects(chat.birthdayRecipient(3, 42), { status: 422 });
-  recipient = { user_id: 91 };
+  recipient = { user_id: 91, is_birthday_today: 0 };
+  await assert.rejects(chat.birthdayRecipient(3, 42), {
+    status: 422,
+    message: "It is not this employee's birthday today",
+  });
+  recipient.is_birthday_today = 1;
   assert.equal((await chat.birthdayRecipient(3, 42)).user_id, 91);
   chat.identity = async () => null;
   await assert.rejects(chat.birthdayRecipient(3, 42), { status: 403 });

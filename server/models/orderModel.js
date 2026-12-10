@@ -1,4 +1,5 @@
 const db = require("../config/database");
+const { vendorOrderReport, vendorOrderSummary } = require("../utils/vendorReportData");
 const Razorpay = require("razorpay");
 const xpressService = require("../services/ExpressBees/xpressbees_service");
 const {
@@ -420,84 +421,13 @@ class OrderModel {
 
   // Get vendor order summary
   async getOrderSummary({ vendorId, limit, offset }) {
-    const [rows] = await db.execute(
-      `
-    SELECT
-      vo.vendor_order_id,
-      vo.order_id,
-      vo.vendor_total,
-      vo.shipping_status,
-      vo.created_at,
-
-      o.order_ref,
-      o.status AS order_status,
-      o.cancellation_status,
-
-      COUNT(oi.order_item_id) AS item_count,
-
-      s.awb_number,
-      s.courier_name
-
-    FROM vendor_orders vo
-
-    JOIN eorders o
-      ON vo.order_id = o.order_id
-
-    LEFT JOIN eorder_items oi
-      ON oi.vendor_order_id = vo.vendor_order_id
-
-    LEFT JOIN order_shipments s
-      ON s.vendor_order_id = vo.vendor_order_id
-
-    WHERE vo.vendor_id = ?
-
-    GROUP BY vo.vendor_order_id
-
-    ORDER BY vo.created_at DESC
-
-    LIMIT ? OFFSET ?
-    `,
-      [vendorId, limit, offset],
-    );
-
-    const [[{ total }]] = await db.execute(
-      `
-    SELECT COUNT(*) AS total
-    FROM vendor_orders
-    WHERE vendor_id = ?
-    `,
-      [vendorId],
-    );
-
-    return {
-      orders: rows,
-      total,
-    };
+    return vendorOrderSummary(db, vendorId, limit, offset);
   }
 
-  // Get vendor order stats (excludes cancelled orders from count/revenue)
+  // Use the same order scope and revenue calculation as the vendor report.
   async getVendorOrderStats(vendorId) {
-    const [[stats]] = await db.execute(
-      `
-    SELECT
-      COUNT(*) AS total_orders,
-      COALESCE(SUM(vo.vendor_total), 0) AS total_revenue
-
-    FROM vendor_orders vo
-
-    JOIN eorders o
-      ON vo.order_id = o.order_id
-
-    WHERE vo.vendor_id = ?
-      AND o.status != 'cancelled'
-    `,
-      [vendorId],
-    );
-
-    return {
-      total_orders: Number(stats.total_orders) || 0,
-      total_revenue: Number(stats.total_revenue) || 0,
-    };
+    const { summary } = await vendorOrderReport(db, vendorId);
+    return { total_orders: summary.totalOrders, total_revenue: summary.revenue };
   }
 
   // view vendor details
@@ -890,7 +820,7 @@ class OrderModel {
       `SELECT payment_id, razorpay_order_id, razorpay_payment_id, amount
      FROM order_payments
      WHERE order_id = ?
-       AND status = 'success'
+       AND status IN ('success', 'partially_refunded')
      LIMIT 1
      FOR UPDATE`,
       [orderId],
@@ -904,6 +834,7 @@ class OrderModel {
       const [[existingRefund]] = await conn.execute(
         `SELECT refund_id FROM order_refunds
        WHERE order_id = ?
+         AND order_item_id IS NULL AND shipment_id IS NULL
          AND refund_method = 'original'
          AND status IN ('initiated', 'completed')
        LIMIT 1`,
@@ -922,9 +853,33 @@ class OrderModel {
       `UPDATE product_variants pv
      JOIN eorder_items oi ON pv.variant_id = oi.variant_id
      SET pv.stock = pv.stock + oi.quantity
-     WHERE oi.order_id = ?`,
+     WHERE oi.order_id = ? AND oi.fulfillment_status <> 'cancelled'`,
       [orderId],
     );
+
+    // Lines cancelled earlier already had their coins and money returned.
+    const [[returned]] = await conn.execute(
+      `SELECT COALESCE(SUM(reward_coins_used), 0) AS coins
+       FROM eorder_items
+       WHERE order_id = ? AND fulfillment_status = 'cancelled'`,
+      [orderId],
+    );
+    const outstandingCoins = Math.max(
+      0,
+      Number(order.reward_coins_used || 0) - Number(returned.coins || 0),
+    );
+    if (payment) {
+      const [[earlier]] = await conn.execute(
+        `SELECT COALESCE(SUM(refund_amount), 0) AS amount
+         FROM order_refunds
+         WHERE order_id = ? AND refund_method = 'original'`,
+        [orderId],
+      );
+      payment.amount = Math.max(
+        0,
+        Number((Number(payment.amount) - Number(earlier.amount || 0)).toFixed(2)),
+      );
+    }
 
     // ==========================
     // 4. REVERSE REWARD COINS
@@ -932,7 +887,7 @@ class OrderModel {
     // ==========================
     const returnedUsedCoins = await addWalletAdjustment(conn, {
       userId: order.user_id,
-      coins: order.reward_coins_used,
+      coins: outstandingCoins,
       orderId,
       transactionType: "credit",
       reasonCode: "ORDER_REFUND",
@@ -944,7 +899,7 @@ class OrderModel {
         `INSERT INTO order_refunds
           (order_id, refund_amount, refund_method, status, refund_key)
          VALUES (?, ?, 'wallet', 'completed', ?)`,
-        [orderId, order.reward_coins_used, `wallet_order_${orderId}_refund`],
+        [orderId, outstandingCoins, `wallet_order_${orderId}_refund`],
       );
     }
 

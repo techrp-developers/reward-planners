@@ -521,6 +521,16 @@ class ProductModel {
       if (!productRows.length) return null;
       const product = productRows[0];
 
+      // Include assignments for pending products and inactive sections in review views.
+      const [sections] = await db.execute(
+        `SELECT ss.section_id, ss.name, ss.slug, ss.is_active
+         FROM product_sections ps
+         JOIN store_sections ss ON ss.section_id = ps.section_id
+         WHERE ps.product_id = ? ORDER BY ss.sort_order, ss.section_id`,
+        [productId],
+      );
+      product.sections = sections;
+
       // 2 Get product images
       const [images] = await db.execute(
         `SELECT image_url FROM product_images WHERE product_id = ?`,
@@ -1156,7 +1166,9 @@ class ProductModel {
         params,
       );
 
-      const stats = statsRows[0];
+      const stats = Object.fromEntries(
+        Object.entries(statsRows[0]).map(([key, value]) => [key, Number(value) || 0]),
+      );
 
       const [[{ total }]] = await db.execute(
         `SELECT COUNT(DISTINCT p.product_id) AS total FROM eproducts p ${whereClause}`,
@@ -1392,6 +1404,7 @@ class ProductModel {
             ',"sku":"', pv.sku, 
             '"}'
           )
+          ORDER BY pv.variant_id
           SEPARATOR ','
         ) AS variants
       FROM eproducts p
@@ -1480,7 +1493,8 @@ class ProductModel {
         SUM(status = 'rejected') AS rejected,
         SUM(status = 'resubmission') AS resubmission
       FROM eproducts
-      WHERE vendor_id = ?
+      WHERE vendor_id = ? AND is_deleted = 0
+        AND COALESCE(created_via, '') <> 'flea_market_quick_create'
     `;
 
       const [[stats]] = await db.execute(query, [vendorId]);

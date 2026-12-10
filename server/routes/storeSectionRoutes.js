@@ -1,0 +1,12 @@
+const router = require("express").Router();
+const { authenticateToken, authorizeRoles } = require("../middleware/auth");
+const controller = require("../controllers/storeSectionController");
+router.use(authenticateToken, authorizeRoles("admin", "vendor_manager"));
+router.get("/", controller.listAdmin);
+router.post("/", controller.save);
+router.get("/:sectionId/content", controller.getContent);
+router.put("/:sectionId/content", controller.saveContent);
+router.put("/:sectionId", controller.save);
+router.get("/products/:productId", controller.getAssignments);
+router.put("/products/:productId", controller.assign);
+module.exports = router;

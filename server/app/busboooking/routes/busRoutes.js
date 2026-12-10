@@ -282,7 +282,6 @@ router.post(
     auth,
     customerOnly,
     checkoutLimiter,
-    drainMode,
     bookBusTicket
 );
 
@@ -307,7 +306,6 @@ router.post(
     auth,
     customerOnly,
     checkoutLimiter,
-    drainMode,
     cancelBusTicket
 );
 

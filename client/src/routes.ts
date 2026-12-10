@@ -30,6 +30,8 @@ export const routes = {
     fleaMarketPurchases: "/vendor/flea-market/purchases",
   },
    manager: {
+    corporateGifting: "/manager/corporate-gifting",
+    celebration: "/manager/celebration",
     dashboard: "/manager/dashboard",
     changePassword: "/manager/change-password",
     profile: "/manager/profile",
@@ -44,6 +46,7 @@ export const routes = {
     linkDocument:"/manager/document/DocumentCategory",
     attributes: "/manager/attributes",
     bbpsLogos: "/manager/bbps-logos",
+    quizSchedule: "/manager/quiz-schedule",
     posters: {
       list: "/manager/posters",
       create: "/manager/posters/create",
@@ -53,6 +56,11 @@ export const routes = {
       list: "/manager/flash-sales",
       create: "/manager/flash-sales/create",
       edit: "/manager/flash-sales/:id",
+    },
+    featuredProducts: {
+      list: "/manager/featured-products",
+      create: "/manager/featured-products/create",
+      edit: "/manager/featured-products/:id",
     },
     orders:{
       orderList: "/manager/orders",
@@ -95,9 +103,12 @@ export const routes = {
       product: "/manager/content/product",
       service: "/manager/content/service",
       payment: "/manager/content/payment",
+      busBooking: "/manager/content/bus-booking",
       mobileDashboard: "/manager/content/mobile-dashboard",
       moduleIcons: "/manager/content/module-icons",
       appIcons: "/manager/content/app-icons",
+      // Vendor Managers only; deliberately absent from admin.content.
+      splashscreens: "/manager/content/splashscreens",
     },
   },
   admin: {
@@ -113,10 +124,12 @@ export const routes = {
       product: "/admin/content/product",
       service: "/admin/content/service",
       payment: "/admin/content/payment",
+      busBooking: "/admin/content/bus-booking",
       mobileDashboard: "/admin/content/mobile-dashboard",
       appIcons: "/admin/content/app-icons",
     },
-  
+    notifications: "/admin/notifications",
+
   },
   warehouse: {
     dashboard: "/warehouse/dashboard",
@@ -142,6 +155,8 @@ export const routes = {
     },
   },
   hr: {
+    corporateGifting: "/hr/corporate-gifting",
+    celebration: "/hr/celebration",
     dashboard: "/hr/dashboard",
     changePassword: "/hr/change-password",
     profile: "/hr/profile",
@@ -150,8 +165,15 @@ export const routes = {
     rewards: "/hr/rewards",
     polls: "/hr/polls",
     departments: "/hr/departments",
+    accessControl: "/hr/access-control",
   },
   service: {
+    inHouse: '/service/in-house',
+    pricing: '/service/pricing',
+    rewards: '/service/rewards',
+    activity: '/service/activity',
+    classification: '/service/classification',
+    partners: '/service/partners/:section',
     dashboard: "/service/dashboard",
     profile: "/service/profile",
     changePassword: "/service/change-password",
@@ -180,6 +202,7 @@ export const routes = {
     settings: "/service/settings",
   },
   rm: {
+    settings: "/rm/settings",
     promotions: "/rm/promotions",
     dashboard: "/rm/dashboard",
     changePassword: "/rm/change-password",
@@ -188,6 +211,7 @@ export const routes = {
     clientApprovals: "/rm/client-approvals",
     companyEmployees: "/rm/companies/:companyId/employees",
     supportTickets: "/rm/support-tickets",
+    notifications: "/rm/notifications",
     reports: {
       usage: "/rm/reports/usage",
       usageUsers: "/rm/reports/usage/:module",

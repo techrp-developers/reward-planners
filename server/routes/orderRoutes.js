@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const {managerScope}=require('../app/service/v1/middlewares/managerScope');
 const { authenticateToken, authorizeRoles } = require("../middleware/auth");
 const orderController = require("../controllers/orderController");
 const ecommerceOrderController = require("../app/ecommerce/v1/controllers/orderController");
@@ -12,6 +13,20 @@ router.patch("/return-requests/:id", authenticateToken, authorizeRoles("vendor")
 router.get("/manager/return-requests", authenticateToken, authorizeRoles("vendor_manager", "admin"), returnRequests.list);
 router.get("/manager/return-requests/:id", authenticateToken, authorizeRoles("vendor_manager", "admin"), returnRequests.detail);
 router.patch("/manager/return-requests/:id", authenticateToken, authorizeRoles("vendor_manager", "admin"), returnRequests.review);
+
+// Return journey after approval: vendors act on their own parcels, managers on all
+const courierTools = require("../controllers/courierToolsController");
+for (const [base, roles] of [
+  ["/return-requests", ["vendor"]],
+  ["/manager/return-requests", ["vendor_manager", "admin"]],
+]) {
+  const guard = [authenticateToken, authorizeRoles(...roles)];
+  router.post(`${base}/:id/received`, ...guard, returnRequests.markReceived);
+  router.post(`${base}/:id/inspect`, ...guard, returnRequests.inspect);
+  router.post(`${base}/:id/rebook`, ...guard, returnRequests.rebook);
+  router.post(`${base}/:id/refund`, ...guard, returnRequests.convertToRefund);
+  router.get(`${base}/:id/label`, ...guard, courierTools.returnLabel);
+}
 
 // Get all orders
 router.get(
@@ -124,6 +139,7 @@ router.get(
   "/service-cancellation-requests",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managerScope(),
   orderController.getServiceCancellationRequests,
 );
 
@@ -131,6 +147,7 @@ router.get(
   "/service-cancellation-request/:serviceOrderId",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managerScope('order'),
   orderController.getServiceCancellationDetails,
 );
 
@@ -139,6 +156,7 @@ router.post(
   "/approve-service-cancellation/:serviceOrderId",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managerScope('order'),
   orderController.approveServiceCancellation,
 );
 
@@ -153,6 +171,7 @@ router.post(
   "/cancel-service/:serviceOrderId",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managerScope('order'),
   orderController.cancelServiceAsManager,
 );
 
@@ -161,6 +180,7 @@ router.post(
   "/reject-service-cancellation/:serviceOrderId",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managerScope('order'),
   orderController.rejectServiceCancellation,
 );
 

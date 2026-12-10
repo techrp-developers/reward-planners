@@ -147,12 +147,12 @@ class orderModel {
     }
 
     if (fromDate) {
-      conditions.push("DATE(o.created_at) >= ?");
+      conditions.push("o.created_at >= ?");
       params.push(fromDate);
     }
 
     if (toDate) {
-      conditions.push("DATE(o.created_at) <= ?");
+      conditions.push("o.created_at < DATE_ADD(?, INTERVAL 1 DAY)");
       params.push(toDate);
     }
 
@@ -164,8 +164,8 @@ class orderModel {
       } else if (timeFilter === "6months") {
         conditions.push("o.created_at >= DATE_SUB(NOW(), INTERVAL 6 MONTH)");
       } else if (/^\d{4}$/.test(timeFilter)) {
-        conditions.push("YEAR(o.created_at) = ?");
-        params.push(Number(timeFilter));
+        conditions.push("o.created_at >= MAKEDATE(?, 1) AND o.created_at < DATE_ADD(MAKEDATE(?, 1), INTERVAL 1 YEAR)");
+        params.push(Number(timeFilter), Number(timeFilter));
       }
     }
 
@@ -379,6 +379,7 @@ class orderModel {
         image: o.image ? getPublicUrl(o.image) : null,
 
         item_count: Number(o.item_count),
+        offer_item_count: (itemsByOrder[o.order_id] || []).filter((item) => item.offer).length,
 
         price: Number(o.total_amount),
         original_price: Number(o.total_amount),
@@ -550,6 +551,7 @@ class orderModel {
       rr.request_id AS return_request_id,
       rr.request_type AS return_request_type,
       rr.status AS return_request_status,
+      rr.stage AS return_request_stage,
       rr.vendor_note AS return_vendor_note,
       ic.status AS item_cancellation_status,
       ic.refund_status AS item_refund_status,
@@ -662,6 +664,7 @@ class orderModel {
           request_id: i.return_request_id || null,
           request_type: i.return_request_type || null,
           status: i.return_request_status || null,
+          stage: i.return_request_stage || null,
           vendor_note: i.return_vendor_note || null,
         },
         feedback: {

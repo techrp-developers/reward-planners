@@ -8,6 +8,10 @@ const {
   calculateRedeemableCoins,
 } = require("../utils/rewardCalculate");
 const { priceLines, getFlashSaleLimit } = require("../utils/activeOffers");
+const {
+  cartSelectionFilter,
+  assertSelectionFound,
+} = require("../utils/cartSelection");
 
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 function getPublicUrl(path) {
@@ -112,7 +116,9 @@ class cartModel {
   }
 
   // cart summary
-  async getCartSummary(user_id, useRewards = true) {
+  async getCartSummary(user_id, useRewards = true, cartItemIds = null) {
+    const selection = cartSelectionFilter(cartItemIds);
+
     // 1. Wallet
     const [[wallet]] = await db.execute(
       `SELECT balance FROM customer_wallet WHERE user_id = ?`,
@@ -125,6 +131,7 @@ class cartModel {
     const [cartItems] = await db.execute(
       `
       SELECT 
+        ci.cart_item_id,
         ci.product_id,
         ci.variant_id,
         ci.quantity,
@@ -143,15 +150,30 @@ class cartModel {
 
       WHERE ci.user_id = ?
         AND COALESCE(p.created_via, '') != 'flea_market_quick_create'
+        ${selection.sql}
     `,
-      [user_id],
+      [user_id, ...selection.params],
     );
+    assertSelectionFound(cartItemIds, cartItems);
     await priceLines(cartItems);
 
     /* ===============================
-      CACHE
+      REWARD RULES (all lines at once)
     =============================== */
-    const rewardCache = {};
+    const lineTotal = (item) =>
+      Number(item.sale_price || 0) * Number(item.quantity || 0);
+    const lineRules = await Promise.all(
+      cartItems.map((item) =>
+        RewardModel.getProductRewards(
+          item.product_id,
+          item.variant_id,
+          item.category_id,
+          item.subcategory_id,
+          lineTotal(item),
+          item.is_discount_eligible,
+        ),
+      ),
+    );
 
     let cartTotal = 0;
     let totalRewardEarn = 0;
@@ -159,7 +181,7 @@ class cartModel {
     const items = [];
     const earningRules = new Map();
 
-    for (let item of cartItems) {
+    for (const [index, item] of cartItems.entries()) {
       const fixedPrice = item.offer_price != null;
       const price = Number(item.sale_price || 0);
       const qty = Number(item.quantity || 0);
@@ -167,25 +189,7 @@ class cartModel {
       const itemTotal = price * qty;
       cartTotal += itemTotal;
 
-      /* ===============================
-        REWARD RULES (CACHED)
-      =============================== */
-      const key = `${item.product_id}_${item.variant_id}_${item.category_id}_${item.subcategory_id}_${itemTotal}`;
-
-      let rules = rewardCache[key];
-
-      if (!rules) {
-        rules = await RewardModel.getProductRewards(
-          item.product_id,
-          item.variant_id,
-          item.category_id,
-          item.subcategory_id,
-          itemTotal,
-          item.is_discount_eligible,
-        );
-
-        rewardCache[key] = rules;
-      }
+      const rules = lineRules[index];
 
       earningRules.set(item.variant_id, rules);
 

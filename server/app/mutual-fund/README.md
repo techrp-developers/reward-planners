@@ -1,0 +1,169 @@
+# Mutual fund investing (NSE Invest)
+
+Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article and education CMS is separate and stays at `/v1/mutual-fund`.
+
+> **Not yet verified against NSE.** All testing uses a fake NSE built from the spec's samples. Complete the [UAT checklist](#uat-checklist) before releasing.
+
+## Setup
+
+1. Add the NSE variables to `server/.env` (see `.env.example`). Until they are set, `/v1/mf` answers `503 MF_NOT_CONFIGURED`.
+2. Back up `MF_DATA_ENCRYPTION_KEY`. Without it, stored PAN, bank and KYC data cannot be read. Do not change it or `NSE_CLIENT_CODE_PREFIX` once investors exist.
+3. Run `npm run migrate:mf`.
+4. Ask NSE to whitelist the server's outbound IP and enable the APIs for your API user.
+5. Run `npm run mf:sync-schemes`, then schedule it daily. It is not scheduled automatically.
+
+Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (local MySQL only; uses a temporary database and drops it).
+
+## Rules for the app
+
+- Send the usual customer `Authorization: Bearer <token>`.
+- Dates are `YYYY-MM-DD`. Money and units are strings, such as `"5000.50"`.
+- Never send a client code, EUIN, ARN, account number for payment, or NSE order number. Use the `id` values these APIs return; the server fills in the rest.
+- Orders, plans, mandates and payments need an `Idempotency-Key` header (8-64 characters). Create one per user action and reuse it when retrying that same action.
+
+| Response | Meaning | What the app does |
+|---|---|---|
+| 201 | NSE accepted it | Continue |
+| 200 on a repeated key | Nothing was sent again; check `success` and `data.status` | Show the stored result |
+| **202**, `pending: true` | NSE's answer was lost; it may or may not have happened | Call the item's `refresh`. **Do not submit again with a new key** |
+| 400 | Invalid input (`details.field`) | Fix the form |
+| 409 | Not allowed in the current state (`code`) | Show `message` |
+| 422 `NSE_REJECTED` | NSE refused it; `message` is NSE's reason | Let the user correct it, then use a new key |
+| 502 `NSE_UNAVAILABLE` | NSE could not be reached or gave no usable answer | Check status before retrying |
+
+## Investor journey
+
+`GET /journey` returns every step, `next_step` and `ready_to_invest`. Use it to choose the screen.
+
+### 1. Onboarding
+
+| Step | Call | Notes |
+|---|---|---|
+| KYC check | `POST /onboarding/kyc/status` `{pan}` | Returns only the verdict. 5 per minute |
+| New KYC, if needed | `POST /onboarding/kyc/register` `{amc_code, pan, mobile, email}` | Open the returned `link` |
+| Register account (UCC) | `POST /onboarding/ucc` | See below |
+| If registration is `UCC_UNKNOWN` | `POST /onboarding/ucc/reconcile` | Asks NSE whether it exists |
+| FATCA | `POST /onboarding/fatca` | |
+| Consent, paperless single holder | `POST /onboarding/consent` `{consent: true}` | Server records IP and time |
+| Consent, paper or joint | `POST /onboarding/aof` `{file_extension, file_data}` | Base64, up to 5 MB |
+| Authorisation | `POST /links` `{target: "ACCOUNT"}` | Open `first_holder_link`; add `resend: true` to resend by email/SMS |
+| Activation | `POST /onboarding/refresh` | Until `status` is `ACTIVE`; `nse.remediation` says what is missing |
+
+Minimal UCC body for a single resident individual with a physical (non-demat) account. Code values come from NSE's code masters.
+
+```json
+{
+  "primary_holder_first_name": "RAHUL", "primary_holder_last_name": "SHARMA",
+  "primary_holder_dob": "1990-06-15", "primary_holder_pan": "ABCPS1234K", "primary_holder_kyc_type": "K",
+  "tax_status": "01", "gender": "M", "occupation_code": "01", "holding_nature": "SI",
+  "client_type": "P", "div_pay_mode": "04", "paperless_flag": "Z",
+  "address_1": "FLAT 12", "city": "MUMBAI", "state": "MA", "pincode": "400001", "country": "INDIA",
+  "email": "rahul@example.com", "indian_mobile_no": "9876543210", "communication_mode": "E",
+  "mobile_declaration_flag": "SE", "email_declaration_flag": "SE",
+  "nomination_opt": "Y", "nomination_authentication": "O",
+  "banks": [{ "account_type": "SB", "account_no": "123456789012", "ifsc": "SBIN0000018" }],
+  "nominees": [{ "name": "SUNITA SHARMA", "relationship": "MOTHER", "applicable": "100", "minor_flag": "N" }]
+}
+```
+
+Joint, minor and demat accounts need extra fields; the 400 response names each missing one. The full list is in `v1/payloads/ucc.js`.
+
+FATCA body: `place_of_birth, country_of_birth, address_type, tax_res1, tpin1, id1_type, source_of_wealth, income_slab, pep_flag, occupation_code, occupation_type`.
+
+Banks and documents: `GET|POST /banks`, `DELETE /banks/:id`, `POST /banks/:id/cancelled-cheque`, `POST /banks/:id/consent`, `POST /onboarding/poa`.
+
+### 2. Buy
+
+1. `GET /schemes?search=&amc_code=&limit=&offset=`
+2. `POST /orders/purchase` `{scheme_code, amount, buy_sell_type?, folio_no?, mandate_id?}`
+3. `POST /payments` `{payment_mode, order_ids: [id], ...}`, then open `payment_url` if returned.
+
+| `payment_mode` | Also send |
+|---|---|
+| `UPI` | `bank_id, vpa` |
+| `NETBANKING` | `bank_id` |
+| `MANDATE` | `mandate_id` |
+| `NEFT` | `utr_no` |
+| `CHEQUE` | `bank_id, cheque_no, cheque_date` |
+
+4. `GET /payments/:id`. `INITIATED` does **not** mean paid.
+5. `POST /orders/:id/refresh` for NSE's order status and allotted units.
+
+`POST /orders/:id/utr` records a bank transfer reference. `POST /orders/:id/cancel` cancels an order.
+
+### 3. Sell and switch
+
+- `POST /orders/redeem` `{scheme_code, folio_no, amount | units | all_units: "Y"}`; demat also needs `bank_id`.
+- `POST /orders/switch` `{from_scheme_code, to_scheme_code, folio_no, amount | units | all_units}`
+- Then `POST /links` `{target: "ORDER", id}` for the investor to authorise it.
+
+### 4. Mandates and systematic plans
+
+- Mandate: `POST /mandates` `{bank_id, mandate_type: "E"|"X", amount, start_date, end_date}`. Authorise with `POST /links` `{target: "MANDATE", id}`, then `POST /mandates/:id/refresh` until `APPROVED`. Type `X` also needs `POST /mandates/:id/image`.
+- XSIP: `POST /plans/xsip` `{scheme_code, amc_code, amount, frequency, start_date, installments, mandate_id}` (approved mandate required). `DAILY` needs `end_date` instead of `installments`.
+- SIP: `POST /plans/sip`, same fields; the mandate is optional.
+- STP: `POST /plans/stp` `{from_scheme_code, to_scheme_code, frequency, start_date, installments, amount | units, folio_no}`
+- SWP: `POST /plans/swp` `{scheme_code, bank_id, frequency, start_date, installments, amount | units, folio_no}`
+- Demat STP and SWP accept `units` only.
+- Authorise with `POST /links` `{target: "PLAN", id, action: "REGISTER"|"CANCEL"|"TOPUP"|"STEPUP"}`.
+
+| Action on `/plans/:id` | Body |
+|---|---|
+| `refresh` | none |
+| `topup` (SIP, XSIP) | `{topup_amount, start_date, end_date}` |
+| `cancel` | SIP/XSIP: `{reason_code: "01"-"13", remarks}` (remarks required for 13). Daily XSIP also `cancel_date`, at least 2 days ahead |
+| `pause` (SIP, XSIP) | `{pause: "Y"|"N", effective_date}` |
+| `amc-pause` (SIP) | `{modification_type: "PAUSE"|"UNPAUSE", installments, pause_from?}` |
+| `modify` | any of `{amount, units, folio_no, email, mobile}` |
+| `umrn` (SIP) | `{mandate_id}` |
+
+A cancellation shows `CANCEL_REQUESTED` until `refresh` finds it in NSE's cancellation report.
+
+### 5. Reports
+
+`GET /reports` lists the names. `GET /reports/:name?from_date=&to_date=` returns only the signed-in investor's rows, in NSE's own field names. Date ranges are limited to 6, 7 or 30 days depending on the report.
+
+## Statuses
+
+| Item | Values |
+|---|---|
+| Account | `UCC_SUBMITTING, UCC_UNKNOWN, UCC_FAILED, REGISTERED, ACTIVE` |
+| Order | `SUBMITTING, UNKNOWN, SUBMITTED, FAILED, CANCELLING, CANCELLED` |
+| Order payment | `PENDING, INITIATED, SUCCESS, FAILED, NOT_REQUIRED` |
+| Payment | `SUBMITTING, UNKNOWN, INITIATED, AWAITING_CONFIRMATION, SUCCESS, FAILED` |
+| Mandate | `SUBMITTING, UNKNOWN, REGISTERED, APPROVED, FAILED` |
+| Plan | `SUBMITTING, UNKNOWN, REGISTERED, PAUSED, CANCELLING, CANCEL_REQUESTED, CANCELLED, FAILED` |
+
+## Backend notes
+
+Layout under `v1/`: `routes` → `controllers` → `services` → `nse` (transport), `payloads`, `models` (SQL).
+
+- **Isolation:** the client code always comes from the signed-in user. Report rows that are not attributably theirs are dropped.
+- **No blind retries:** the row is saved before NSE is called. A lost answer becomes `UNKNOWN`.
+- **Data protection:** PAN, account numbers and the UCC form are AES-256-GCM encrypted. NSE request and response bodies are not logged.
+- **Payment callbacks:** NSE documents no signature. UPI success is confirmed with the status API. A net banking success is never marked paid from the callback; a reported failure frees the order for another attempt. The app's request logger records URLs, including the secret callback token, so restrict log access.
+- **Client IP:** set `TRUST_PROXY_HOPS` behind a proxy, or eLOG records the proxy's IP.
+
+### Known gaps
+
+- A net banking or NEFT/cheque payment is not automatically moved to `SUCCESS`; use the order status and allotment.
+- A payment stuck in `UNKNOWN` or `INITIATED` (for example, no callback arrives) keeps its orders locked. There is no admin release tool yet.
+- An order cancellation with a lost answer stays `CANCELLING`; a SIP top-up with a lost answer stays `UNKNOWN`. Check these with NSE.
+- There is no background job; statuses update when the app calls `refresh`.
+- A plan modification is only submitted. Stored amounts are not updated afterwards.
+- NAV and settlement calendar files can be downloaded (`schemes.download`) but are not parsed or stored.
+- Not built: non-individual onboarding (`FATCA_COMMON`, `FATCAIMG`), folio service requests (`NFT/*` and `NFTIMAGE`), member back-office reports, the 2FA, client authorization and AMC pause reports, and `CHANGE_API_SECRET` (an admin operation that should not be an app API).
+
+## UAT checklist
+
+Change a path with `NSE_PATH_OVERRIDES` (keys are in `v1/nse/endpoints.js`).
+
+- [ ] **Authentication.** The password matches `crypto-js` 4.1.1 output. If NSE rejects it, check credentials and IP first, then try `NSE_PBKDF2_DIGEST=sha256`.
+- [ ] **UCC path.** The spec uses `CLIENTCOMMON183`; NSE's May 2025 collection posts the same 178 fields to `CLIENTCOMMON`.
+- [ ] **Other paths that differ in the collection:** `eLOG` (`ELOG`), `SIPUMRN` (`/v2/fileupload/SIPUMRN`), `AOF_IMAGE_UPLODA_REPORT` (`AOF_IMAGE_UPLOAD_REPORT`).
+- [ ] **SWP amount key.** Sent as `installmenamount`, as in NSE's samples; the spec table says `installment_amount`.
+- [ ] **Step-up key.** Sent as `step_up_amount`, as in the spec table; the collection has `step_up_amout`.
+- [ ] **Scheme master headers.** The spec does not list them. Confirm the sync reads them and fills `purchase_allowed` and `redemption_allowed` (`COLUMNS` in `v1/services/schemeService.js`).
+- [ ] **Status words and report fields:** activation (`ucc_status = Active`), mandate `APPROVED`, modification success and failure, XSIP report registration number.
+- [ ] **Code masters:** tax status, occupation, state, nominee relationship (the spec's size limit and sample disagree), FATCA codes.
+- [ ] Run one full journey: register, activate, buy, pay by each enabled mode, allot, mandate, XSIP, cancel, redeem.

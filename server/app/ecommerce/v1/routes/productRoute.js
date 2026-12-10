@@ -2,11 +2,26 @@ const express = require("express");
 const router = express.Router();
 const ProductController = require("../controllers/productController");
 const optionalAuth = require("../../../common/middlewares/optionalAuth");
+const { sectionSlug } = require("../../../../utils/storeSections");
+router.get("/sections", require("../../../../controllers/storeSectionController").list);
+router.get("/sections/:slug/content", require("../../../../controllers/storeSectionController").resolvedContent);
+// Reject malformed filters before existing controllers turn errors into 500s.
+router.use((req, res, next) => {
+  if (req.query.section === undefined) return next();
+  if (!/^\/(all-products|by-brand|by-category\/[^/]+|by-subcategory\/[^/]+|search\/products|new-arrivals|categories-with-subcategories)\/?$/.test(req.path)) {
+    return res.status(400).json({ success: false, message: "Section filtering is not supported on this endpoint" });
+  }
+  try { sectionSlug(req.query.section); next(); }
+  catch (error) { res.status(400).json({ success: false, message: error.message }); }
+});
 /* ======================================================Product Listing============================================ */
 
 // Product Listing
 router.get("/all-products", optionalAuth, ProductController.getAllProducts);
 router.get("/by-brand", optionalAuth, ProductController.getProductsByBrand);
+
+// Products of a notification collection (?ids=12,34, max 50, requested order)
+router.get("/by-ids", optionalAuth, require("../controllers/campaignController").getProductsByIds);
 
 // get Products by Category
 router.get(

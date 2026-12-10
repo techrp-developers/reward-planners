@@ -3,17 +3,20 @@ import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import {
   FiBarChart2,
+  FiCalendar,
   FiChevronDown,
   FiChevronUp,
   FiFileText,
   FiGift,
   FiGrid,
+  FiHelpCircle,
   FiImage,
   FiKey,
   FiLogOut,
   FiPackage,
   FiShoppingCart,
   FiSliders,
+  FiStar,
   FiTag,
   FiUser,
   FiUsers,
@@ -80,6 +83,8 @@ export default function ManagerNavbar() {
     {
       title: "Sales",
       items: [
+        { label: "Corporate Gifting", to: routes.manager.corporateGifting, Icon: FiGift },
+        { label: "Celebration", to: routes.manager.celebration, Icon: FiCalendar },
         {
           label: "Orders",
           Icon: FiShoppingCart,
@@ -90,6 +95,7 @@ export default function ManagerNavbar() {
           ],
         },
         { label: "Flash sales", to: routes.manager.flashSales.list, Icon: FiZap, matches: ["/manager/flash-sales/"] },
+        { label: "Featured products", to: routes.manager.featuredProducts.list, Icon: FiStar, matches: ["/manager/featured-products/"] },
         {
           label: "Rewards",
           Icon: FiGift,
@@ -110,14 +116,17 @@ export default function ManagerNavbar() {
           children: [
             { label: "Product", to: routes.manager.content.product },
             { label: "Service", to: routes.manager.content.service },
+            { label: "Bus Booking", to: routes.manager.content.busBooking },
             { label: "Payment", to: routes.manager.content.payment },
             { label: "Mobile dashboard", to: routes.manager.content.mobileDashboard },
             { label: "Module icons", to: routes.manager.content.moduleIcons },
             { label: "App icons", to: routes.manager.content.appIcons },
+            { label: "Dynamic splash screens", to: routes.manager.content.splashscreens },
           ],
         },
         { label: "Posters", to: routes.manager.posters.list, Icon: FiImage, matches: ["/manager/posters/"] },
         { label: "BBPS logos", to: routes.manager.bbpsLogos, Icon: FiImage },
+        { label: "Daily quiz", to: routes.manager.quizSchedule, Icon: FiHelpCircle },
       ],
     },
     {

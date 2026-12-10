@@ -693,6 +693,7 @@ export default function ProductManagerList() {
           </button>
         </div>
 
+        <p className="mb-3 text-xs text-gray-500">Counts reflect the selected product tab and all current filters, across all pages. Vendor drafts are excluded.</p>
         <div className="grid grid-cols-1 gap-4 mb-8 sm:grid-cols-2 lg:grid-cols-5">
           <StatCard
             title="Total Products"
@@ -876,7 +877,7 @@ export default function ProductManagerList() {
                   <td className="px-4 py-4">
                     {product.rejection_reason ? (
                       <span
-                        className="block text-xs text-red-600 font-medium max-w-[140px] truncate"
+                        className="block min-w-[200px] max-w-[320px] whitespace-pre-wrap break-words text-xs font-medium leading-relaxed text-red-600"
                         title={product.rejection_reason}
                       >
                         {product.rejection_reason}

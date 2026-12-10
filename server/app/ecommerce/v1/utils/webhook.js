@@ -11,6 +11,7 @@ const { sendOpsAlert } = require("../../../../services/alertService");
 const { sendEcommerceOrderPlacedEmails } = require("../../../../services/mailBuilder/ecommerceOrderPlaced");
 const { runNonBlocking } = require("../../../../utils/nonBlocking");
 const { notifyNewEcommerceOrder } = require("../../../../services/whatsapp/adminNotificationService");
+const { notifyVendorsNewEcommerceOrder } = require("../../../../services/whatsapp/vendorOrderNotification");
 const { notifyUser } = require("../../../common/utils/notification");
 const RefundService = require("../controllers/paymentController");
 const {
@@ -90,18 +91,24 @@ async function loadBookingContext(orderId, vendorId) {
   const [items] = await db.query(
     `
     SELECT 
+      oi.order_item_id,
       oi.quantity,
       oi.price,
       oi.final_price,
       oi.reward_discount,
       p.product_name,
       p.hsn_sac_code,
-      v.sku
+      v.sku,
+      v.weight,
+      v.length,
+      v.breadth,
+      v.height
     FROM eorder_items oi
     JOIN eproducts p ON oi.product_id = p.product_id
     JOIN product_variants v ON oi.variant_id = v.variant_id
     WHERE oi.order_id = ?
       AND p.vendor_id = ?
+      AND oi.fulfillment_status <> 'cancelled'
     `,
     [orderId, vendorId],
   );
@@ -491,6 +498,10 @@ async function processShipmentsAfterPayment(orderId) {
           orderId,
           shipment.vendor_id,
         );
+
+        if (!bookingContext.items.length) {
+          throw new Error("No active items left to ship");
+        }
 
         // 4 Call booking API
         const bookingResponse = await courierService.bookShipment(
@@ -1011,6 +1022,11 @@ async function processEvent(req) {
         "order placed recipient emails",
       );
 
+      runNonBlocking(
+        () => notifyVendorsNewEcommerceOrder(order_id),
+        "vendor ecommerce order WhatsApp",
+      );
+
       console.log("Ecommerce payment success", {
         order_id,
         razorpay_order_id: payment.order_id,
@@ -1156,6 +1172,7 @@ async function processEvent(req) {
 }
 
 module.exports = {
+  loadBookingContext,
   processEvent,
   processShipmentsAfterPayment,
 };

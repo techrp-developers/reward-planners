@@ -107,19 +107,9 @@ class ServiceVariantModel {
       [serviceId],
     );
 
-    for (let v of variants) {
-      const [sections] = await db.execute(
-        `SELECT section_type, title, content
-       FROM service_variant_sections
-       WHERE variant_id = ?
-       ORDER BY sort_order`,
-        [v.id],
-      );
-
-      v.sections = sections.map((s) => ({
-        ...s,
-        content: JSON.parse(s.content || "{}"),
-      }));
+    const sectionsByVariant = await this.getSectionsByVariants(variants.map(v => v.id));
+    for (const v of variants) {
+      v.sections = sectionsByVariant.get(String(v.id)) || [];
     }
 
     return variants;
@@ -158,18 +148,30 @@ class ServiceVariantModel {
 
   // Get sections by variant Id
   async getSectionsByVariant(variantId) {
+    const sections = await this.getSectionsByVariants([variantId]);
+    return sections.get(String(variantId)) || [];
+  }
+
+  // Load all sections once for a service detail response.
+  async getSectionsByVariants(variantIds) {
+    const ids = [...new Set(variantIds)];
+    const sections = new Map();
+    if (!ids.length) return sections;
+
     const [rows] = await db.execute(
-      `SELECT section_type, title, content
+      `SELECT variant_id, section_type, title, content
      FROM service_variant_sections
-     WHERE variant_id = ?
-     ORDER BY sort_order`,
-      [variantId],
+     WHERE variant_id IN (${ids.map(() => "?").join(",")})
+     ORDER BY variant_id, sort_order`,
+      ids,
     );
 
-    return rows.map((r) => ({
-      ...r,
-      content: JSON.parse(r.content || "{}"),
-    }));
+    for (const { variant_id, ...row } of rows) {
+      const key = String(variant_id);
+      if (!sections.has(key)) sections.set(key, []);
+      sections.get(key).push({ ...row, content: JSON.parse(row.content || "{}") });
+    }
+    return sections;
   }
 
   // find variant by Id

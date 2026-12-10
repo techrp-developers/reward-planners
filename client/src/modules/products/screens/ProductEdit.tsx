@@ -1,3 +1,4 @@
+import ProductSectionPicker from "../components/ProductSectionPicker";
 import React, { useState, useEffect } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -165,6 +166,7 @@ export default function EditProductPage() {
 
   const [product, setProduct] = useState<ProductData>(initialProductData);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [sectionIds, setSectionIds] = useState<number[] | undefined>(undefined);
   const [categories, setCategories] = useState<Category[]>([]);
   const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
   const [subSubCategories, setSubSubCategories] = useState<SubSubCategory[]>(
@@ -775,7 +777,9 @@ export default function EditProductPage() {
       }
 
       /* ================= BUILD FORM DATA ================= */
+      if (sectionIds === undefined) throw new Error("Please wait for sections to load, or retry loading them.");
       const formData = new FormData();
+      formData.append("section_ids", JSON.stringify(sectionIds));
 
       if (product.categoryId) {
         formData.append("category_id", product.categoryId.toString());
@@ -1007,6 +1011,7 @@ export default function EditProductPage() {
         )}
 
         <form onSubmit={handleSubmit} className="space-y-8">
+          <ProductSectionPicker productId={productId} value={sectionIds} onChange={setSectionIds} disabled={isSubmitting} />
           {/* Category Selection */}
           <section>
             <SectionHeader

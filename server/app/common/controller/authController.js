@@ -30,11 +30,13 @@
     enqueueWhatsApp,
   } = require("../../../services/whatsapp/waEnqueueService");
 const { notifyUser } = require("../utils/notification");
+const { LOGOUT_PUSH_SCOPES, auditUnscopedLogout, logoutAllDevices, logoutDevice } = require("../utils/logoutScope");
 const { uploadToR2 } = require("../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../utils/r2delete");
 const { getPublicUrl } = require("../../../utils/publicUrl");
 const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
 const { completeEmployeeLogin } = require("../services/employeeLoginCompletion");
+const { issueLinkAuthorizationAfterOtp } = require("../services/sso/personalGoogleService");
 const { normalizeEmployeePhone } = require("../utils/employeePhone");
 
   function generateOTP() {
@@ -531,7 +533,8 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
 
         // Whitelisted dummy/test accounts verify with the fixed bypass code
         // and skip the real OTP lookup (no code was ever generated for them).
-        if (!isOtpBypass(identity.otpKey, otp)) {
+        const otpBypassed = isOtpBypass(identity.otpKey, otp);
+        if (!otpBypassed) {
           const attempt = await AuthModel.getOtpAttempts(identity.otpKey);
 
           if (attempt && attempt.attempt_count >= 5) {
@@ -702,6 +705,15 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
           }
         }
 
+        // Opt-in only (SSO_PERSONAL_GOOGLE_ENABLED and link_personal_google=true):
+        // a single-use token that lets this verified employee link a personal Gmail.
+        const personalGoogleLink = await issueLinkAuthorizationAfterOtp({
+          req,
+          userId: user.user_id,
+          employee,
+          otpBypassed,
+        });
+
         return res.json({
           success: true,
           message: user.created
@@ -718,6 +730,7 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
             awarded: firstLoginBonus,
             coins: firstLoginBonus ? FIRST_LOGIN_REWARD_COINS : 0,
           },
+          ...(personalGoogleLink ? { personalGoogleLink } : {}),
         });
       } catch (err) {
         try {
@@ -981,10 +994,18 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
         const userId = req.user?.user_id;
         const { fcm_token, device_platform } = req.body;
 
-        if (!fcm_token) {
+        if (!fcm_token || typeof fcm_token !== "string") {
           return res.status(400).json({
             success: false,
             message: "FCM token required",
+          });
+        }
+
+        // user_push_tokens.fcm_token is VARCHAR(512).
+        if (fcm_token.length > 512) {
+          return res.status(400).json({
+            success: false,
+            message: "FCM token is too long",
           });
         }
 
@@ -996,13 +1017,22 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
           });
         }
 
-        await AuthModel.updateFcmToken(userId, fcm_token, normalizedPlatform || null);
+        // Updated app builds report which Firebase project issued the token
+        // (from their own Firebase config). Only known project ids are
+        // stored; older builds send nothing and the project stays unknown.
+        const { knownProjectIds } = require("../../../config/firebase");
+        const reportedProject = typeof req.body.firebase_project_id === "string" ? req.body.firebase_project_id.trim() : "";
+        const firebaseProjectId = reportedProject && knownProjectIds().has(reportedProject) ? reportedProject : null;
+
+        await AuthModel.updateFcmToken(userId, fcm_token, normalizedPlatform || null, firebaseProjectId);
 
         return res.json({
           success: true,
           message: "FCM token updated",
+          firebase_project_id: firebaseProjectId,
         });
       } catch (err) {
+        console.error("Update FCM Token Error:", err.message);
         return res.status(500).json({
           success: false,
         });
@@ -1104,9 +1134,29 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
     ====================================================== */
     async logoutUser(req, res) {
       try {
-        const userId = req.user?.user_id;
-        await revokeCustomerSession(req, res);
-        if (userId) await AuthModel.clearFcmToken(userId);
+        const pushScope = req.body?.push_scope ?? null;
+        if (pushScope !== null && !LOGOUT_PUSH_SCOPES.includes(pushScope)) {
+          return res.status(400).json({
+            success: false,
+            code: "INVALID_PUSH_SCOPE",
+            message: `push_scope must be one of: ${LOGOUT_PUSH_SCOPES.join(", ")}.`,
+          });
+        }
+        if (pushScope === "device") return await logoutDevice(req, res);
+        if (pushScope === "all_devices") return await logoutAllDevices(req, res);
+
+        // No push_scope: the unchanged contract of every released app build
+        // (docs/logout-push-scope.md).
+        // The access token is often expired by the time someone logs out, so
+        // the refresh session also identifies the employee.
+        const sessionUserId = await revokeCustomerSession(req, res);
+        const userId = req.user?.user_id ?? sessionUserId;
+        const fcmToken = typeof req.body?.fcm_token === "string" && req.body.fcm_token.length <= 512 ? req.body.fcm_token : null;
+        if (userId) await AuthModel.clearFcmToken(userId, fcmToken);
+        // Neither token identified anyone: the device still proves it holds
+        // this (unguessable) FCM token, so it may at least stop its own pushes.
+        else if (fcmToken) await AuthModel.deactivateFcmTokenByValue(fcmToken);
+        await auditUnscopedLogout(req, userId, fcmToken);
 
         return res.json({
           success: true,
@@ -1785,7 +1835,7 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
               progress_percent: todaySummary?.progress_percent || 0,
             },
             thought: randomThought,
-            birthday_employees: birthdayData?.all || [],
+            birthday_employees: birthdayData?.today || [],
             today_birthdays: birthdayData?.today || [],
             upcoming_birthdays: birthdayData?.upcoming || [],
             today_birthday_count: birthdayData?.todayCount || 0,

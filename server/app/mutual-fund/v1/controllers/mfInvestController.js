@@ -1,0 +1,126 @@
+/**
+ * HTTP layer: reads the request, calls a service, formats the response.
+ * Responses use the project's usual { success, message, data } shape.
+ */
+const { MfError } = require("../utils/errors");
+
+/** Wraps a service call that returns plain data. */
+const handle = (fn, { status = 200, message = "OK" } = {}) => async (req, res, next) => {
+  try {
+    res.status(status).json({ success: true, message, data: await fn(req) });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Wraps an idempotent create (order, plan, mandate, payment).
+ *   201 accepted by NSE
+ *   200 repeat of an earlier request; nothing was sent again
+ *   202 NSE's answer is unknown; the app must refresh, not resubmit
+ */
+const handleCreate = (fn) => async (req, res, next) => {
+  try {
+    const result = await fn(req, req.get("Idempotency-Key"));
+    if (result.pending) {
+      return res.status(202).json({
+        success: true, pending: true,
+        message: "NSE has not confirmed this request yet. Check its status before trying again.",
+        data: result.data,
+      });
+    }
+    const failedBefore = result.replayed && result.data.status === "FAILED";
+    return res.status(result.replayed ? 200 : 201).json({
+      success: !failedBefore,
+      message: failedBefore ? result.data.remark || "This request failed earlier" : result.replayed ? "Already submitted" : "Submitted",
+      data: result.data,
+    });
+  } catch (error) {
+    return next(error);
+  }
+};
+
+/** Final handler for this router. Unexpected errors go to the app's handler. */
+function errorHandler(error, req, res, next) {
+  if (!(error instanceof MfError)) return next(error);
+  return res.status(error.status).json({
+    success: false,
+    code: error.code,
+    message: error.message,
+    ...(error.details ? { details: error.details } : {}),
+  });
+}
+
+function createController(services) {
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links } = services;
+  const uid = (req) => req.user.user_id;
+  const id = (req) => req.params.id;
+
+  return {
+    journey: handle((req) => onboarding.journey(uid(req))),
+    kycStatus: handle((req) => onboarding.kycStatus(req.body)),
+    kycRegister: handle((req) => onboarding.kycRegister(req.body)),
+    registerUcc: handle((req) => onboarding.registerUcc(uid(req), req.body), { status: 201, message: "Account registered" }),
+    reconcileUcc: handle((req) => onboarding.reconcileUcc(uid(req))),
+    submitFatca: handle((req) => onboarding.submitFatca(uid(req), req.body), { message: "FATCA submitted" }),
+    submitElog: handle((req) => onboarding.submitElog(uid(req), req.body, req.ip), { message: "Consent recorded" }),
+    uploadAof: handle((req) => onboarding.uploadAof(uid(req), req.body), { message: "Form uploaded" }),
+    uploadPoa: handle((req) => onboarding.uploadPoa(uid(req), req.body)),
+    refreshStatus: handle((req) => onboarding.refreshStatus(uid(req))),
+
+    listBanks: handle((req) => onboarding.listBanks(uid(req))),
+    addBank: handle((req) => onboarding.addBank(uid(req), req.body), { status: 201, message: "Bank account added" }),
+    removeBank: handle((req) => onboarding.removeBank(uid(req), id(req))),
+    uploadCheque: handle((req) => onboarding.uploadCancelledCheque(uid(req), id(req), req.body)),
+    bankElog: handle((req) => onboarding.bankElog(uid(req), id(req), req.body)),
+
+    link: handle((req) => links.link(uid(req), req.body)),
+
+    searchSchemes: handle((req) => schemes.search(req.query)),
+    syncSchemes: handle(() => schemes.sync(), { message: "Scheme master synced" }),
+
+    createMandate: handleCreate((req, key) => mandates.create(uid(req), key, req.body)),
+    listMandates: handle((req) => mandates.list(uid(req))),
+    refreshMandate: handle((req) => mandates.refresh(uid(req), id(req))),
+    uploadMandateImage: handle((req) => mandates.uploadImage(uid(req), id(req), req.body)),
+
+    purchase: handleCreate((req, key) => orders.purchase(uid(req), key, req.body)),
+    redeem: handleCreate((req, key) => orders.redeem(uid(req), key, req.body)),
+    switchUnits: handleCreate((req, key) => orders.switchUnits(uid(req), key, req.body)),
+    listOrders: handle((req) => orders.list(uid(req), req.query)),
+    getOrder: handle((req) => orders.get(uid(req), id(req))),
+    refreshOrder: handle((req) => orders.refresh(uid(req), id(req))),
+    cancelOrder: handle((req) => orders.cancel(uid(req), id(req), req.body), { message: "Order cancelled" }),
+    updateUtr: handle((req) => orders.updateUtr(uid(req), id(req), req.body)),
+
+    createPayment: handleCreate((req, key) => payments.create(uid(req), key, req.body)),
+    getPayment: handle((req) => payments.get(uid(req), id(req))),
+    paymentCallback: async (req, res, next) => {
+      try {
+        await payments.handleCallback(req.params.token, req.body);
+        res.json({ success: true });
+      } catch (error) {
+        next(error);
+      }
+    },
+
+    createSip: handleCreate((req, key) => plans.createSip(uid(req), key, req.body)),
+    createXsip: handleCreate((req, key) => plans.createXsip(uid(req), key, req.body)),
+    createStp: handleCreate((req, key) => plans.createStp(uid(req), key, req.body)),
+    createSwp: handleCreate((req, key) => plans.createSwp(uid(req), key, req.body)),
+    createTopup: handleCreate((req, key) => plans.createTopup(uid(req), key, id(req), req.body)),
+    listPlans: handle((req) => plans.list(uid(req))),
+    getPlan: handle((req) => plans.get(uid(req), id(req))),
+    refreshPlan: handle((req) => plans.refresh(uid(req), id(req))),
+    cancelPlan: handle((req) => plans.cancel(uid(req), id(req), req.body), { message: "Cancellation submitted" }),
+    pausePlan: handle((req) => plans.pause(uid(req), id(req), req.body)),
+    amcPausePlan: handle((req) => plans.amcPause(uid(req), id(req), req.body)),
+    modifyPlan: handle((req) => plans.modify(uid(req), id(req), req.body)),
+    mapUmrn: handle((req) => plans.mapUmrn(uid(req), id(req), req.body)),
+
+    listReports: handle(() => reports.names()),
+    runReport: handle((req) => reports.run(uid(req), req.params.name, req.query)),
+  };
+}
+
+module.exports = { createController, errorHandler };

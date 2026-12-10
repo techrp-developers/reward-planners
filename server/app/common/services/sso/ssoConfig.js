@@ -24,6 +24,11 @@ function getSsoEnv(env = process.env) {
         callbackUrl: apiBase ? `${apiBase}/v1/auth/sso/microsoft/callback` : "",
       },
     },
+    // Personal Gmail sign-in reuses the Google OAuth client but has its own
+    // callback, so it never shares state with the Workspace flow.
+    personalGoogle: {
+      callbackUrl: apiBase ? `${apiBase}/v1/auth/sso/personal-google/callback` : "",
+    },
   };
 }
 
@@ -33,4 +38,11 @@ function isProviderConfigured(provider, env = process.env) {
   return Boolean(p && p.clientId && p.clientSecret && config.apiBase && config.frontendUrl);
 }
 
-module.exports = { PROVIDERS, getSsoEnv, isProviderConfigured };
+// Off unless SSO_PERSONAL_GOOGLE_ENABLED is exactly "true" AND the Google
+// client is fully configured. Independent of company Workspace/Entra SSO.
+function isPersonalGoogleEnabled(env = process.env) {
+  if (String(env.SSO_PERSONAL_GOOGLE_ENABLED || "").trim().toLowerCase() !== "true") return false;
+  return isProviderConfigured("google", env);
+}
+
+module.exports = { PROVIDERS, getSsoEnv, isProviderConfigured, isPersonalGoogleEnabled };

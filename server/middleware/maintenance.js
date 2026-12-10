@@ -1,3 +1,4 @@
+const maintenanceStatus = require("../utils/maintenanceStatus");
 const db = require("../config/database");
 
 module.exports = async (req, res, next) => {
@@ -6,16 +7,17 @@ module.exports = async (req, res, next) => {
       SELECT
         maintenance_mode,
         drain_mode,
-        maintenance_start_at
+        maintenance_start_at,
+        maintenance_end_at
       FROM app_settings
       LIMIT 1
     `);
 
-    const settings = rows[0] || {
+    const settings = maintenanceStatus(rows[0] || {
       maintenance_mode: 0,
       drain_mode: 0,
       maintenance_start_at: null,
-    };
+    });
 
     // Make available to drainMode middleware
     req.appStatus = settings;
@@ -23,10 +25,8 @@ module.exports = async (req, res, next) => {
     // ==========================================
     // Dashboard/Admin Routes
     // ==========================================
-    if (
-      !req.originalUrl.startsWith("/v1") &&
-      !req.originalUrl.startsWith("/mps")
-    ) {
+    const path = req.originalUrl.split("?")[0].replace(/\/$/, "").toLowerCase();
+    if (!/^\/(v1|mps|api\/busbooking)(?:\/|$)/.test(path)) {
       return next();
     }
 
@@ -50,8 +50,9 @@ module.exports = async (req, res, next) => {
       "/v1/auth/reset-password",
     ];
 
-    const isExempt = exemptRoutes.some((route) =>
-      req.originalUrl.startsWith(route),
+
+    const isExempt = (req.method === "GET" && path === "/v1/settings/app-settings") || exemptRoutes.some((route) =>
+      path === route || path.startsWith(`${route}/`),
     );
 
     if (isExempt) {
@@ -70,10 +71,16 @@ module.exports = async (req, res, next) => {
     ];
 
     const isPaymentRoute = paymentRouteKeywords.some((keyword) =>
-      req.originalUrl.includes(keyword),
+      path.split("/").includes(keyword.slice(1)),
     );
 
-    if (isPaymentRoute) {
+    const isCompletionRoute =
+      (req.method === "POST" && /^\/v1\/mf\/callbacks\/payment\/[^/]+$/.test(path)) ||
+      (req.method === "POST" && /^\/api\/busbooking\/(book|booking-details|cancellation-status)$/.test(path)) ||
+      (req.method === "GET" && /^\/v1\/mf\/(orders|payments|plans)\/[^/]+$/.test(path)) ||
+      (req.method === "POST" && /^\/v1\/mf\/(orders|plans|mandates)\/[^/]+\/refresh$/.test(path));
+
+    if (isPaymentRoute || isCompletionRoute) {
       return next();
     }
 

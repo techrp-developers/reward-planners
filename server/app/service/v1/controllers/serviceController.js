@@ -403,6 +403,7 @@ class ServiceController {
 
         if (hasVariants) {
           const offers = await getBestServiceOffers(variants.map((v) => v.id));
+          const sectionsByVariant = await ServiceVariantModel.getSectionsByVariants(variants.map(v => v.id));
           for (let v of variants) {
             const offer = offers.get(Number(v.id));
             v.regular_price = Number(v.price);
@@ -412,9 +413,7 @@ class ServiceController {
             v.rewards = serviceOfferRewards(v.price, v, Boolean(offer));
             if (offer) v.can_redeem_reward = 0;
 
-            const sections = await ServiceVariantModel.getSectionsByVariant(
-              v.id,
-            );
+            const sections = sectionsByVariant.get(String(v.id)) || [];
 
             const formatted = formatVariantSections(sections);
 
@@ -484,6 +483,7 @@ class ServiceController {
 
       const variants = await ServiceVariantModel.getVariantsByService(id);
       const offers = await getBestServiceOffers(variants.map((v) => v.id));
+      const sectionsByVariant = await ServiceVariantModel.getSectionsByVariants(variants.map(v => v.id));
 
       for (let v of variants) {
         const offer = offers.get(Number(v.id));
@@ -494,7 +494,7 @@ class ServiceController {
         if (offerPrice !== null) v.price = offerPrice;
         v.rewards = serviceOfferRewards(v.price, v, offerPrice !== null);
         if (offerPrice !== null) v.can_redeem_reward = 0;
-        const sections = await ServiceVariantModel.getSectionsByVariant(v.id);
+        const sections = sectionsByVariant.get(String(v.id)) || [];
 
         const formatted = formatVariantSections(sections);
 
