@@ -4,6 +4,23 @@ const { sendServiceInvoiceEmail } = require("../../../../services/mailBuilder/se
 const db = require("../../../../config/database");
 const fs = require("fs");
 const path = require("path");
+const { bookingSchemaReady } = require("./serviceBookingSchema");
+const { requirementsForParent, statusAfterPayment } = require("./serviceOrderRequirements");
+const { slotMode, settleItemsWithoutDocuments } = require("./serviceDocumentSlots");
+const { latePaymentGate } = require("./paymentClosure");
+
+async function statusForPaidParent(conn, parentOrderId) {
+  if (!(await bookingSchemaReady(conn))) return "documents_pending";
+  const [[counts]] = await conn.query(
+    `SELECT COUNT(*) AS orders, COUNT(bd.id) AS snapshots
+     FROM service_orders so LEFT JOIN service_order_booking_details bd ON bd.service_order_id = so.id
+     WHERE so.parent_order_id = ?`,
+    [parentOrderId],
+  );
+  if (!Number(counts.orders) || Number(counts.snapshots) !== Number(counts.orders)) return "documents_pending";
+  const { documents } = await requirementsForParent(conn, parentOrderId);
+  return statusAfterPayment(documents);
+}
 
 async function finalizePaidServiceOrder({
   conn,
@@ -12,19 +29,43 @@ async function finalizePaidServiceOrder({
   razorpayOrderId,
   rawResponse,
 }) {
+  // A payment for an order that was closed (expired or cancelled) is never dropped silently:
+  // an expired order is reopened with its coins re-reserved, otherwise it is kept for review.
+  const late = await latePaymentGate(conn, parentOrderId, { paymentId });
+  if (late && !late.proceed) {
+    if (razorpayOrderId) await conn.execute(
+      "UPDATE razorpay_orders SET razorpay_payment_id = ?, status = 'success', raw_response = ? WHERE razorpay_order_id = ?",
+      [paymentId, JSON.stringify(rawResponse), razorpayOrderId],
+    );
+    return 0;
+  }
   await consumeServiceCoins(conn, parentOrderId);
+  // Orders placed with the booking snapshot go straight to payment_done when nothing
+  // mandatory is required; every other order keeps the existing documents_pending step.
+  const nextStatus = await statusForPaidParent(conn, parentOrderId);
   const [orderUpdate] = await conn.execute(
     `UPDATE service_orders
-     SET status = 'documents_pending',
+     SET status = ?,
          payment_id = ?,
          payment_status = 'paid'
      WHERE parent_order_id = ?
        AND status = 'pending_payment'
        AND COALESCE(payment_status, 'pending') <> 'paid'`,
-    [paymentId, parentOrderId],
+    [nextStatus, paymentId, parentOrderId],
   );
+  // Multi-applicant orders: items whose own requirements have nothing mandatory need no upload.
+  if (orderUpdate.affectedRows && nextStatus === "documents_pending" && await slotMode(conn, parentOrderId)) {
+    await settleItemsWithoutDocuments(conn, parentOrderId);
+  }
+  if (orderUpdate.affectedRows && await bookingSchemaReady(conn)) {
+    await conn.execute(
+      "INSERT INTO service_order_events (parent_order_id,event_type,actor_type,metadata) VALUES (?,'payment_verified','system',?)",
+      [parentOrderId, JSON.stringify({ status: nextStatus })],
+    );
+  }
 
-  await conn.execute(
+  // Zero-payable settlement has no Razorpay order.
+  if (razorpayOrderId) await conn.execute(
     `UPDATE razorpay_orders
      SET razorpay_payment_id = ?,
          status = 'success',

@@ -3,8 +3,6 @@ const ServiceBundleModel = require("../models/serviceBundleModel");
 const ServiceFormModel = require("../models/serviceFormModel");
 const fs = require("fs");
 const path = require("path");
-const { UPLOAD_BASE } = require("../../../../config/path");
-const sharp = require("sharp");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
 const {
@@ -43,7 +41,8 @@ function formatBundleSections(sections) {
         break;
 
       case "trust_stats":
-        formatted.trust_stats = s.content;
+        // Legacy free-text statistics are unverified: only approved service_trust_claims are shown
+        // (GET /service/details). Bundles return an empty list so the section stays hidden.
         break;
 
       case "paragraph":

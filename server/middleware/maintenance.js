@@ -44,6 +44,7 @@ module.exports = async (req, res, next) => {
       // Authentication
       "/v1/auth/login",
       "/v1/auth/sso/",
+      "/api/crm/v1/auth/sso/",
       "/v1/auth/refresh",
       "/v1/auth/forgot-password",
       "/v1/auth/verify-forgot-password-otp",

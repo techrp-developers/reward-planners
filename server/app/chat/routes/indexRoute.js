@@ -36,7 +36,6 @@ router.post(
   },
   controller.uploadDocument,
 );
-router.get("/conversations/:id/audio/:owner/:asset", controller.playVoice);
 router.get("/conversations", controller.list);
 router.post("/conversations", controller.create);
 router.get("/conversations/:id/messages", controller.messages);

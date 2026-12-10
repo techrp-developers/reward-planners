@@ -190,13 +190,18 @@ function createOrderService({ repo, nse, vault, config, mandates, schemes }) {
     // so an UNKNOWN order stays UNKNOWN instead of being marked failed.
     if (row) {
       const nseOrderId = String(row.order_id);
+      const nseStatus = String(row.order_status || "").trim();
+      // A cancellation whose answer was lost is settled by NSE's own order status.
+      const settled = order.status === "CANCELLING" && /cancel/i.test(nseStatus) ? "CANCELLED" : order.status;
       await repo.update("orders", { id: order.id }, {
-        status: ["SUBMITTING", "UNKNOWN"].includes(order.status) ? "SUBMITTED" : order.status,
+        status: ["SUBMITTING", "UNKNOWN"].includes(order.status) ? "SUBMITTED" : settled,
         nse_order_id: nseOrderId,
         nse_order_status: String(row.order_status || "").trim().slice(0, 30) || null,
         remark: String(row.order_remark || "").trim().slice(0, 255) || null,
       });
-      await refreshAllotment(investor, { ...order, nse_order_id: nseOrderId }, created);
+      const current = { ...order, nse_order_id: nseOrderId };
+      if (order.order_type === "PURCHASE" && order.payment_status !== "SUCCESS") await refreshPayment(investor, current, created);
+      await refreshAllotment(investor, current, created);
     }
     return publicOrder(await repo.findOne("orders", { id: order.id }));
   }
@@ -204,13 +209,16 @@ function createOrderService({ repo, nse, vault, config, mandates, schemes }) {
   async function refreshAllotment(investor, order, created) {
     const reportName = order.order_type === "REDEMPTION" ? "redemptions" : "allotments";
     const response = await nse.post(reportName, {
-      order_ids: order.nse_order_id, from_date: dash(created), to_date: dash(addDays(created, 29)),
+      order_ids: order.order_type === "SWITCH" && order.nse_si_order_id ? order.nse_si_order_id : order.nse_order_id,
+      from_date: dash(created), to_date: dash(addDays(created, 29)),
       order_type: "ALL", sub_order_type: "ALL", client_code: investor.client_code, transaction_type: "",
       order_status: "", settlement_type: "", member_unique_ids: "",
       ...(reportName === "allotments" ? { date_type: "ORD_DATE" } : {}),
     });
+    // A switch is allotted on its switch-in order.
+    const allotId = order.order_type === "SWITCH" && order.nse_si_order_id ? order.nse_si_order_id : order.nse_order_id;
     const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code)
-      .find((item) => String(item.orderno) === order.nse_order_id);
+      .find((item) => String(item.orderno) === allotId);
     if (!row) return;
     const number = (value) => (String(value ?? "").trim() !== "" && Number.isFinite(Number(value)) ? String(value).trim() : null);
     await repo.update("orders", { id: order.id }, {
@@ -218,6 +226,39 @@ function createOrderService({ repo, nse, vault, config, mandates, schemes }) {
       allotted_units: number(row.allottedqty),
       allotted_amount: number(row.allotmentamt ?? row.allottedamt),
     });
+    if (order.order_type === "PURCHASE" && Number(row.allottedqty) > 0) await markPaid(order);
+  }
+
+  /** Marks a purchase paid, and its payment too once every order in it is paid. */
+  async function markPaid(order) {
+    await repo.update("orders", { id: order.id, payment_status: ["PENDING", "INITIATED", "FAILED"] }, { payment_status: "SUCCESS" });
+    for (const payment of await repo.findMany("payments", { user_id: order.user_id })) {
+      if (["SUCCESS", "FAILED"].includes(payment.status)) continue;
+      const ids = JSON.parse(payment.order_ids);
+      if (!ids.includes(order.id)) continue;
+      const orders = await Promise.all(ids.map((id) => repo.findOne("orders", { id })));
+      if (orders.every((item) => item?.payment_status === "SUCCESS")) {
+        await repo.update("payments", { id: payment.id }, { status: "SUCCESS" });
+      }
+    }
+  }
+
+  /** NSE's order lifecycle report carries the payment result for every payment mode. */
+  async function refreshPayment(investor, order, created) {
+    let response;
+    try {
+      response = await nse.post("orderLifecycle", {
+        from_date: dash(created), to_date: dash(addDays(created, 6)), client_code: investor.client_code,
+        Product_type: "PUR", product_id: order.nse_order_id,
+      });
+    } catch (error) {
+      // Secondary source: the order status itself must still be saved.
+      if (error instanceof NseError) return;
+      throw error;
+    }
+    const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code)
+      .find((item) => String(item.product_id) === order.nse_order_id);
+    if (String(row?.payment_status || "").trim().toUpperCase() === "SUCCESS") await markPaid(order);
   }
 
   async function cancel(userId, id, body) {

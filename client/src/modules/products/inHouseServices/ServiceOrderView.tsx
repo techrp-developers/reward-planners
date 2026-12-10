@@ -1,4 +1,5 @@
 import ServiceStatusSelect from "./ServiceStatusSelect";
+import ServiceOrderBookingPanel, { type BookingView } from "./ServiceOrderBookingPanel";
 import OfferTag, { type OrderOffer } from "../components/OfferTag";
 import React, { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -68,6 +69,17 @@ interface ServiceOrderDetails {
   bundles: Bundle[];
   documents: OrderDocument[];
   total_amount: number;
+  pricing_breakdown?: OrderPricingLine[];
+  booking?: BookingView;
+}
+
+/** Order-time snapshot of a GST-priced line (amounts are decimal strings). */
+interface OrderPricingLine {
+  id: number; service_name: string; variant_code: string | null; hsn_sac: string | null; pricing_version: number | null;
+  professional_fee: string; promo_discount: string; reward_redemption_amount: string; taxable_amount: string;
+  gst_rate: string; gst_amount: string; cgst_amount: string | null; sgst_amount: string | null; igst_amount: string | null;
+  govt_fee_type: string; govt_fee_amount: string | null; follow_up_fee_type: string; follow_up_fee_amount: string | null;
+  final_payable_amount: string; reward_gain_amount: string | null; has_additional_fees: number;
 }
 
 interface ApiResponse {
@@ -112,6 +124,7 @@ const getParentStatus = (items: ServiceItem[], bundles: Bundle[]) => {
   if (statuses.some((status) => status === "in_progress")) return "in_progress";
   if (statuses.some((status) => status === "documents_uploaded")) return "documents_uploaded";
   if (statuses.some((status) => status === "documents_pending")) return "documents_pending";
+  if (statuses.some((status) => status === "payment_done")) return "payment_done";
   return "pending_payment";
 };
 
@@ -475,6 +488,9 @@ const ServiceOrderView: React.FC = () => {
         )}
       </div>
 
+      {/* BOOKING DETAILS, VERIFICATION, ASSIGNMENT, TIMELINE */}
+      <ServiceOrderBookingPanel parentOrderId={data.parent_order_id} booking={data.booking} onChanged={() => void fetchOrder()} />
+
       {/* SERVICE ITEMS */}
       <div className="mb-5 rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
         <h3 className="text-sm font-bold text-gray-400 uppercase tracking-widest mb-5">
@@ -548,7 +564,7 @@ const ServiceOrderView: React.FC = () => {
                       <span className={getStatusBadge(item.status)}>
                         {item.status.replaceAll("_", " ")}
                       </span>
-                      <ServiceStatusSelect value={item.status} options={user?.role === 'service_manager' ? item.status === 'documents_uploaded' ? ['in_progress'] : item.status === 'in_progress' ? ['completed'] : [] : STATUS_OPTIONS}
+                      <ServiceStatusSelect value={item.status} options={user?.role === 'service_manager' ? ['documents_uploaded', 'payment_done'].includes(item.status) ? ['in_progress'] : item.status === 'in_progress' ? ['completed'] : [] : STATUS_OPTIONS}
                         busy={updatingStatus} disabled={item.status === "completed" || item.status === "cancelled"}
                         label={`Change status for ${item.service_name}`}
                         onChange={status => void updateServiceStatus(item.id, status)} />
@@ -600,6 +616,36 @@ const ServiceOrderView: React.FC = () => {
               </div>
             </div>
           ))}
+        </div>
+      )}
+
+      {/* ORDER-TIME GST BREAKDOWN (Service Master snapshot) */}
+      {!!data.pricing_breakdown?.length && (
+        <div className="rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
+          <h3 className="text-lg font-semibold text-gray-800">Order-time price breakdown</h3>
+          <p className="mb-4 text-xs text-gray-500">Captured at checkout. Later catalogue price changes do not affect these figures, invoices or refunds.</p>
+          <div className="overflow-x-auto">
+            <table className="min-w-full text-sm">
+              <thead><tr className="text-left text-xs uppercase text-gray-500">
+                <th className="py-2 pr-4">Service</th><th className="py-2 pr-4">Fee excl. GST</th><th className="py-2 pr-4">Discounts</th>
+                <th className="py-2 pr-4">Taxable</th><th className="py-2 pr-4">GST</th><th className="py-2 pr-4">Govt / follow-up</th><th className="py-2 pr-4">Paid</th><th className="py-2">Reward</th>
+              </tr></thead>
+              <tbody>{data.pricing_breakdown.map(line => (
+                <tr key={line.id} className="border-t border-gray-100 align-top">
+                  <td className="py-2 pr-4"><div className="font-medium">{line.service_name}</div><div className="text-xs text-gray-500">{line.variant_code} · HSN/SAC {line.hsn_sac || '—'} · v{line.pricing_version}</div></td>
+                  <td className="py-2 pr-4">{formatCurrency(Number(line.professional_fee))}</td>
+                  <td className="py-2 pr-4">{Number(line.promo_discount) > 0 && <div>Offer −{formatCurrency(Number(line.promo_discount))}</div>}{Number(line.reward_redemption_amount) > 0 && <div>Coins −{formatCurrency(Number(line.reward_redemption_amount))}</div>}{!(Number(line.promo_discount) > 0) && !(Number(line.reward_redemption_amount) > 0) && '—'}</td>
+                  <td className="py-2 pr-4">{formatCurrency(Number(line.taxable_amount))}</td>
+                  <td className="py-2 pr-4">{formatCurrency(Number(line.gst_amount))} <span className="text-xs text-gray-500">@ {Number(line.gst_rate)}%</span>
+                    {line.cgst_amount !== null && Number(line.igst_amount) === 0 && <div className="text-xs text-gray-500">CGST {formatCurrency(Number(line.cgst_amount))} · SGST {formatCurrency(Number(line.sgst_amount))}</div>}
+                    {Number(line.igst_amount) > 0 && <div className="text-xs text-gray-500">IGST {formatCurrency(Number(line.igst_amount))}</div>}</td>
+                  <td className="py-2 pr-4">{line.govt_fee_type === 'fixed' ? formatCurrency(Number(line.govt_fee_amount)) : line.govt_fee_type === 'none' ? '—' : 'At actual'} / {line.follow_up_fee_type === 'fixed' ? formatCurrency(Number(line.follow_up_fee_amount)) : line.follow_up_fee_type === 'none' ? '—' : 'At actual'}
+                    {Number(line.has_additional_fees) === 1 && <div className="text-xs text-amber-700">Additional fees not collected at checkout</div>}</td>
+                  <td className="py-2 pr-4 font-semibold">{formatCurrency(Number(line.final_payable_amount))}</td>
+                  <td className="py-2">{formatCurrency(Number(line.reward_gain_amount))}</td>
+                </tr>))}</tbody>
+            </table>
+          </div>
         </div>
       )}
 

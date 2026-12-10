@@ -372,3 +372,100 @@ test("scheme master sync stores schemes and blocks ones NSE disallows", async ()
     assert.equal((await call("POST", "/orders/purchase", { body: { scheme_code: "OPEN-GR", amount: "1000" } })).status, 201);
   });
 });
+
+test("a net banking purchase is marked paid from NSE's order lifecycle report", async () => {
+  await withApp(async (app) => {
+    const { call, nse } = app;
+    await activate(app);
+    const order = (await call("POST", "/orders/purchase", { body: purchaseBody })).body.data;
+    const bankId = (await call("GET", "/banks")).body.data[0].id;
+    const payment = (await call("POST", "/payments", { body: { payment_mode: "NETBANKING", order_ids: [order.id], bank_id: bankId } })).body.data;
+    nse.on("orderStatus", nse.report([{ client_code: "RP00000001", order_id: order.order_id, order_status: "VALID" }]));
+
+    nse.on("orderLifecycle", nse.report([{ client_code: "RP00000001", product_id: order.order_id, payment_status: " " }]));
+    assert.equal((await call("POST", `/orders/${order.id}/refresh`)).body.data.payment_status, "INITIATED");
+
+    nse.on("orderLifecycle", nse.report([{ client_code: "RP00000001", product_id: order.order_id, payment_status: "SUCCESS" }]));
+    assert.equal((await call("POST", `/orders/${order.id}/refresh`)).body.data.payment_status, "SUCCESS");
+    assert.equal((await call("GET", `/payments/${payment.id}`)).body.data.status, "SUCCESS");
+  });
+});
+
+test("settle job moves pending payments forward without the app calling refresh", async () => {
+  await withApp(async (app) => {
+    const { call, nse, services } = app;
+    await activate(app);
+    const order = (await call("POST", "/orders/purchase", { body: purchaseBody })).body.data;
+    const bankId = (await call("GET", "/banks")).body.data[0].id;
+    await call("POST", "/payments", { body: { payment_mode: "NETBANKING", order_ids: [order.id], bank_id: bankId } });
+    nse.on("orderStatus", nse.report([{ client_code: "RP00000001", order_id: order.order_id, order_status: "VALID" }]));
+    nse.on("orderLifecycle", nse.report([{ client_code: "RP00000001", product_id: order.order_id, payment_status: "SUCCESS" }]));
+
+    const summary = await services.settle.run();
+    assert.equal(summary.errors, 0);
+    assert.equal((await call("GET", `/orders/${order.id}`)).body.data.payment_status, "SUCCESS");
+  });
+});
+
+test("an admin can release a stuck payment only after confirming no money was taken", async () => {
+  await withApp(async (app) => {
+    const { call, services } = app;
+    await activate(app);
+    const order = (await call("POST", "/orders/purchase", { body: purchaseBody })).body.data;
+    const bankId = (await call("GET", "/banks")).body.data[0].id;
+    const payment = (await call("POST", "/payments", { body: { payment_mode: "NETBANKING", order_ids: [order.id], bank_id: bankId } })).body.data;
+
+    await assert.rejects(() => services.payments.release(payment.id, {}), /confirm_not_paid/);
+    const released = await services.payments.release(payment.id, { confirm_not_paid: true, note: "checked bank" });
+    assert.equal(released.status, "FAILED");
+    assert.equal((await call("GET", `/orders/${order.id}`)).body.data.payment_status, "FAILED");
+    await assert.rejects(() => services.payments.release(payment.id, { confirm_not_paid: true }), /final result/);
+    // The order can be paid again.
+    const retry = await call("POST", "/payments", { body: { payment_mode: "NETBANKING", order_ids: [order.id], bank_id: bankId } });
+    assert.equal(retry.status, 201);
+  });
+});
+
+test("a registrar rejection of the consent document is surfaced", async () => {
+  await withApp(async (app) => {
+    const { call, nse } = app;
+    await activate(app, 1, { paperless_flag: "Z" });
+    await call("POST", "/onboarding/consent", { body: { consent: true } });
+    const before = (await call("GET", "/journey")).body.data.account.consent_status;
+    assert.equal(before, "SUBMITTED");
+    nse.on("elogReport", nse.report([{ client_code: "RP00000001", cams_status: "Rejected", cams_reason: "Image unclear", kfin_status: " " }]));
+    await call("POST", "/onboarding/refresh");
+    assert.equal((await call("GET", "/journey")).body.data.account.consent_status, "PENDING");
+    assert.match((await call("GET", "/journey")).body.data.account.status_remark, /Image unclear/);
+  });
+});
+
+test("a lost top-up answer is settled from NSE's top-up report", async () => {
+  await withApp(async (app) => {
+    const { call, nse } = app;
+    await activate(app);
+    const bankId = (await call("GET", "/banks")).body.data[0].id;
+    const mandate = (await call("POST", "/mandates", { body: { bank_id: bankId, mandate_type: "E", amount: "50000", start_date: addDays(todayIso(), 1), end_date: addDays(todayIso(), 400) } })).body.data;
+    nse.on("mandateStatus", nse.report([{ client_code: "RP00000001", mandateId: mandate.mandate_id, memberMandateId: "x", status: "APPROVED", umrnNo: "U1" }]));
+    await call("POST", `/mandates/${mandate.id}/refresh`);
+    const sip = (await call("POST", "/plans/sip", { body: { scheme_code: "AXBDGP-GR", amc_code: "AXIS", amount: "1000", frequency: "MONTHLY", start_date: addDays(todayIso(), 2), installments: 24 } })).body.data;
+
+    nse.on("sipTopup", lost);
+    const topup = await call("POST", `/plans/${sip.id}/topup`, { body: { topup_amount: "500", start_date: addDays(todayIso(), 30), end_date: addDays(todayIso(), 400) } });
+    assert.equal(topup.status, 202);
+    nse.on("sipTopupReport", nse.report([{ client_code: "RP00000001", principle_sip_reg_no: sip.registration_no, top_up_amount: "500", top_up_status: "ACTIVE" }]));
+    const settled = (await call("POST", `/plans/${topup.body.data.id}/refresh`)).body.data;
+    assert.equal(settled.status, "REGISTERED");
+  });
+});
+
+test("a plan's stored amount follows NSE's report after a modification", async () => {
+  await withApp(async (app) => {
+    const { call, nse } = app;
+    await activate(app);
+    const sip = (await call("POST", "/plans/sip", { body: { scheme_code: "AXBDGP-GR", amc_code: "AXIS", amount: "1000", frequency: "MONTHLY", start_date: addDays(todayIso(), 2), installments: 24 } })).body.data;
+    nse.on("sipRegReport", nse.report([{ client_code: "RP00000001", sip_reg_number: sip.registration_no, status: "ACTIVE", installments_amount: "2500" }]));
+    const refreshed = (await call("POST", `/plans/${sip.id}/refresh`)).body.data;
+    assert.equal(refreshed.amount, "2500");
+  });
+});

@@ -19,6 +19,9 @@ for (const method of ['activateAccount', 'resendActivationOTP']) {
               findByCompanyUserId: async () => null,
               deleteOTPByEmail: async () => {}, storeActivationOTP: async () => {},
             };
+            if (name.endsWith('/employeePhone')) return {
+              normalizeEmployeePhone: value => String(value).replace(/\D/g, '').slice(-10),
+            };
             if (name.endsWith('/sendOtp')) return { sendOtpMail: async () => {
               await Promise.resolve(); attempted = true;
               if (!accepted) throw new Error('Mail unavailable');

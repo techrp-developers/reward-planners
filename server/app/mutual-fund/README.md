@@ -11,6 +11,7 @@ Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article
 3. Run `npm run migrate:mf`.
 4. Ask NSE to whitelist the server's outbound IP and enable the APIs for your API user.
 5. Run `npm run mf:sync-schemes`, then schedule it daily. It is not scheduled automatically.
+6. Schedule `npm run mf:settle` every 10-15 minutes. It asks NSE about every pending account, order, mandate, plan and UPI payment, so statuses move without the app calling `refresh`.
 
 Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (local MySQL only; uses a temporary database and drops it).
 
@@ -146,11 +147,12 @@ Layout under `v1/`: `routes` → `controllers` → `services` → `nse` (transpo
 
 ### Known gaps
 
-- A net banking or NEFT/cheque payment is not automatically moved to `SUCCESS`; use the order status and allotment.
-- A payment stuck in `UNKNOWN` or `INITIATED` (for example, no callback arrives) keeps its orders locked. There is no admin release tool yet.
-- An order cancellation with a lost answer stays `CANCELLING`; a SIP top-up with a lost answer stays `UNKNOWN`. Check these with NSE.
-- There is no background job; statuses update when the app calls `refresh`.
-- A plan modification is only submitted. Stored amounts are not updated afterwards.
+- A net banking, mandate, NEFT or cheque payment becomes `SUCCESS` when NSE's order lifecycle report says so (or units are allotted), which happens on `refresh` or `mf:settle`.
+- A payment stuck in `UNKNOWN` or `INITIATED` can be released by an admin with `POST /v1/mf/admin/payments/:id/release` `{confirm_not_paid: true, note}`. Check with NSE and the bank first: releasing lets the orders be paid again.
+- A lost SIP/XSIP top-up answer is settled from NSE's top-up report on `refresh` or `mf:settle`, matching on the parent plan and top-up amount.
+- A plan modification is submitted, and the stored amount or units change when `refresh` / `mf:settle` finds them changed in NSE's registration report (it may first need investor authorisation).
+- NSE's bank API supports only `ADD` and `DEL`, so the default bank cannot be changed after registration.
+- A consent document is only checked for a registrar rejection (eLOG / AOF upload report). A rejection resets consent to `PENDING` with the reason in `status_remark`; acceptance is not recorded.
 - NAV and settlement calendar files can be downloaded (`schemes.download`) but are not parsed or stored.
 - Not built: non-individual onboarding (`FATCA_COMMON`, `FATCAIMG`), folio service requests (`NFT/*` and `NFTIMAGE`), member back-office reports, the 2FA, client authorization and AMC pause reports, and `CHANGE_API_SECRET` (an admin operation that should not be an app API).
 

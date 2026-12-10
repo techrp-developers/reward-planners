@@ -46,7 +46,8 @@ async function evaluateDeliveryPolicy(payload, { now = new Date(), excludeNotifi
   const userId = payload.userId ?? payload.user_id;
   const preferences = await model.getPreferences(userId);
   const counted = category === "announcement" ? ["announcement"] : PROMOTIONAL_CATEGORIES;
-  const needsCount = category === "announcement" || (preferences && !preferences.missing);
+  // Opt-out model: an employee with no preference row is eligible, so is capped too.
+  const needsCount = category === "announcement" || Boolean(preferences);
   const sentToday = needsCount
     ? await model.countCategoryToday(userId, counted, { sinceUtc: startOfDayUtc(now, EMPLOYEE_TIMEZONE), excludeNotificationId })
     : 0;

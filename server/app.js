@@ -218,6 +218,7 @@ app.use("/v1", ecommerceRoute);
 require('./routes/mountServiceRoutes')(app, serviceRoute);
 app.use("/v1", stepCounterRoute);
 app.use("/v1", commonRoute);
+app.use("/api/crm/v1/auth/sso", require("./app/common/routes/ssoRoute"));
 app.use("/v1", bbpsRoute);
 app.use("/v1", gamesRoute);
 app.use("/v1/chat", chatRoute);

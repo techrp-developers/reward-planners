@@ -1,6 +1,4 @@
 const db = require("../../../../config/database");
-const fs = require("fs");
-const path = require("path");
 
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
 function getPublicUrl(path) {

@@ -20,8 +20,50 @@ const {
   getBestServiceOffers,
   serviceOfferRewards,
 } = require("../utils/serviceOffers");
-const { UPLOAD_BASE } = require("../../../../config/path");
-const sharp = require("sharp");
+const homeCache = require("../utils/serviceHomeCache");
+// Reversible switch for the Home Screen Management layout. On by default; set
+// SERVICE_HOME_DYNAMIC_LAYOUT=false (and restart) to return the legacy response only.
+const dynamicHomeLayoutEnabled = () => !/^(false|0|off|no)$/i.test(String(process.env.SERVICE_HOME_DYNAMIC_LAYOUT ?? "").trim());
+const { resolveLayout } = require("../utils/serviceHomeResolver");
+
+/** Last published Home Screen Management layout, resolved for customers (null until installed/seeded). */
+async function publishedHomeLayout() {
+  const [[table]] = await db.query("SELECT COUNT(*) AS n FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='service_home_layout_versions'");
+  if (!Number(table.n)) return null;
+  const [[row]] = await db.query("SELECT id, version_no, UNIX_TIMESTAMP(published_at) AS published_epoch, snapshot FROM service_home_layout_versions WHERE state='published' ORDER BY id DESC LIMIT 1");
+  if (!row) return null;
+  const { sections } = await resolveLayout(JSON.parse(row.snapshot), { conn: db });
+  return { schema_version: 1, version: Number(row.version_no), published_at: new Date(Number(row.published_epoch) * 1000).toISOString(), sections };
+}
+
+/**
+ * Next moment the home response can change on its own: the earliest future start or end of
+ * a campaign, a service CMS entry, a banner or a scheduled home section/item. The cache
+ * entry expires then, so scheduled content appears and expires on time.
+ */
+async function nextScheduleBoundary() {
+  const parts = [
+    "SELECT start_at AS t FROM campaigns WHERE start_at > NOW()", "SELECT end_at FROM campaigns WHERE end_at > NOW()",
+    "SELECT start_at FROM content_zone_entries WHERE module='service' AND start_at > NOW()", "SELECT end_at FROM content_zone_entries WHERE module='service' AND end_at > NOW()",
+  ];
+  const [[managed]] = await db.query("SELECT COUNT(*) AS n FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND COLUMN_NAME='start_at' AND TABLE_NAME IN ('service_banners','service_home_sections','service_home_section_items')");
+  if (Number(managed.n) === 3) for (const table of ["service_banners", "service_home_sections", "service_home_section_items"]) parts.push(`SELECT start_at FROM ${table} WHERE start_at > NOW()`, `SELECT end_at FROM ${table} WHERE end_at > NOW()`);
+  const [[row]] = await db.query(`SELECT UNIX_TIMESTAMP(MIN(t)) AS next_epoch FROM (${parts.join(" UNION ALL ")}) boundaries`);
+  return row?.next_epoch ? new Date(Number(row.next_epoch) * 1000 + 1000) : null;
+}
+
+/** Full eligible item list for a section's See All (same resolution, no max_items cap). */
+async function publishedSectionItems(sectionKey) {
+  const [[row]] = await db.query("SELECT snapshot FROM service_home_layout_versions WHERE state='published' ORDER BY id DESC LIMIT 1");
+  if (!row) return null;
+  const snapshot = JSON.parse(row.snapshot);
+  const section = snapshot.sections.find((item) => item.section_key === sectionKey);
+  if (!section) return null;
+  const { SECTIONS } = require("../utils/serviceHomeRegistry");
+  const { sections } = await resolveLayout({ sections: [{ ...section, max_items: SECTIONS[sectionKey]?.max_items }] }, { conn: db });
+  // Switched off, outside its schedule or empty: same as the home response (omitted).
+  return sections[0] || null;
+}
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
 
@@ -63,7 +105,7 @@ function formatVariantSections(sections) {
         break;
 
       case "trust_stats":
-        formatted.trust_stats = s.content;
+        // Unverified legacy statistics are never shown; enrichServiceDetail sets approved claims.
         break;
 
       case "paragraph":
@@ -78,17 +120,15 @@ function formatVariantSections(sections) {
   return formatted;
 }
 
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
-
 function positiveInt(value, fallback, max = 100) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed) || parsed < 1) return fallback;
   return Math.min(parsed, max);
 }
+
+// Standardised customer pricing and detail enrichment (see docs/service-module-api-integration.md).
+const { attachCatalogPricing } = require("../utils/catalogPricing");
+const { enrichServiceDetail } = require("../utils/serviceDetailEnrichment");
 
 class ServiceController {
   // Find all services
@@ -107,6 +147,8 @@ class ServiceController {
         offset,
       });
       await attachServiceOffers(services);
+      // services.price is a stale display column: replaced by the engine's starting price.
+      await attachCatalogPricing(services, { variantKey: "__no_variant", serviceKey: "id", correctServicePrice: true });
 
       res.json({
         success: true,
@@ -332,7 +374,7 @@ class ServiceController {
     try {
       const { id } = req.params;
 
-      const service = await ServiceModel.findById(id);
+      const service = await ServiceModel.findLiveById(id);
 
       if (!service) {
         return res.status(404).json({
@@ -440,6 +482,8 @@ class ServiceController {
           service.id,
         );
 
+        const extra = await enrichServiceDetail({ service, variants: hasVariants ? variants : [], serviceSections });
+
         return res.json({
           success: true,
           type: "direct",
@@ -449,7 +493,10 @@ class ServiceController {
             variants: hasVariants ? variants : [],
             documents,
             enquiry_fields: enquiryFields,
-            service_sections: serviceSections,
+            service_sections: extra.service_sections,
+            support: extra.support,
+            trust_stats: extra.trust_stats,
+            wallet_capabilities: extra.wallet_capabilities,
           },
         });
       }
@@ -457,6 +504,8 @@ class ServiceController {
       // ================= NORMAL FLOW =================
       const services = await ServiceModel.findByCategoryId(categoryId);
       await attachServiceOffers(services);
+      // Starting price from eligible published variants (never the stale services.price).
+      await attachCatalogPricing(services, { variantKey: "__no_variant", serviceKey: "id", correctServicePrice: true });
 
       return res.json({
         success: true,
@@ -475,11 +524,40 @@ class ServiceController {
   }
 
   // Get all the service details in one api call
+  /**
+   * GET /service/support-config?service_id=&category_id=
+   * Approved, active support contact resolved service -> category -> default (null when none
+   * is approved), approved trust statistics, and the wallet capabilities. No online status.
+   */
+  async getSupportConfig(req, res) {
+    try {
+      const serviceId = Number(req.query.service_id) > 0 ? Number(req.query.service_id) : null;
+      const categoryId = Number(req.query.category_id) > 0 ? Number(req.query.category_id) : null;
+      const { createSupportTrustModel } = require("../models/serviceSupportTrustModel");
+      const { walletCapability } = require("../utils/serviceReadinessSchema");
+      const { publicWallet } = require("../utils/serviceDetailEnrichment");
+      const db = require("../../../../config/database");
+      const model = createSupportTrustModel(db);
+      const [support, trust, wallet] = await Promise.all([
+        model.effectiveSupport(db, { serviceId, categoryId }),
+        model.approvedClaims(db, { serviceId, categoryId }),
+        walletCapability(db),
+      ]);
+      return res.json({ success: true, data: { contract: "service_support_config.v1", support, trust_stats: trust, show_trust_section: trust.length > 0, wallet_capabilities: publicWallet(wallet) } });
+    } catch (err) {
+      console.error("[getSupportConfig]", err.code || err.message);
+      return res.status(500).json({ success: false, message: "Unable to load support details." });
+    }
+  }
+
   async getServiceDetails(req, res) {
     try {
       const { id } = req.params;
 
-      const service = await ServiceModel.findById(id);
+      const service = await ServiceModel.findLiveById(id);
+      if (!service) {
+        return res.status(404).json({ success: false, message: "Service not found" });
+      }
 
       const variants = await ServiceVariantModel.getVariantsByService(id);
       const offers = await getBestServiceOffers(variants.map((v) => v.id));
@@ -516,6 +594,8 @@ class ServiceController {
 
       const serviceSections = await ServiceSectionModel.findByServiceId(id);
 
+      const extra = await enrichServiceDetail({ service, variants, serviceSections });
+
       res.json({
         success: true,
         data: {
@@ -523,7 +603,10 @@ class ServiceController {
           variants,
           documents,
           enquiry_fields: enquiryFields,
-          service_sections: serviceSections, // includes FAQ
+          service_sections: extra.service_sections, // includes FAQ (duplicates removed)
+          support: extra.support,
+          trust_stats: extra.trust_stats,
+          wallet_capabilities: extra.wallet_capabilities,
         },
       });
     } catch (err) {
@@ -903,21 +986,43 @@ class ServiceController {
   // advertisement pov
   async getHomeSections(req, res) {
     try {
-      const sections = await ServiceModel.getHomeSections();
-      await attachServiceOffers(
-        sections.flatMap((section) => section.items || []),
-        "service_id",
-      );
-
-      res.json({
-        success: true,
-        data: sections,
+      // `data` is the legacy shape read by installed apps (by section_key). `layout` is the
+      // ordered, published Home Screen Management configuration for newer app versions.
+      const body = await homeCache.getOrBuild(async () => {
+        const sections = await ServiceModel.getHomeSections();
+        await attachServiceOffers(
+          sections.flatMap((section) => section.items || []),
+          "service_id",
+        );
+        await attachCatalogPricing(sections.flatMap((section) => section.items || []), { variantKey: "variant_id", serviceKey: "service_id" });
+        return { data: sections, layout: dynamicHomeLayoutEnabled() ? await publishedHomeLayout() : undefined, expires_at: await nextScheduleBoundary() };
       });
+
+      res.set("Cache-Control", "public, max-age=60");
+      // Kill switch: SERVICE_HOME_DYNAMIC_LAYOUT=false returns exactly the legacy response.
+      res.json(dynamicHomeLayoutEnabled()
+        ? { success: true, data: body.data, layout: body.layout ?? null }
+        : { success: true, data: body.data });
     } catch (err) {
       res.status(500).json({
         success: false,
         message: err.message,
       });
+    }
+  }
+
+  // See All for a home section (e.g. Quick Picks): every eligible item, published data only.
+  async getHomeSectionItems(req, res) {
+    try {
+      if (!dynamicHomeLayoutEnabled()) return res.status(404).json({ success: false, message: "Section not found." });
+      const key = String(req.params.sectionKey || "");
+      if (!/^[a-z_]{3,40}$/.test(key)) return res.status(400).json({ success: false, message: "Invalid section." });
+      const section = await publishedSectionItems(key);
+      if (!section) return res.status(404).json({ success: false, message: "Section not found." });
+      res.set("Cache-Control", "public, max-age=60");
+      res.json({ success: true, data: section });
+    } catch (err) {
+      res.status(500).json({ success: false, message: err.message });
     }
   }
 
@@ -934,6 +1039,7 @@ class ServiceController {
 
       const services = await ServiceModel.getRelatedServices(serviceId);
       await attachServiceOffers(services, "service_id");
+      await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
       res.json({
         success: true,
@@ -1226,6 +1332,7 @@ class ServiceController {
 
       const services = await ServiceModel.getTopPicks(limit);
       await attachServiceOffers(services, "service_id");
+      await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
       res.json({
         success: true,
@@ -1255,6 +1362,7 @@ class ServiceController {
 
       const services = await ServiceModel.getValueAddedServices(serviceId);
       await attachServiceOffers(services, "service_id");
+      await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
       res.json({
         success: true,

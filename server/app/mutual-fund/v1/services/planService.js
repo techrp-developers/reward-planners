@@ -49,6 +49,21 @@ const SHAPES = {
     bank_id: int({ required: true }), first_order_today: YES_NO, remarks: str({ max: 100 }),
   },
 };
+/** NSE's top-up reports, keyed by the parent plan type. */
+const TOPUP_REPORTS = {
+  SIP: { endpoint: "sipTopupReport", parentParam: "parent_sip_reg_id" },
+  XSIP: { endpoint: "xsipTopupReport", parentParam: "parent_xsip_reg_id" },
+};
+const positive = (...values) => {
+  const found = values.find((value) => Number.isFinite(Number(value)) && Number(String(value ?? "").trim() || 0) > 0);
+  return found === undefined ? null : String(found).trim();
+};
+/** The amount and units NSE currently holds for a plan, from its registration report row. */
+const currentValues = (planType, row) => (planType === "STP"
+  ? { amount: positive(row.transfer_amount), units: positive(row.transfer_units) }
+  : planType === "SWP"
+    ? { amount: positive(row.withdrawl_amount, row.withdrawal_amount), units: positive(row.withdrawal_units, row.withdrawl_units, row.installment_units) }
+    : { amount: positive(row.installments_amount, row.installment_amount), units: null });
 const PREFIX = { SIP: "SI", XSIP: "XS", STP: "ST", SWP: "SW", SIP_TOPUP: "TU" };
 
 /** Per plan type: cancellation endpoint, NSE's key name, report endpoints and report fields. */
@@ -279,6 +294,7 @@ function createPlanService({ repo, nse, vault, config, mandates, schemes }) {
   async function refresh(userId, id) {
     const investor = await access.requireRegistered(repo, userId);
     const plan = await access.owned(repo, "plans", userId, id, "Plan");
+    if (plan.plan_type === "SIP_TOPUP") return refreshTopup(investor, plan);
     const type = TYPES[plan.plan_type];
     if (!type || ["FAILED", "CANCELLED"].includes(plan.status)) return publicPlan(plan);
 
@@ -295,9 +311,34 @@ function createPlanService({ repo, nse, vault, config, mandates, schemes }) {
         status: ["SUBMITTING", "UNKNOWN"].includes(plan.status) ? "REGISTERED" : plan.status,
         nse_reg_no: found.regNo || plan.nse_reg_no,
         nse_status: String(found.row.status || "").trim().slice(0, 30) || null,
+        // Picks up an accepted modification: NSE's report shows what it now holds.
+        ...Object.fromEntries(Object.entries(currentValues(plan.plan_type, found.row)).filter(([, value]) => value)),
       });
     }
     return get(userId, id);
+  }
+
+  /** Settles a top-up whose answer was lost, using NSE's top-up report for the parent plan. */
+  async function refreshTopup(investor, plan) {
+    if (!["SUBMITTING", "UNKNOWN"].includes(plan.status)) return publicPlan(plan);
+    const parent = plan.parent_plan_id ? await repo.findOne("plans", { id: plan.parent_plan_id, user_id: plan.user_id }) : null;
+    const report = parent && TOPUP_REPORTS[parent.plan_type];
+    if (!report || !parent.nse_reg_no) return publicPlan(plan);
+
+    const today = todayIso();
+    const response = await nse.post(report.endpoint, {
+      [report.parentParam]: parent.nse_reg_no, client_code: "", from_date: dash(addDays(today, -30)), to_date: dash(today),
+    });
+    const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code).find((item) =>
+      String(item.principle_sip_reg_no || "") === parent.nse_reg_no
+      && Number(item.top_up_amount) === Number(plan.amount)
+      && !/cxl|cancel/i.test(String(item.top_up_status || "")));
+    if (row) {
+      await repo.update("plans", { id: plan.id }, {
+        status: "REGISTERED", nse_status: String(row.top_up_status || "").trim().slice(0, 30) || null, remark: null,
+      });
+    }
+    return get(plan.user_id, plan.id);
   }
 
   /* ---------------- Changes ---------------- */

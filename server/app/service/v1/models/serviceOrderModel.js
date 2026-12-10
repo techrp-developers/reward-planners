@@ -69,6 +69,13 @@ function mapServiceCancelEvent(event) {
   return eventMap[event] || event;
 }
 
+const SNAPSHOT_COLUMNS = [
+  "pricing_mode", "pricing_version", "service_code", "variant_code", "professional_fee", "effective_professional_fee",
+  "promo_discount", "reward_redemption_amount", "taxable_amount", "gst_rate", "gst_amount", "cgst_amount", "sgst_amount",
+  "igst_amount", "govt_fee_type", "govt_fee_amount", "follow_up_fee_type", "follow_up_fee_amount", "hsn_sac",
+  "final_payable_amount", "reward_gain_amount", "has_additional_fees", "pricing_snapshot",
+];
+
 class ServiceOrderModel {
   // create order
   async create(data, conn = db) {
@@ -103,11 +110,25 @@ class ServiceOrderModel {
       insertId,
     ]);
 
+    // Immutable order-time pricing snapshot (Service Master). Only whitelisted
+    // columns from checkoutPricing.orderSnapshot() are written.
+    const snapshot = data.pricing_snapshot_columns;
+    if (snapshot) {
+      const keys = Object.keys(snapshot).filter((key) => SNAPSHOT_COLUMNS.includes(key));
+      if (keys.length) {
+        await conn.execute(
+          `UPDATE service_orders SET ${keys.map((key) => `${key} = ?`).join(", ")} WHERE id = ?`,
+          [...keys.map((key) => snapshot[key] ?? null), insertId],
+        );
+      }
+    }
+
     return {
       id: insertId,
       order_ref: ref,
       reward_coins_earned: Number(data.reward_coins_earned || 0),
       reward_coins_used: Number(data.reward_coins_used || 0),
+      ...(snapshot ? { pricing: { final_payable_amount: snapshot.final_payable_amount ?? null, gst_amount: snapshot.gst_amount ?? null, pricing_mode: snapshot.pricing_mode } } : {}),
     };
   }
 
@@ -1001,6 +1022,7 @@ class ServiceOrderModel {
   async processRefund(data) {
     const run=createServiceRefundRunner({db,
       gateway:{fetch:id=>razorpay.refunds.fetch(id),create:async(paymentId,payload)=>{
+        require('../../../../utils/razorpayModeGuard').assertRazorpayMoneyMovementAllowed('payments.refund');
         const response=await axios.post('https://api.razorpay.com/v1/payments/'+paymentId+'/refund',payload,
           {auth:{username:process.env.RAZOR_API_KEY,password:process.env.RAZOR_SECRET_KEY},timeout:15000});
         return response.data;

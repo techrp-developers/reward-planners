@@ -1,12 +1,11 @@
 const express = require("express");
 const router = express.Router();
 const authController = require("../controller/authController");
-const ssoController = require("../controller/ssoController");
-const personalGoogleController = require("../controller/personalGoogleController");
 const auth = require("../middlewares/auth");
 const optionalAuth = require("../middlewares/optionalAuth");
 const upload = require("../../../middleware/mediaUpload/serviceCategoryUpload");
 const { authLimiter } = require("../middlewares/rateLimiter");
+const ssoRoutes = require("./ssoRoute");
 
 /*============================================Profile=================================================*/
 // Activate account
@@ -42,19 +41,8 @@ router.post("/set-password", authLimiter, authController.setPassword);
 //Login user
 router.post("/login", authLimiter, authController.loginUser);
 
-// Company SSO (Google Workspace / Microsoft Entra ID) for employees.
-router.post("/sso/discover", authLimiter, ssoController.discover);
-router.get("/sso/start", authLimiter, ssoController.start);
-router.get("/sso/:provider(google|microsoft)/callback", authLimiter, ssoController.callback);
-router.post("/sso/exchange", authLimiter, ssoController.exchange);
-
-// Personal Gmail sign-in for already-linked employees (off unless
-// SSO_PERSONAL_GOOGLE_ENABLED=true; every route answers 404 while off).
-router.get("/sso/personal-google/config", personalGoogleController.config);
-router.post("/sso/personal-google/link/start", authLimiter, personalGoogleController.linkStart);
-router.get("/sso/personal-google/start", authLimiter, personalGoogleController.start);
-router.get("/sso/personal-google/callback", authLimiter, personalGoogleController.callback);
-router.post("/sso/personal-google/exchange", authLimiter, personalGoogleController.exchange);
+// Shared by the customer API and the public CRM-prefixed OAuth callbacks.
+router.use("/sso", ssoRoutes);
 
 // refresh(not updated)
 router.post("/refresh", authLimiter, authController.refreshAccessToken);

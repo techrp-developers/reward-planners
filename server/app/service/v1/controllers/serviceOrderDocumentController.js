@@ -1,6 +1,4 @@
 const ServiceOrderDocumentModel = require("../models/serviceOrderDocumentModel");
-const fs = require("fs");
-const path = require("path");
 const db = require("../../../../config/database");
 
 class ServiceOrderDocumentController {

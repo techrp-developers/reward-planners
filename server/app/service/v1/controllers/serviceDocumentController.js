@@ -1,13 +1,12 @@
 const db = require("../../../../config/database");
-const fs = require("fs");
-const path = require("path");
 const ServiceDocumentModel = require("../models/serviceDocumentModel");
-const { UPLOAD_BASE } = require("../../../../config/path");
+const { assertNoDirectDocumentWrites } = require("../models/serviceDocumentVersionModel");
 
 class ServiceDocumentController {
   // Add a Document
   async addDocument(req, res) {
     try {
+      await assertNoDirectDocumentWrites(db);
       const { service_id, document_name, is_mandatory } = req.body;
 
       if (!service_id || !document_name) {
@@ -29,6 +28,7 @@ class ServiceDocumentController {
         data: { id },
       });
     } catch (err) {
+      if (err.code === "DOCUMENT_PUBLICATION_REQUIRED") return res.status(409).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({ success: false, message: err.message });
     }
   }
@@ -45,6 +45,7 @@ class ServiceDocumentController {
         data: docs,
       });
     } catch (err) {
+      if (err.code === "DOCUMENT_PUBLICATION_REQUIRED") return res.status(409).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({ success: false, message: err.message });
     }
   }
@@ -52,6 +53,7 @@ class ServiceDocumentController {
   //   delete a Document
   async deleteDocument(req, res) {
     try {
+      await assertNoDirectDocumentWrites(db);
       const { id } = req.params;
 
       await ServiceDocumentModel.delete(id);
@@ -61,6 +63,7 @@ class ServiceDocumentController {
         message: "Document removed",
       });
     } catch (err) {
+      if (err.code === "DOCUMENT_PUBLICATION_REQUIRED") return res.status(409).json({ success: false, code: err.code, message: err.message });
       res.status(500).json({ success: false, message: err.message });
     }
   }

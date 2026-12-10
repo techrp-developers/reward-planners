@@ -23,7 +23,7 @@ test('MySQL summaries and catalogue queries isolate unclassified/partner rows an
     eusers:'user_id INT,name VARCHAR(100)',
   };
   // Never use a pool: all operations must stay in the same temporary-table session.
-  const db={execute:(...args)=>conn.execute(...args),getConnection:async()=>({execute:(...args)=>conn.execute(...args),beginTransaction:()=>conn.beginTransaction(),commit:()=>conn.commit(),rollback:()=>conn.rollback(),release:()=>{}})};
+  const db={execute:(...args)=>conn.execute(...args),query:(...args)=>conn.query(...args),getConnection:async()=>({execute:(...args)=>conn.execute(...args),beginTransaction:()=>conn.beginTransaction(),commit:()=>conn.commit(),rollback:()=>conn.rollback(),release:()=>{}})};
   try{
     for(const [table,columns]of Object.entries(tables))await conn.query(`CREATE TEMPORARY TABLE ${table} (${columns}) ENGINE=InnoDB`);
     await conn.query("INSERT INTO eusers VALUES (35,'Test Manager')");
@@ -52,11 +52,18 @@ test('MySQL summaries and catalogue queries isolate unclassified/partner rows an
     const empty=await model.summary({from:'2000-01-01',to:'2000-01-02'});
     assert.equal(Number(empty.metrics.revenue),0);
     const requirement={document_name:'Identity proof',document_key:'identity_proof',is_mandatory:1,is_expirable:0,reason:'Initial fulfilment requirements'};
-    await assert.rejects(model.saveDocument(1,null,requirement,35),error=>error.status===409,'Active order requirements must not change');
     await conn.query("INSERT INTO services (id,category_id,name,service_scope,price,estimated_days,status) VALUES (4,1,'New internal','in_house',500,7,1)");
-    await model.saveDocument(4,null,requirement,35);
-    assert.equal((await model.documents(4)).rows[0].document_name,'Identity proof');
-    await assert.rejects(model.saveDocument(4,null,requirement,35),error=>error.status===409,'Duplicate document keys must be rejected');
+    // information_schema reflects the real database: once the document workflow migration is
+    // applied, every direct write is refused and changes go through draft/approval/publish.
+    if(await require('../utils/serviceReadinessSchema').readinessSchemaReady(db)){
+      await assert.rejects(model.saveDocument(1,null,requirement,35),error=>error.status===409&&error.code==='DOCUMENT_PUBLICATION_REQUIRED','Direct writes must use the publication workflow');
+      await assert.rejects(model.saveDocument(4,null,requirement,35),error=>error.code==='DOCUMENT_PUBLICATION_REQUIRED','Direct writes must use the publication workflow');
+    }else{
+      await assert.rejects(model.saveDocument(1,null,requirement,35),error=>error.status===409,'Active order requirements must not change');
+      await model.saveDocument(4,null,requirement,35);
+      assert.equal((await model.documents(4)).rows[0].document_name,'Identity proof');
+      await assert.rejects(model.saveDocument(4,null,requirement,35),error=>error.status===409,'Duplicate document keys must be rejected');
+    }
     await assert.rejects(model.documents(2),error=>error.status===404,'Partner requirements must be inaccessible');
     const category=await model.save('categories',null,{name:'New category',description:'Test description',status:1,sort_order:2,reason:'Create category'},35);
     const service=await model.save('services',null,{category_id:category.id,name:'New service',description:'Service description',price:'250.15',status:1,estimated_days:3,reason:'Create service'},35);

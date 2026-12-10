@@ -1,0 +1,28 @@
+import { useCallback, useEffect, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
+import { RefreshCw } from 'lucide-react';
+import { api } from '../../../../common/api/api';
+import { dateLabel, inr, workspaceError, type PageData } from '../shared/workspaceApi';
+import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination } from '../shared/WorkspaceUI';
+import { masterApi } from './masterApi';
+
+type Pricing = Record<string, string | number | null> | null;
+interface HistoryRow { id: number; service_id: number; service_name: string; variant_id: number | null; variant_title: string | null; variant_code: string | null; pricing_version: number; source: string; change_reason: string; actor_name: string | null; created_at: string; old_pricing: Pricing; new_pricing: Pricing; }
+const keys = ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'];
+const show = (key: string, value: unknown) => value == null || value === '' ? '—' : ['price', 'govt_fee', 'follow_up_fee'].includes(key) ? inr(String(value)) : String(value);
+
+export default function PricingHistoryPage() {
+  const [params] = useSearchParams();
+  const [data, setData] = useState<PageData<HistoryRow>>({ rows: [], total: 0, page: 1, limit: 20 }), [page, setPage] = useState(1), [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const serviceId = params.get('service_id') || undefined;
+  const load = useCallback(async () => { setLoading(true); setError(''); try { setData((await api.get(`${masterApi}/pricing-history`, { params: { page, service_id: serviceId } })).data.data); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [page, serviceId]);
+  useEffect(() => { void load(); }, [load]);
+  return <div className="sm-workspace"><PageHeader eyebrow="In-House Services" title="Pricing history" description="Every price, GST, fee and reward change with its version, reason and author. Orders keep their own order-time snapshot."><Link className="sm-btn" to="/service/master">Service Master</Link><button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} />Refresh</button></PageHeader>
+    <section className="sm-panel">{error ? <ErrorState message={error} retry={() => void load()} /> : loading ? <LoadingState /> : <><div className="sm-table-wrap"><table className="sm-table">
+      <thead><tr><th>When</th><th>Service / variant</th><th>Version</th><th>Source</th><th>Changes</th><th>Reason</th><th>By</th></tr></thead>
+      <tbody>{data.rows.map(row => {
+        const changes = keys.filter(key => row.new_pricing && key in row.new_pricing && String(row.old_pricing?.[key] ?? '') !== String(row.new_pricing[key] ?? ''));
+        return <tr key={row.id}><td>{dateLabel(row.created_at)}</td><td><Link to={`/service/master/${row.service_id}`}><strong>{row.service_name}</strong></Link><small>{row.variant_code || ''} {row.variant_title || 'Service level'}</small></td><td>v{row.pricing_version}</td><td>{row.source}</td>
+          <td>{changes.length ? changes.map(key => <small key={key}>{key}: {show(key, row.old_pricing?.[key])} → {show(key, row.new_pricing?.[key])}</small>) : <small>{row.old_pricing ? 'No pricing field changed' : 'Created'}</small>}</td><td>{row.change_reason}</td><td>{row.actor_name || '—'}</td></tr>;
+      })}</tbody></table>{!data.rows.length && <EmptyState title="No pricing changes recorded" />}</div><Pagination page={page} total={data.total} limit={20} onChange={setPage} /></>}</section></div>;
+}

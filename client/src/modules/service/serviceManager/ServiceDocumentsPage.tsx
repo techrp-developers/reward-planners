@@ -1,19 +1,25 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { Pencil, Plus } from 'lucide-react';
 import { api } from '../../../common/api/api';
 import { workspaceApi, workspaceError } from './shared/workspaceApi';
-import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader } from './shared/WorkspaceUI';
-interface Requirement { id: number; document_name: string; document_key: string; is_mandatory: number; is_expirable: number; }
+import { EmptyState, ErrorState, LoadingState, PageHeader } from './shared/WorkspaceUI';
+interface Requirement { id: number; document_name: string; document_key: string; is_mandatory: number; is_expirable: number; requirement_type?: string; is_active?: number; }
+/**
+ * Read-only overview. Document requirements are edited in Service Master > Documents
+ * (draft, preview, approval, publish); direct edits are refused by the server.
+ */
 export default function ServiceDocumentsPage() {
   const { serviceId } = useParams();
-  const [data,setData]=useState<{service:{name:string};rows:Requirement[]}|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[editor,setEditor]=useState<{row:Requirement|null}|null>(null);
-  const load=useCallback(async()=>{setLoading(true);setError('');try{const response=await api.get(`${workspaceApi}/services/${serviceId}/documents`);setData(response.data.data);}catch(err){setError(workspaceError(err));}finally{setLoading(false);}},[serviceId]);
-  useEffect(()=>{void load();},[load]);
-  return <div className="sm-workspace"><PageHeader eyebrow="In-House Services" title="Document requirements" description={data?.service.name||'Configure documents needed to fulfil this service.'}><Link to="/service/catalog/services" className="sm-btn">Back to services</Link><button className="sm-btn sm-primary" disabled={!data} onClick={()=>setEditor({row:null})}><Plus size={15}/>Add requirement</button></PageHeader><div className="sm-notice">Requirement changes are locked while a service has active orders. Document keys remain stable and historical uploads are retained.</div><section className="sm-panel">{error?<ErrorState message={error} retry={()=>void load()}/>:loading?<LoadingState/>:<div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Document</th><th>Key</th><th>Required</th><th>Expiry tracked</th><th>Action</th></tr></thead><tbody>{data?.rows.map(row=><tr key={row.id}><td>{row.document_name}</td><td>{row.document_key}</td><td>{Number(row.is_mandatory)?'Yes':'No'}</td><td>{Number(row.is_expirable)?'Yes':'No'}</td><td><button className="sm-btn" onClick={()=>setEditor({row})}><Pencil size={14}/>Edit</button></td></tr>)}</tbody></table>{!data?.rows.length&&<EmptyState title="No document requirements"/>}</div>}</section>{editor&&<DocumentEditor serviceId={serviceId!} row={editor.row} onClose={()=>setEditor(null)} onSaved={()=>{setEditor(null);void load();}}/>}</div>;
-}
-function DocumentEditor({serviceId,row,onClose,onSaved}:{serviceId:string;row:Requirement|null;onClose:()=>void;onSaved:()=>void}){
-  const [dirty,setDirty]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState('');
-  const save=async(event:FormEvent<HTMLFormElement>)=>{event.preventDefault();setSaving(true);setError('');const body=Object.fromEntries(new FormData(event.currentTarget));try{if(row)await api.patch(`${workspaceApi}/services/${serviceId}/documents/${row.id}`,body);else await api.post(`${workspaceApi}/services/${serviceId}/documents`,body);onSaved();}catch(err){setError(workspaceError(err));}finally{setSaving(false);}};
-  return <Drawer title={row?'Edit document requirement':'Add document requirement'} onClose={onClose} dirty={dirty&&!saving}><form className="sm-form" onChange={()=>setDirty(true)} onSubmit={event=>void save(event)}><label>Document name<input autoFocus name="document_name" required maxLength={255} defaultValue={row?.document_name}/></label><label>Stable key<input name="document_key" required maxLength={100} pattern="[a-z][a-z0-9_]*" readOnly={!!row} defaultValue={row?.document_key} placeholder="identity_proof"/></label><label>Mandatory<select name="is_mandatory" defaultValue={row?.is_mandatory??1}><option value="1">Yes</option><option value="0">No</option></select></label><label>Track expiry<select name="is_expirable" defaultValue={row?.is_expirable??0}><option value="0">No</option><option value="1">Yes</option></select></label><label>Change reason<textarea name="reason" required maxLength={500}/></label>{error&&<ErrorState message={error}/>}<footer><button className="sm-btn sm-primary" disabled={saving}>{saving?'Saving…':'Save requirement'}</button></footer></form></Drawer>;
+  const [data, setData] = useState<{ service: { name: string }; rows: Requirement[] } | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const load = useCallback(async () => { setLoading(true); setError(''); try { const response = await api.get(`${workspaceApi}/services/${serviceId}/documents`); setData(response.data.data); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [serviceId]);
+  useEffect(() => { void load(); }, [load]);
+  const rows = (data?.rows || []).filter(row => row.is_active === undefined || Number(row.is_active) === 1);
+  return <div className="sm-workspace">
+    <PageHeader eyebrow="In-House Services" title="Document requirements" description={data?.service.name || 'Documents needed to fulfil this service.'}>
+      <Link to="/service/catalog/services" className="sm-btn">Back to services</Link>
+      <Link to={`/service/master/${serviceId}`} className="sm-btn sm-primary">Edit in Service Master &gt; Documents</Link>
+    </PageHeader>
+    <div className="sm-notice">Changes go through Service Master &gt; Documents: save a draft, preview the effective documents, get approval and publish. Existing orders keep the requirements frozen when they were placed; retired documents stay in history.</div>
+    <section className="sm-panel">{error ? <ErrorState message={error} retry={() => void load()} /> : loading ? <LoadingState /> : <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Document</th><th>Key</th><th>Requirement</th><th>Expiry tracked</th></tr></thead><tbody>{rows.map(row => <tr key={row.id}><td>{row.document_name}</td><td>{row.document_key}</td><td>{row.requirement_type || (Number(row.is_mandatory) ? 'mandatory' : 'optional')}</td><td>{Number(row.is_expirable) ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!rows.length && <EmptyState title="No document requirements" />}</div>}</section>
+  </div>;
 }

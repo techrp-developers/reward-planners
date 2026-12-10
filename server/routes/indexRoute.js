@@ -50,8 +50,10 @@ router.use("/reward", rewardRoutes);
 router.use("/logistics", logisticRoutes);
 router.use("/company", companyRoutes);
 router.use("/maintenance", maintenanceRoutes);
-router.use("/campaign", campaignRoutes);
-router.use("/content", contentRoutes);
+// Campaign and Vendor Manager CMS changes alter the public Service Home response.
+const { invalidateOnWrite: clearServiceHome } = require("../app/service/v1/utils/serviceHomeCache");
+router.use("/campaign", clearServiceHome("campaign"), campaignRoutes);
+router.use("/content", clearServiceHome("cms content"), contentRoutes);
 router.use("/employees", employeeRoutes);
 router.use("/corporate-gifting", require("./corporateGiftingRoutes"));
 router.use("/celebrations", require("./celebrationRoutes"));

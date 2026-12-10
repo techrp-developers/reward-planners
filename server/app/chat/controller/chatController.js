@@ -1,15 +1,11 @@
 const Chat = require("../models/chatModel");
 const crypto = require("crypto");
 const path = require("path");
-const { pipeline } = require("node:stream/promises");
-const jwt = require("jsonwebtoken");
 const sharp = require("sharp");
 const { uploadToR2 } = require("../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../utils/r2delete");
 const { getPublicUrl } = require("../../../utils/publicUrl");
 const { notifyMessageRecipients } = require("../services/messageNotification");
-const { isVoiceMime, validateVoice } = require("../middlewares/voiceFormat");
-const { findVoice, parseVoiceReference, positiveId, readVoice, uploadVoice, voiceReference } = require("../services/voiceStorage");
 
 const ids = (value) =>
   Array.isArray(value)
@@ -27,26 +23,6 @@ const fail = (res, error) =>
     success: false,
     message: error.status ? error.message : "Internal server error",
   });
-
-async function requireVoiceMember(userId, conversationId) {
-  const member = await Chat.assertMember(userId, conversationId);
-  const identity = await Chat.identity(userId);
-  if (!member || !identity || Number(member.company_id) !== Number(identity.company_id)) {
-    throw Object.assign(new Error("Conversation not found"), { status: 404 });
-  }
-  return member;
-}
-
-function requireVerifiedVoiceUser(req) {
-  try {
-    const token = req.headers.authorization?.split(" ")[1];
-    const claims = jwt.verify(token, process.env.ACCESS_TOKEN_SECRET);
-    if (Number(claims.user_id) === Number(req.user.user_id)) return;
-  } catch {
-    // Voice operations require a verified token even if shared local auth decoded it.
-  }
-  throw Object.assign(new Error("Invalid or expired token"), { status: 401 });
-}
 
 exports.users = async (req, res) => {
   try {
@@ -173,23 +149,6 @@ exports.uploadDocument = async (req, res) => {
       return res
         .status(422)
         .json({ success: false, message: "A document field is required" });
-    if (isVoiceMime(req.file.mimetype)) {
-      requireVerifiedVoiceUser(req);
-      const conversationId = req.query.conversation_id;
-      if (typeof conversationId !== "string" || !positiveId(conversationId)) {
-        return res.status(422).json({ success: false, message: "A valid conversation_id is required for audio uploads" });
-      }
-      const member = await requireVoiceMember(req.user.user_id, Number(conversationId));
-      let extension;
-      try { extension = validateVoice(req.file); }
-      catch (error) { return res.status(422).json({ success: false, message: error.message }); }
-      const reference = voiceReference(conversationId, req.user.user_id, crypto.randomUUID() + extension);
-      await uploadVoice(member.company_id, reference, req.file.buffer);
-      return res.status(201).json({ success: true, data: {
-        attachment_url: reference.url, attachment_name: path.basename(req.file.originalname).slice(0, 255),
-        attachment_mime_type: reference.mime, size: req.file.size,
-      } });
-    }
     const me = await Chat.identity(req.user.user_id);
     if (!me)
       return res.status(403).json({
@@ -214,29 +173,6 @@ exports.uploadDocument = async (req, res) => {
     });
   } catch (error) {
     fail(res, error);
-  }
-};
-
-exports.playVoice = async (req, res) => {
-  try {
-    requireVerifiedVoiceUser(req);
-    const reference = voiceReference(req.params.id, req.params.owner, req.params.asset);
-    if (!reference) return res.status(404).json({ success: false, message: "Voice recording not found" });
-    const member = await requireVoiceMember(req.user.user_id, reference.conversationId);
-    if (!await Chat.hasVoiceAttachment(reference.conversationId, reference.url)) {
-      return res.status(404).json({ success: false, message: "Voice recording not found" });
-    }
-    const object = await readVoice(member.company_id, reference);
-    res.set({
-      "Content-Type": reference.mime,
-      "Cache-Control": "private, no-store",
-      "X-Content-Type-Options": "nosniff",
-    });
-    if (Number.isSafeInteger(object.ContentLength)) res.set("Content-Length", String(object.ContentLength));
-    await pipeline(object.Body, res);
-  } catch (error) {
-    if (!res.headersSent && !res.destroyed) fail(res, error);
-    else res.destroy();
   }
 };
 
@@ -415,17 +351,6 @@ exports.send = async (req, res) => {
       return res
         .status(422)
         .json({ success: false, message: "attachment_url is required" });
-    const reference = parseVoiceReference(req.body.attachment_url);
-    const declaredAudio = typeof req.body.attachment_mime_type === "string" && /^audio\//i.test(req.body.attachment_mime_type);
-    if (reference || declaredAudio) {
-      requireVerifiedVoiceUser(req);
-      if (!reference || messageType !== "file" || reference.mime !== req.body.attachment_mime_type ||
-          reference.conversationId !== Number(req.params.id) || reference.ownerId !== Number(req.user.user_id)) {
-        return res.status(422).json({ success: false, message: "A voice recording uploaded to this conversation is required" });
-      }
-      const member = await requireVoiceMember(req.user.user_id, reference.conversationId);
-      await findVoice(member.company_id, reference);
-    }
     const message = await Chat.sendMessage(
       req.user.user_id,
       Number(req.params.id),

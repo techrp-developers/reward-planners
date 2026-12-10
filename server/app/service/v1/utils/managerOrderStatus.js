@@ -16,6 +16,7 @@ async function updateManagerOrderStatus(db,actor,orderId,status,{inHouseOnly=tru
     await conn.execute(`UPDATE service_orders SET status=?${status==='completed'?',completed_at=NOW()':''} WHERE id=?`,[status,order.id]);
     await conn.execute(`INSERT INTO service_manager_audit_logs (actor_id,service_scope,entity_type,entity_id,action,reason,before_json,after_json)
       VALUES (?,?,'orders',?,'status','Manager fulfilment update',?,?)`,[actor,order.workspace_scope||'in_house',order.id,JSON.stringify({status:order.status}),JSON.stringify({status})]);
+    if(await require('./serviceBookingSchema').bookingSchemaReady(conn))await conn.execute("INSERT INTO service_order_events (parent_order_id,service_order_id,event_type,actor_type,actor_id,metadata) VALUES (?,?,'status_changed','manager',?,?)",[order.parent_order_id,order.id,actor,JSON.stringify({from:order.status,to:status})]);
     await conn.commit();
     return {changed:true,user_id:order.user_id,parent_order_id:order.parent_order_id};
   }catch(error){await conn.rollback();throw error;}finally{conn.release();}
