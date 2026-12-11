@@ -197,6 +197,12 @@ app.get("/", (req, res) => {
 
 // Both CRM modules share /api/crm; retain their legacy root aliases.
 require("./routes/mountCrmRoutes")(app, dashboardRoute, fleaMarketRoute);
+// Employee SSO at /api/crm/v1/auth/sso (+ /v1/auth/sso), and the employee auth
+// router (verify-otp, ...) also at /api/crm/v1/auth for the web employee app.
+require("./routes/mountSsoRoutes")(app, {
+  ssoRoutes: require("./app/common/routes/ssoRoute"),
+  employeeAuthRoutes: require("./app/common/routes/authRoute"),
+});
 // The RM/admin Push Notification Manager is a dashboard feature: the CRM client
 // calls it through the /api/crm proxy. (It is also reachable at /v1/rm/... via
 // commonRoute; both paths use the dashboard session auth.)

@@ -35,6 +35,8 @@ const { uploadToR2 } = require("../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../utils/r2delete");
 const { getPublicUrl } = require("../../../utils/publicUrl");
 const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
+const { completeEmployeeLogin } = require("../utils/employeeLoginCompletion");
+const { issueLinkAuthorizationAfterOtp } = require("../services/personalGoogleService");
 
   function generateOTP() {
     const otp = crypto.randomInt(100000, 1000000).toString();
@@ -536,7 +538,9 @@ const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
 
         // Whitelisted dummy/test accounts verify with the fixed bypass code
         // and skip the real OTP lookup (no code was ever generated for them).
-        if (!isOtpBypass(identity.otpKey, otp)) {
+        // Such a login can never authorize linking a personal Gmail account.
+        const usedOtpBypass = isOtpBypass(identity.otpKey, otp);
+        if (!usedOtpBypass) {
           const attempt = await AuthModel.getOtpAttempts(identity.otpKey);
 
           if (attempt && attempt.attempt_count >= 5) {
@@ -624,106 +628,26 @@ const { FIRST_LOGIN_REWARD_COINS } = require("../constants/rewards");
           await AuthModel.bootstrapDevice(user.user_id, deviceId, deviceName);
         }
 
-        const tokens = await issueCustomerSession(user.user_id, req, res);
-        await AuthModel.updateLoginMeta(user.user_id, req.ip);
-        const firstLoginBonus = await WalletModel.createWalletOnFirstLogin(user.user_id);
-
-        if (firstLoginBonus) {
-          notifyUser(
-            {
-              userId: user.user_id,
-              module: "wallet",
-              type: "first_login_reward",
-              title: "Coins credited",
-              message: `You received ${FIRST_LOGIN_REWARD_COINS} reward coins for your first login.`,
-              icon: "wallet",
-              reference_type: "wallet",
-              reference_id: user.user_id,
-              action_url: "/wallet",
-              metadata: { coins: FIRST_LOGIN_REWARD_COINS },
-            },
-            "first login reward notification",
-          );
-
-          setImmediate(() => {
-            if (employee.email) {
-              rewardCreditMail({
-                email: employee.email,
-                name: employee.name,
-                coins: FIRST_LOGIN_REWARD_COINS,
-              }).catch((error) => console.error("First login reward email failed:", error));
-            }
-
-            if (employee.phone) {
-              enqueueWhatsApp({
-                eventName: "wallet_credit_first_login",
-                ctx: {
-                  phone: employee.phone,
-                  company_id: employee.company_id,
-                  customer_name: employee.name || "User",
-                  coins: FIRST_LOGIN_REWARD_COINS,
-                },
-              }).catch((error) => console.error("First login reward WhatsApp failed:", error));
-            }
-          });
-        }
-
-        if (user.created) {
-          notifyUser(
-            {
-              userId: user.user_id,
-              module: "common",
-              type: "account_activated",
-              title: "Account activated",
-              message: "Your RewardPlanners account is ready to use.",
-              icon: "user-check",
-              reference_type: "account",
-              reference_id: user.user_id,
-              action_url: "/profile",
-            },
-            "account activation notification",
-          );
-
-          if (employee.email) {
-            setImmediate(() => {
-              accountCreationSuccessMail({
-                name: employee.name,
-                email: employee.email,
-              }).catch((error) => console.error("Email send failed:", error));
-            });
-          }
-
-          if (employee.phone) {
-            setImmediate(() => {
-              enqueueWhatsApp({
-                eventName: "create_account_notification",
-                ctx: {
-                  phone: employee.phone,
-                  company_id: employee.company_id ?? null,
-                  customer_name: employee.name || "User",
-                },
-              }).catch((error) => console.error("WhatsApp enqueue failed:", error));
-            });
-          }
-        }
-
-        return res.json({
-          success: true,
-          message: user.created
-            ? "Account activated and login successful"
-            : "Login successful",
-          user: {
-            userId: user.user_id,
-            name: employee.name,
-            email: employee.email,
-            phone: employee.phone,
-          },
-          ...tokens,
-          firstLoginReward: {
-            awarded: firstLoginBonus,
-            coins: firstLoginBonus ? FIRST_LOGIN_REWARD_COINS : 0,
-          },
+        // Session, login metadata, first-login reward and notifications are
+        // shared with company SSO and personal Gmail sign-in.
+        const body = await completeEmployeeLogin({
+          userId: user.user_id,
+          employee,
+          req,
+          res,
+          created: Boolean(user.created),
         });
+
+        const personalGoogleLink = await issueLinkAuthorizationAfterOtp({
+          requested: req.body?.link_personal_google === true || req.body?.link_personal_google === "true",
+          otpVerified: !usedOtpBypass,
+          userId: user.user_id,
+          companyId: employee.company_id,
+          employeeId: employee.id,
+          ip: req.ip,
+        });
+
+        return res.json(personalGoogleLink ? { ...body, personalGoogleLink } : body);
       } catch (err) {
         try {
           await conn.rollback();
