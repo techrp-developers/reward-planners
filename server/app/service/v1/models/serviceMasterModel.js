@@ -9,7 +9,7 @@ const Sheet = require('../utils/serviceMasterSheet');
 const Map_ = require('../utils/serviceMasterMapping');
 const { resolveConfig, quoteLine, catalogueFields, MODES, FEE_TYPES, rateBp } = require('../utils/servicePricing');
 const { masterSchemaReady } = require('../utils/serviceMasterSchema');
-const { pricingPresentationReady, walletCapability } = require('../utils/serviceReadinessSchema');
+const { pricingPresentationReady, walletCapability, rewardRuleCapability } = require('../utils/serviceReadinessSchema');
 const { pricingFromConfig, validApprovedMrp } = require('../utils/catalogPricing');
 
 const PRICING_FIELDS = ['price', 'original_price', 'pricing_mode', 'gst_rate', 'govt_fee', 'govt_fee_type', 'govt_fee_gst_applicable',
@@ -18,9 +18,12 @@ const PRICING_FIELDS = ['price', 'original_price', 'pricing_mode', 'gst_rate', '
   'mps_listed_price_reference', 'mps_professional_fee_reference', 'mps_govt_fee_reference', 'pricing_input_status', 'sheet_payable_reference',
   'approved_mrp', 'price_includes_gst'];
 const SERVICE_MASTER_FIELDS = ['service_code', 'sub_category', 'hsn_sac', 'gst_rate', 'customer_segment', 'fee_basis', 'tat_text', 'provider_type', 'provider_name'];
+const MASTER_LIST_FIELDS = new Set(['service_name', 'category_id', 'category_name', 'provider_name', 'provider_type', 'service_pricing_mode',
+  'service_pricing_version', 'service_gst_rate', 'hsn_sac', 'service_code', 'publication_status', 'service_status', 'service_scope', 'updated_epoch', 'staged_changes']);
 const json = value => (value == null ? null : JSON.stringify(value));
 const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
 const pick = (row, keys) => Object.fromEntries(keys.filter(key => row && key in row).map(key => [key, row[key]]));
+const REWARD_FIELDS = ['can_earn_reward', 'earn_reward_type', 'earn_reward_value', 'max_earn_reward', 'can_redeem_reward', 'redemption_type', 'redemption_value', 'max_redemption_amount'];
 
 function createServiceMasterModel(db) {
   async function ready() {
@@ -60,9 +63,11 @@ function createServiceMasterModel(db) {
   async function list(query) {
     await ready();
     const { page, limit } = P.page(query);
+    const mrpSupported = await pricingPresentationReady(db);
     const where = ["(s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL)))"], args = [];
     if (query.search) { where.push('(s.name LIKE ? OR v.title LIKE ? OR v.variant_code=? OR s.service_code=?)'); const q = P.text(query.search, 'Search', 100); args.push(`%${q}%`, `%${q}%`, q.toUpperCase(), q.toUpperCase()); }
     if (query.category_id) { where.push('s.category_id=?'); args.push(P.id(query.category_id)); }
+    if (query.service_id) { where.push('s.id=?'); args.push(P.id(query.service_id)); }
     if (query.pricing_mode) { if (!MODES.includes(query.pricing_mode)) throw P.invalid('Unknown pricing type.'); where.push('COALESCE(v.pricing_mode,s.pricing_mode)=?'); args.push(query.pricing_mode); }
     if (query.publication_status) { if (!['draft', 'published', 'archived'].includes(query.publication_status)) throw P.invalid('Unknown publication status.'); where.push('s.publication_status=?'); args.push(query.publication_status); }
     if (query.staged === '1') where.push("EXISTS (SELECT 1 FROM service_master_staging st WHERE st.variant_id=v.id AND st.status='pending')");
@@ -76,7 +81,7 @@ function createServiceMasterModel(db) {
         (SELECT COUNT(*) FROM service_master_staging st WHERE st.variant_id=v.id AND st.status='pending') AS staged_changes
       ${from} ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}`, args);
     return {
-      page, limit, total: Number(count.total),
+      page, limit, total: Number(count.total), mrp_supported: mrpSupported,
       rows: rows.map(row => {
         const service = { pricing_mode: row.service_pricing_mode, pricing_version: row.service_pricing_version, gst_rate: row.service_gst_rate, hsn_sac: row.hsn_sac, service_code: row.service_code };
         return {
@@ -84,7 +89,13 @@ function createServiceMasterModel(db) {
           variant_name: row.variant_name, category_id: row.category_id, category_name: row.category_name, provider: row.provider_name || row.provider_type,
           publication_status: row.publication_status, service_status: row.service_status, needs_classification: row.service_scope !== 'in_house', variant_status: row.status,
           staged_changes: Number(row.staged_changes), updated_at: row.updated_epoch ? new Date(Number(row.updated_epoch) * 1000).toISOString() : null,
-          raw_price: row.price, ...quoteSummary(service, row),
+          version: rowVersion(Object.fromEntries(Object.entries(row).filter(([key]) => !MASTER_LIST_FIELDS.has(key)))),
+          raw_price: row.price, original_price: row.original_price, approved_mrp: row.approved_mrp ?? null,
+          price_includes_gst: Number(row.price_includes_gst || 0),
+          can_earn_reward: Number(row.can_earn_reward || 0), earn_reward_type: row.earn_reward_type, earn_reward_value: row.earn_reward_value,
+          max_earn_reward: row.max_earn_reward, can_redeem_reward: Number(row.can_redeem_reward || 0),
+          redemption_type: row.redemption_type, redemption_value: row.redemption_value, max_redemption_amount: row.max_redemption_amount,
+          ...quoteSummary(service, row),
         };
       }),
     };
@@ -187,17 +198,21 @@ function createServiceMasterModel(db) {
     });
   }
 
-  async function updateVariantPricing(variantId, body, actor) {
+  async function updateVariantPricing(variantId, body, actor, role) {
     await ready();
     const reason = P.text(body.reason, 'Change reason', 500);
     return transaction(async conn => {
       const [[before]] = await conn.query(`SELECT v.* FROM service_variants v JOIN services s ON s.id=v.service_id WHERE v.id=? AND (s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL))) FOR UPDATE`, [variantId]);
       if (!before) throw P.invalid('In-House variant not found.', 404);
-      if (body.version !== rowVersion(before)) throw P.invalid('This variant changed. Refresh before saving.', 409);
+      if (body.version !== rowVersion(before) && body.version !== JSON.stringify(before)) throw P.invalid('This variant changed. Refresh before saving.', 409);
       const [[service]] = await conn.query('SELECT * FROM services WHERE id=? FOR UPDATE', [before.service_id]);
       const data = validatePricing(body, before);
-      if (body.rewards && (Number(data.can_earn_reward) > Number(before.can_earn_reward) || Number(data.can_redeem_reward) > Number(before.can_redeem_reward)) && body.reward_policy_acknowledged !== true) {
-        throw P.invalid('Confirm you are authorised to activate rewards for this variant.', 409);
+      const activeAfter = Number(data.can_earn_reward ?? before.can_earn_reward) === 1 || Number(data.can_redeem_reward ?? before.can_redeem_reward) === 1;
+      const rewardConfigurationChanged = REWARD_FIELDS.some(key => key in data && String(data[key] ?? '') !== String(before[key] ?? ''));
+      if (body.rewards && rewardConfigurationChanged && activeAfter) {
+        const capability = await rewardRuleCapability(conn, role);
+        if (!capability.can_configure) throw P.invalid(capability.reason || 'Reward-rule changes are not authorised.', 409);
+        if (body.reward_policy_acknowledged !== true) throw P.invalid('Confirm that you are authorised to apply the approved reward configuration.', 409);
       }
       const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(before.status) === 1;
       if (live && body.confirm_live_change !== true) throw P.invalid('This variant is live. Confirm that customers will see the new price immediately.', 409);
@@ -254,8 +269,11 @@ function createServiceMasterModel(db) {
     const base = quoteLine(config, { offerPrice });
     const wallet = body.wallet_balance === undefined || body.wallet_balance === '' ? null : P.integer(body.wallet_balance);
     const maxCoins = base.rewards.max_redeem_coins;
-    const applied = wallet === null ? maxCoins : Math.min(maxCoins, wallet);
+    const eligibleCoins = wallet === null ? maxCoins : Math.min(maxCoins, wallet);
+    const requested = body.requested_coins === undefined || body.requested_coins === '' || body.requested_coins === null ? null : P.integer(body.requested_coins);
+    const applied = requested === null ? eligibleCoins : Math.min(eligibleCoins, requested);
     const withRedemption = quoteLine(config, { offerPrice, redeemCoins: applied });
+    const maximumRedemption = quoteLine(config, { offerPrice, redeemCoins: eligibleCoins });
     const regular = offerPrice ? quoteLine(config) : base;
     const ids = { variantId: variant.id ? Number(variant.id) : null, serviceId: variant.service_id ? Number(variant.service_id) : null };
     const offer = offerPrice ? { price: offerPrice } : null;
@@ -282,17 +300,20 @@ function createServiceMasterModel(db) {
         regular_payable: regular.payable_without_redemption,
         offer_payable: offerPrice ? base.payable_without_redemption : null,
         service_price: base.payable_without_redemption,
+        requested_coins: requested, wallet_balance: wallet, actual_eligible_coins: applied,
+        max_redeemable_coins: maxCoins, max_eligible_coins: eligibleCoins,
         rp_coins: applied, coin_value: base.coin_value, rp_benefit: benefit,
         gst_inclusive: Boolean(base.tax_inclusive), gst_rate: withRedemption.gst_rate, taxable_amount: withRedemption.taxable_amount, gst_amount: withRedemption.gst_amount,
         govt_fee_type: withRedemption.govt_fee_type, govt_fee: withRedemption.govt_fee, follow_up_fee_type: withRedemption.follow_up_fee_type, follow_up_fee: withRedemption.follow_up_fee,
         additional_fee_notice: withRedemption.additional_fee_notice,
         rp_price: withRedemption.final_payable_amount,
+        max_rp_price: maximumRedemption.final_payable_amount,
         earn_coins: base.reward_coins, reward_fraction_pending: Boolean(base.reward_fraction_pending),
         redemption_tax_treatment: base.redemption_tax_treatment || null,
       },
       customer_display: customerDisplay, configured_display: configuredDisplay, wallet_capabilities: capability,
       warnings,
-      note: wallet === null ? 'With-redemption figures assume the customer has enough coins for the maximum redemption.' : 'Redemption limited by the example wallet balance.',
+      note: !capability.redemption_enabled ? capability.unavailable_reason : wallet === null ? 'Example assumes enough wallet balance; this is a configured-price preview, not checkout eligibility.' : 'Preview redemption is limited by the example wallet balance; checkout revalidates the actual wallet and offers.',
     };
   }
 
@@ -326,7 +347,7 @@ function createServiceMasterModel(db) {
     if (problems.length) throw Object.assign(P.invalid(`This service cannot be published yet: ${problems.join(' ')}`, 422), { problems });
   }
 
-  async function publish(serviceId, body, actor) {
+  async function publish(serviceId, body, actor, role) {
     await ready();
     const reason = P.text(body.reason, 'Change reason', 500);
     return transaction(async conn => {
@@ -349,7 +370,11 @@ function createServiceMasterModel(db) {
         const old = variants.find(item => item.id === variant.id) || {};
         return Number(variant.status) === 1 && (Number(variant.can_earn_reward) > Number(old.can_earn_reward || 0) || Number(variant.can_redeem_reward) > Number(old.can_redeem_reward || 0) || (service.publication_status !== 'published' && (Number(variant.can_earn_reward) || Number(variant.can_redeem_reward))));
       });
-      if (activatesRewards && body.reward_policy_acknowledged !== true) throw P.invalid('Publishing activates reward earning/redemption. Confirm you are authorised to apply the approved reward values.', 409);
+      if (activatesRewards) {
+        const capability = await rewardRuleCapability(conn, role);
+        if (!capability.can_configure) throw P.invalid(capability.reason || 'Reward-rule activation is not authorised.', 409);
+        if (body.reward_policy_acknowledged !== true) throw P.invalid('Publishing activates reward earning/redemption. Confirm you are authorised to apply the approved reward values.', 409);
+      }
 
       const serviceKeys = Object.keys(nextService).filter(key => ['pricing_mode', 'gst_rate', 'hsn_sac', 'show_enquiry', ...SERVICE_MASTER_FIELDS].includes(key) && String(nextService[key]) !== String(service[key]));
       const pricingVersion = Number(service.pricing_version) + (serviceKeys.some(key => ['pricing_mode', 'gst_rate'].includes(key)) ? 1 : 0);

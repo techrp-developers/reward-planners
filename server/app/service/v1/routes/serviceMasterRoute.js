@@ -8,6 +8,7 @@ const db = require('../../../../config/database');
 const P = require('../utils/managerPolicy');
 const { PRICING_COLUMNS, INFO_COLUMNS } = require('../utils/serviceMasterSheet');
 const { createServiceMasterModel } = require('../models/serviceMasterModel');
+const { rewardRuleCapability } = require('../utils/serviceReadinessSchema');
 
 const master = createServiceMasterModel(db);
 const booking = require('../models/serviceBookingModel').createServiceBookingModel(db);
@@ -27,10 +28,11 @@ const ok = (res, data, status = 200) => res.status(status).json({ success: true,
 router.get('/categories', handle(async (_req, res) => ok(res, await master.categoryRows())));
 router.get('/services', handle(async (req, res) => ok(res, await master.list(req.query))));
 router.get('/services/:id', handle(async (req, res) => ok(res, await master.detail(P.id(req.params.id)))));
+router.get('/reward-capabilities', handle(async (req, res) => ok(res, await rewardRuleCapability(db, req.user.role))));
 router.patch('/services/:id', handle(async (req, res) => ok(res, await master.updateService(P.id(req.params.id), req.body, req.user.user_id))));
-router.patch('/variants/:id/pricing', handle(async (req, res) => ok(res, await master.updateVariantPricing(P.id(req.params.id), req.body, req.user.user_id))));
+router.patch('/variants/:id/pricing', handle(async (req, res) => ok(res, await master.updateVariantPricing(P.id(req.params.id), req.body, req.user.user_id, req.user.role))));
 router.post('/pricing/preview', handle(async (req, res) => ok(res, await master.preview(req.body || {}))));
-router.post('/services/:id/publish', handle(async (req, res) => ok(res, await master.publish(P.id(req.params.id), req.body, req.user.user_id))));
+router.post('/services/:id/publish', handle(async (req, res) => ok(res, await master.publish(P.id(req.params.id), req.body, req.user.user_id, req.user.role))));
 router.post('/services/:id/unpublish', handle(async (req, res) => ok(res, await master.setPublication(P.id(req.params.id), 'draft', req.body, req.user.user_id))));
 router.post('/services/:id/archive', handle(async (req, res) => ok(res, await master.setPublication(P.id(req.params.id), 'archived', req.body, req.user.user_id))));
 router.post('/services/:id/discard-staged', handle(async (req, res) => ok(res, await master.discardStaging(P.id(req.params.id), req.body, req.user.user_id))));

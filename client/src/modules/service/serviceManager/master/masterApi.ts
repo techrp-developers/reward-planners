@@ -12,14 +12,17 @@ export interface PricingFields {
   service_code?: string | null; variant_code?: string | null; hsn_sac?: string | null;
   mrp_excl_gst?: string | null; effective_professional_fee?: string | null; gst_rate?: string | null; gst_amount?: string | null;
   govt_fee_type?: FeeType; govt_fee?: string | null; follow_up_fee_type?: FeeType; follow_up_fee?: string | null;
-  max_reward_redemption?: string | null; reward_gain?: string | null;
+  max_reward_redemption?: string | null; max_redeem_coins?: number; reward_gain?: string | null; reward_coins?: number;
   payable_without_redemption?: string | null; payable_with_max_redemption?: string | null; final_payable_amount?: string | null;
   has_additional_fees?: boolean; additional_fee_notice?: string | null; show_enquiry?: number;
 }
 export interface MasterRow extends PricingFields {
   variant_id: number; service_id: number; code: string | null; service_name: string; variant_title: string; variant_name: string;
-  category_id: number; category_name: string | null; provider: string | null; publication_status: Publication;
-  service_status: number; variant_status: number; staged_changes: number; needs_classification: boolean; updated_at: string | null; raw_price: string;
+  category_id: number; category_name: string | null; provider: string | null; publication_status: Publication; version: string;
+  service_status: number; variant_status: number; staged_changes: number; needs_classification: boolean; updated_at: string | null;
+  raw_price: string; original_price: string | null; approved_mrp: string | null; price_includes_gst: number; mrp_supported?: boolean;
+  can_earn_reward: number; earn_reward_type: 'fixed' | 'percentage'; earn_reward_value: string; max_earn_reward: string | null;
+  can_redeem_reward: number; redemption_type: 'fixed' | 'percentage'; redemption_value: string; max_redemption_amount: string | null;
 }
 export interface Quote extends PricingFields {
   professional_fee: string; promo_discount: string; applied_reward_redemption: string; reward_coins_used: number;
@@ -34,9 +37,10 @@ export interface PriceDisplay {
 }
 export interface PricingSteps {
   approved_mrp: string | null; mrp_shown: string | null; mrp_source: string | null; regular_payable: string; offer_payable: string | null; service_price: string;
+  requested_coins: number | null; wallet_balance: number | null; actual_eligible_coins: number; max_redeemable_coins: number; max_eligible_coins: number;
   rp_coins: number; coin_value: string; rp_benefit: string; gst_inclusive: boolean; gst_rate: string | null; taxable_amount: string | null; gst_amount: string | null;
   govt_fee_type: FeeType; govt_fee: string | null; follow_up_fee_type: FeeType; follow_up_fee: string | null; additional_fee_notice: string | null;
-  rp_price: string; earn_coins: number; reward_fraction_pending: boolean; redemption_tax_treatment: string | null;
+  rp_price: string; max_rp_price: string; earn_coins: number; reward_fraction_pending: boolean; redemption_tax_treatment: string | null;
 }
 export interface PreviewResult {
   without_redemption?: Quote; with_redemption?: Quote; applied_coins?: number; wallet_balance?: number | null; note?: string; pricing_mode?: string; message?: string;
@@ -79,10 +83,16 @@ export interface ImportEntry {
 }
 export interface ImportSummary { total: number; file_errors: string[]; new_services: number; new_variants: number; updates: number; unchanged: number; enquiry_only: number; invalid: number; duplicates: number; with_warnings: number; staged_for_publish: number; previously_committed_batch?: number; }
 
-export const listMaster = async (params: Record<string, string | number | undefined>) => (await api.get<{ data: PageData<MasterRow> }>(`${masterApi}/services`, { params })).data.data;
+export interface RewardRuleCapability {
+  can_configure: boolean; reason: string | null; policy_approved: boolean; schema_compatible: boolean;
+  wallet_settlement_enabled: boolean; operational_rewards_enabled: boolean; wallet_reason: string | null;
+}
+export interface MasterList extends PageData<MasterRow> { mrp_supported: boolean; }
+export const listMaster = async (params: Record<string, string | number | undefined>) => (await api.get<{ data: MasterList }>(`${masterApi}/services`, { params })).data.data;
 export const getMasterService = async (id: number | string) => (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${id}`)).data.data;
 export const masterCategories = async () => (await api.get<{ data: { id: number; name: string; service_scope: string | null; status: number }[] }>(`${masterApi}/categories`)).data.data;
 export const previewPricing = async (body: Record<string, unknown>) => (await api.post<{ data: PreviewResult }>(`${masterApi}/pricing/preview`, body)).data.data;
+export const getRewardRuleCapability = async () => (await api.get<{ data: RewardRuleCapability }>(`${workspaceApi}/reward-rules/capabilities`)).data.data;
 export const publicationAction = async (id: number, action: 'publish' | 'unpublish' | 'archive' | 'discard-staged', body: Record<string, unknown>) => (await api.post(`${masterApi}/services/${id}/${action}`, body)).data.data;
 export async function downloadFile(path: string, fileName: string) {
   const response = await api.get(path, { responseType: 'blob' });

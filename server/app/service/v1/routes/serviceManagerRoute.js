@@ -4,9 +4,11 @@ const crypto = require('crypto');
 const db = require('../../../../config/database');
 const {authenticateToken,authorizeRoles}=require('../../../../middleware/auth');
 const {createWorkspaceModel}=require('../models/managerWorkspaceModel');
-const {calculateServiceRewards,allocateRedeemedCoins}=require('../utils/serviceRewards');
+const {createServiceMasterModel}=require('../models/serviceMasterModel');
+const {rewardRuleCapability}=require('../utils/serviceReadinessSchema');
 const P=require('../utils/managerPolicy');
 const workspace=createWorkspaceModel(db);
+const serviceMaster=createServiceMasterModel(db);
 const router=express.Router();
 const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:5*1024*1024,files:1},fileFilter:(_req,file,done)=>{
   if(!['image/png','image/jpeg','image/webp'].includes(file.mimetype))return done(P.invalid('Choose a PNG, JPEG or WebP image.'));
@@ -61,6 +63,7 @@ router.use('/home',require('./serviceHomeRoute'));
 router.get('/dashboard/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/in-house/summary',handle(async(req,res)=>res.json({success:true,data:await workspace.summary(req.query)})));
 router.get('/audit-logs',handle(async(req,res)=>res.json({success:true,data:await workspace.history(req.query)})));
+router.get('/reward-rules/capabilities',handle(async(req,res)=>res.json({success:true,data:await rewardRuleCapability(db,req.user.role)})));
 router.patch('/classification/:kind/:id',authorizeRoles('admin'),handle(async(req,res)=>res.json({success:true,data:await require('../models/serviceClassificationModel').createClassificationModel(db)(req.params.kind,req.params.id,req.body,req.user.user_id)})));
 router.get('/catalog/:kind',handle(async(req,res)=>res.json({success:true,data:await workspace.list(req.params.kind,req.query)})));
 router.get('/services/:id/documents',handle(async(req,res)=>res.json({success:true,data:await workspace.documents(P.id(req.params.id))})));
@@ -85,17 +88,16 @@ async function save(req,res) {
 }
 router.post('/catalog/:kind',upload.single('image'),handle(save));
 router.patch('/catalog/:kind/:id',upload.single('image'),handle(save));
-router.patch('/pricing/:id',handle(async(req,res)=>res.json({success:true,data:await workspace.commercial(P.id(req.params.id),req.body,req.user.user_id,'pricing')})));
-router.patch('/reward-rules/:id',handle(async(req,res)=>res.json({success:true,data:await workspace.commercial(P.id(req.params.id),req.body,req.user.user_id,'rewards')})));
+router.patch('/pricing/:id',handle(async(req,res)=>res.json({success:true,data:await workspace.commercial(P.id(req.params.id),req.body,req.user.user_id,'pricing',req.user.role)})));
+router.patch('/reward-rules/:id',handle(async(req,res)=>res.json({success:true,data:await workspace.commercial(P.id(req.params.id),req.body,req.user.user_id,'rewards',req.user.role)})));
 router.post('/reward-rules/preview',handle(async(req,res)=>{
-  const [[variant]]=await db.execute(`SELECT v.* FROM service_variants v JOIN services s ON s.id=v.service_id WHERE v.id=? AND s.service_scope='in_house'`,[P.id(req.body.variant_id)]);
-  if(!variant)throw P.invalid('In-House variant not found.',404);
-  const rules=P.rewards(req.body);
-  const reward=calculateServiceRewards(variant.price,rules);
-  const wallet=P.integer(req.body.wallet_balance??0),requested=P.integer(req.body.redeem_coins??0);
-  const quote=allocateRedeemedCoins([{price:variant.price,rewards:reward}],requested,wallet);
-  res.json({success:true,data:{price:variant.price,...reward,redeem_coins:quote.redeem_coins,payable:quote.items[0].final_price,
-    policy:'Existing calculator: percentage of INR price yields coins rounded down; 1 redeemed coin deducts INR 1. Live offers disable redemption. Preview excludes offers and is not a checkout quote.'}});
+  const body=req.body||{};
+  const rewards={
+    mode:body.mode, earn_reward_type:body.earn_reward_type, earn_reward_value:body.earn_reward_value,
+    max_earn_reward:body.max_earn_reward, redemption_type:body.redemption_type,
+    redemption_value:body.redemption_value, max_redemption_amount:body.max_redemption_amount,
+  };
+  res.json({success:true,data:await serviceMaster.preview({...body,rewards})});
 }));
 router.use((error,_req,res,_next)=>{
   const status=error.status|| (error instanceof multer.MulterError?400:500);

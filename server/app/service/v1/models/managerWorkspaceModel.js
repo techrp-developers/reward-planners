@@ -1,4 +1,5 @@
 const P = require('../utils/managerPolicy');
+const { createServiceMasterModel } = require('./serviceMasterModel');
 
 const ENTITIES = {
   categories: { table: 'service_categories', alias: 'c', fields: ['name','description','sort_order','status','icon','service_scope'] },
@@ -14,7 +15,7 @@ function utcRow(row) {
   }
   return result;
 }
-function createWorkspaceModel(db) {
+function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db) } = {}) {
   async function ready() {
     const [rows] = await db.execute(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME IN ('services','service_categories') AND COLUMN_NAME='service_scope')
@@ -114,28 +115,27 @@ function createWorkspaceModel(db) {
       return after;
     });
   }
-  async function commercial(recordId, body, actor, mode) {
-    const reason=P.text(body.reason,'Change reason',500);
-    const data=mode==='pricing' ? P.price(body) : P.rewards(body);
-    if (mode==='rewards' && (data.can_earn_reward || data.can_redeem_reward)) {
-      // Preserve existing policy. New conversion assumptions must be approved.
-      if (body.policy_acknowledged !== true) throw P.invalid('Confirm the existing reward policy before saving.');
-      const [[column]]=await db.execute(`SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wallet_transactions' AND COLUMN_NAME='reason_code'`);
-      if (!column?.COLUMN_TYPE.includes("'SERVICE_REWARD'")) throw P.invalid('Reward activation is blocked: the wallet schema does not support SERVICE_REWARD. Administrator review required.',409);
+  async function commercial(recordId, body, actor, mode, role) {
+    const reason = P.text(body.reason, 'Change reason', 500);
+    if (mode === 'pricing') {
+      const update = {
+        price: body.price, original_price: body.original_price, approved_mrp: body.approved_mrp,
+        mrp_approval_confirmed: body.mrp_approval_confirmed, price_includes_gst: body.price_includes_gst,
+        confirm_live_change: body.confirm_live_change, version: body.version, reason,
+      };
+      return serviceMaster.updateVariantPricing(recordId, Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined)), actor, role);
     }
-    return transaction(async conn=>{
-      const before=await record(conn,'variants',recordId);
-      if (!body.version || body.version !== JSON.stringify(before)) throw P.invalid('This variant changed. Refresh before saving.',409);
-      if(mode==='rewards' && ((data.can_earn_reward>Number(before.can_earn_reward||0)) || (data.can_redeem_reward>Number(before.can_redeem_reward||0))
-        || (data.can_earn_reward && data.earn_reward_type!==before.earn_reward_type) || (data.can_redeem_reward && data.redemption_type!==before.redemption_type))) {
-        throw P.invalid('New reward activations and reward-type changes are disabled until financial policy review. Existing enabled rules may be adjusted or disabled.',409);
-      }
-      const keys=Object.keys(data);
-      await conn.execute(`UPDATE service_variants SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
-      const after={...before,...data};
-      await audit(conn,actor,'variants',recordId,mode,reason,before,after);
-      return after;
-    });
+    if (mode !== 'rewards') throw P.invalid('Unknown commercial change type.');
+    return serviceMaster.updateVariantPricing(recordId, {
+      rewards: {
+        mode: body.mode, earn_reward_type: body.earn_reward_type, earn_reward_value: body.earn_reward_value,
+        max_earn_reward: body.max_earn_reward, redemption_type: body.redemption_type,
+        redemption_value: body.redemption_value, max_redemption_amount: body.max_redemption_amount,
+      },
+      reward_policy_acknowledged: body.policy_acknowledged === true,
+      confirm_live_change: body.confirm_live_change === true,
+      version: body.version, reason,
+    }, actor, role);
   }
   async function history(query) {
     const {page,limit}=P.page(query), args=[], where=["a.service_scope='in_house'"];

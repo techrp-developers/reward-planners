@@ -8,8 +8,10 @@ import { masterApi } from './masterApi';
 
 type Pricing = Record<string, string | number | null> | null;
 interface HistoryRow { id: number; service_id: number; service_name: string; variant_id: number | null; variant_title: string | null; variant_code: string | null; pricing_version: number; source: string; change_reason: string; actor_name: string | null; created_at: string; old_pricing: Pricing; new_pricing: Pricing; }
-const keys = ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'];
-const show = (key: string, value: unknown) => value == null || value === '' ? '—' : ['price', 'govt_fee', 'follow_up_fee'].includes(key) ? inr(String(value)) : String(value);
+const keys = ['pricing_mode', 'price', 'original_price', 'approved_mrp', 'price_includes_gst', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee',
+  'can_earn_reward', 'earn_reward_type', 'earn_reward_value', 'max_earn_reward', 'can_redeem_reward', 'redemption_type', 'redemption_value', 'max_redemption_amount'];
+const moneyKeys = ['price', 'original_price', 'approved_mrp', 'govt_fee', 'follow_up_fee'];
+const show = (key: string, value: unknown) => value == null || value === '' ? '—' : moneyKeys.includes(key) ? inr(String(value)) : String(value);
 
 export default function PricingHistoryPage() {
   const [params] = useSearchParams();

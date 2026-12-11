@@ -8,7 +8,7 @@ import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
 import { ContentDiagnostics } from './ContentDiagnostics';
-import { feeLabel, getMasterService, masterApi, masterCategories, modeLabel, previewPricing, type MasterRow, type PreviewResult, type PriceDisplay, type PricingSteps, type Quote, type ServiceDetail, type Variant } from './masterApi';
+import { feeLabel, getMasterService, getRewardRuleCapability, masterApi, masterCategories, modeLabel, previewPricing, type MasterRow, type PreviewResult, type PriceDisplay, type PricingSteps, type Quote, type RewardRuleCapability, type ServiceDetail, type Variant } from './masterApi';
 
 const sections = ['basic', 'pricing', 'information', 'booking', 'documents', 'enquiry', 'visibility', 'content'] as const;
 type Section = typeof sections[number];
@@ -19,8 +19,10 @@ export default function ServiceMasterEditor() {
   const [data, setData] = useState<ServiceDetail | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState('');
   const [section, setSection] = useState<Section>('basic'), [categories, setCategories] = useState<{ id: number; name: string; service_scope: string | null }[]>([]);
   const [publication, setPublication] = useState<'publish' | 'unpublish' | 'archive' | 'discard-staged' | null>(null);
+  const [rewardCapability, setRewardCapability] = useState<RewardRuleCapability | null>(null);
   const load = useCallback(async () => { setLoading(true); setError(''); try { setData(await getMasterService(serviceId!)); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [serviceId]);
   useEffect(() => { void load(); void masterCategories().then(setCategories).catch(() => {}); }, [load]);
+  useEffect(() => { let active = true; void getRewardRuleCapability().then(value => { if (active) setRewardCapability(value); }).catch(err => { if (active) setNotice(workspaceError(err)); }); return () => { active = false; }; }, []);
   if (error) return <div className="sm-workspace"><ErrorState message={error} retry={() => void load()} /></div>;
   if (loading || !data) return <div className="sm-workspace"><LoadingState /></div>;
   const { service } = data;
@@ -39,7 +41,7 @@ export default function ServiceMasterEditor() {
     {notice && <p role="status" className="sm-notice">{notice}</p>}
     <nav className="sm-tabs" aria-label="Service sections">{sections.map(item => <button key={item} className={section === item ? 'sm-tab-active' : ''} onClick={() => setSection(item)}>{sectionLabel[item]}</button>)}</nav>
     {section === 'basic' && <BasicForm data={data} categories={categories} onSaved={message => { setNotice(message); void load(); }} />}
-    {section === 'pricing' && data.variants.map(variant => <VariantPricing key={variant.id} service={data.service} variant={variant} onSaved={message => { setNotice(message); void load(); }} />)}
+    {section === 'pricing' && data.variants.map(variant => <VariantPricing key={variant.id} service={data.service} variant={variant} rewardCapability={rewardCapability} onSaved={message => { setNotice(message); void load(); }} />)}
     {section === 'information' && <InformationView data={data} />}
     {section === 'booking' && <BookingFormTab serviceId={service.id} />}
     {section === 'documents' && <DocumentsTab serviceId={service.id} />}
@@ -88,18 +90,24 @@ function BasicForm({ data, categories, onSaved }: { data: ServiceDetail; categor
   </form></section>;
 }
 
-function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail['service']; variant: Variant; onSaved: (message: string) => void }) {
+function VariantPricing({ service, variant, rewardCapability, onSaved }: { service: ServiceDetail['service']; variant: Variant; rewardCapability: RewardRuleCapability | null; onSaved: (message: string) => void }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState<PreviewResult | null>(null), [previewing, setPreviewing] = useState(false);
   const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(variant.status) === 1;
   const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
+  const initialRewardMode = Number(variant.can_earn_reward) ? Number(variant.can_redeem_reward) ? 'both' : 'earn' : Number(variant.can_redeem_reward) ? 'redeem' : 'none';
+  const [rewardMode, setRewardMode] = useState(initialRewardMode);
   const body = (form: HTMLFormElement) => {
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    const mode = values.reward_mode;
     return {
       pricing_mode: values.pricing_mode || null, price: values.price, original_price: values.price, gst_rate: values.gst_rate,
       govt_fee_type: values.govt_fee_type, govt_fee: values.govt_fee_type === 'fixed' ? values.govt_fee : null, govt_fee_gst_applicable: values.govt_fee_gst_applicable === 'on' ? 1 : 0,
       follow_up_fee_type: values.follow_up_fee_type, follow_up_fee: values.follow_up_fee_type === 'fixed' ? values.follow_up_fee : null,
-      rewards: { mode, earn_reward_type: values.earn_reward_type, earn_reward_value: values.earn_reward_value || '0', max_earn_reward: values.max_earn_reward, redemption_type: values.redemption_type, redemption_value: values.redemption_value || '0', max_redemption_amount: values.max_redemption_amount },
+      rewards: {
+        mode: rewardMode, earn_reward_type: values.earn_reward_type || variant.earn_reward_type || 'fixed',
+        earn_reward_value: values.earn_reward_value || variant.earn_reward_value || '0', max_earn_reward: values.max_earn_reward ?? variant.max_earn_reward ?? '',
+        redemption_type: values.redemption_type || variant.redemption_type || 'fixed', redemption_value: values.redemption_value || variant.redemption_value || '0',
+        max_redemption_amount: values.max_redemption_amount ?? variant.max_redemption_amount ?? '',
+      },
       mps_listed_price_reference: values.mps_listed_price_reference, mps_professional_fee_reference: values.mps_professional_fee_reference,
       reason: values.reason, version: variant.version, confirm_live_change: values.confirm_live_change === 'on', reward_policy_acknowledged: values.reward_ack === 'on',
       wallet_balance: values.wallet_balance, offer_price: values.offer_price || undefined, service_gst_rate: service.gst_rate, service_pricing_mode: service.pricing_mode,
@@ -112,7 +120,6 @@ function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail[
     catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
   const quote = async (form: HTMLFormElement) => { setPreviewing(true); setError(''); try { setPreview(await previewPricing({ ...body(form), variant_id: variant.id })); } catch (err) { setError(workspaceError(err)); } finally { setPreviewing(false); } };
-  const rewardMode = Number(variant.can_earn_reward) ? Number(variant.can_redeem_reward) ? 'both' : 'earn' : Number(variant.can_redeem_reward) ? 'redeem' : 'none';
   return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => setPreview(null)}>
     <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {modeLabel[variant.pricing?.pricing_mode || 'legacy']} · {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div>{variant.pricing?.error && <span className="sm-error-text">{variant.pricing.error}</span>}</div>
     {variant.staged.length > 0 && <div className="sm-notice">Staged from import (applies on publish): {Object.entries(variant.staged[variant.staged.length - 1].payload.variant || {}).filter(([key]) => ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'].includes(key)).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' · ') || 'activate variant'}</div>}
@@ -135,14 +142,21 @@ function VariantPricing({ service, variant, onSaved }: { service: ServiceDetail[
       <label className="sm-checkbox"><input type="checkbox" name="mrp_ack" />I confirm this MRP is the approved regular comparison price for this variant (required when setting or changing it).</label>
     </fieldset>}
     <fieldset><legend>Rewards</legend>
-      <label>Reward mode<select name="reward_mode" defaultValue={rewardMode}><option value="none">No rewards</option><option value="earn">Earn only</option><option value="redeem">Redeem only</option><option value="both">Earn and redeem</option></select></label>
-      <label>Maximum redemption type<select name="redemption_type" defaultValue={variant.redemption_type}><option value="fixed">Fixed coins (1 coin = ₹1)</option><option value="percentage">Percentage of fee</option></select></label>
-      <label>Maximum redemption value<input name="redemption_value" type="number" min="0" step="0.01" defaultValue={variant.redemption_value} /></label>
-      <label>Redemption cap (coins, blank = none)<input name="max_redemption_amount" type="number" min="0" step="1" defaultValue={variant.max_redemption_amount || ''} /></label>
-      <label>Earning type<select name="earn_reward_type" defaultValue={variant.earn_reward_type}><option value="fixed">Fixed coins</option><option value="percentage">Percentage of fee</option></select></label>
-      <label>Reward gain value (whole coins for fixed)<input name="earn_reward_value" type="number" min="0" step="0.01" defaultValue={variant.earn_reward_value} /></label>
-      <label>Earning cap (coins, blank = none)<input name="max_earn_reward" type="number" min="0" step="1" defaultValue={variant.max_earn_reward || ''} /></label>
-      <label className="sm-checkbox"><input type="checkbox" name="reward_ack" />I am authorised to activate rewards for this variant (required when enabling earning or redemption).</label>
+      <label>Reward mode<select name="reward_mode" value={rewardMode} onChange={event => setRewardMode(event.target.value)}><option value="none">No rewards</option><option value="earn" disabled={!rewardCapability?.can_configure && rewardMode !== 'earn'}>Earn only</option><option value="redeem" disabled={!rewardCapability?.can_configure && rewardMode !== 'redeem'}>Redeem only</option><option value="both" disabled={!rewardCapability?.can_configure && rewardMode !== 'both'}>Earn and redeem</option></select></label>
+      {!rewardCapability?.can_configure && <div className="sm-notice">{rewardCapability?.reason || 'Checking reward-rule policy and wallet schema compatibility.'} Existing rules can be disabled; activation and rule changes stay blocked.</div>}
+      {(rewardMode === 'earn' || rewardMode === 'both') && <fieldset disabled={!rewardCapability?.can_configure}>
+        <legend>Earning configuration</legend>
+        <label>Earning type<select name="earn_reward_type" defaultValue={variant.earn_reward_type}><option value="fixed">Fixed coins</option><option value="percentage">Percentage of fee basis</option></select></label>
+        <label>Reward gain value (whole coins for fixed)<input name="earn_reward_value" type="number" min="0" step="0.01" defaultValue={variant.earn_reward_value} /></label>
+        <label>Earning cap (coins, blank = none)<input name="max_earn_reward" type="number" min="0" step="1" defaultValue={variant.max_earn_reward || ''} /></label>
+      </fieldset>}
+      {(rewardMode === 'redeem' || rewardMode === 'both') && <fieldset disabled={!rewardCapability?.can_configure}>
+        <legend>Redemption configuration</legend>
+        <label>Maximum redemption type<select name="redemption_type" defaultValue={variant.redemption_type}><option value="fixed">Fixed coins (1 coin = ₹1)</option><option value="percentage">Percentage of fee basis</option></select></label>
+        <label>Maximum redemption value<input name="redemption_value" type="number" min="0" step="0.01" defaultValue={variant.redemption_value} /></label>
+        <label>Redemption cap (coins, blank = none)<input name="max_redemption_amount" type="number" min="0" step="1" defaultValue={variant.max_redemption_amount || ''} /></label>
+      </fieldset>}
+      {rewardCapability?.can_configure && rewardMode !== 'none' && <label className="sm-checkbox"><input type="checkbox" name="reward_ack" />I am authorised to apply the approved reward rules.</label>}
     </fieldset>
     <fieldset><legend>Internal references (not shown to customers)</legend>
       <label>MPS listed price reference<input name="mps_listed_price_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_listed_price_reference || ''} /></label>

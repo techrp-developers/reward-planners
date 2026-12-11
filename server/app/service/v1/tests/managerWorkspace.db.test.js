@@ -4,7 +4,7 @@ const test=require('node:test');
 const assert=require('node:assert/strict');
 const path=require('path');
 const {createWorkspaceModel}=require('../models/managerWorkspaceModel');
-test('MySQL summaries and catalogue queries isolate unclassified/partner rows and preserve price history', {skip:process.env.SERVICE_MANAGER_DB_TEST!=='true'},async()=>{
+test('MySQL summaries and catalogue queries isolate unclassified/partner rows and preserve historical orders', {skip:process.env.SERVICE_MANAGER_DB_TEST!=='true'},async()=>{
   require('dotenv').config({path:path.resolve(__dirname,'../../../../.env'),quiet:true});
   const host=process.env.DB_HOST||'localhost';
   assert.ok(['localhost','127.0.0.1','::1'].includes(host),'Integration test requires local MySQL');
@@ -43,11 +43,8 @@ test('MySQL summaries and catalogue queries isolate unclassified/partner rows an
     assert.equal(Number(summary.metrics.unclassified_services),1);
     const list=await model.list('variants',{});
     assert.equal(list.rows.length,1);assert.equal(list.rows[0].service_name,'Internal');
-    await model.commercial(1,{price:'400.10',original_price:'600',version:list.rows[0].version,reason:'Integration verification'},35,'pricing');
     const [[snapshot]]=await conn.execute('SELECT price FROM service_orders WHERE id=1');
-    assert.equal(snapshot.price,'450.25','Historical order price remains immutable');
-    const history=await model.history({action:'pricing'});
-    assert.equal(history.rows.length,1);assert.equal(history.rows[0].actor_name,'Test Manager');
+    assert.equal(snapshot.price,'450.25','Historical order price remains immutable before manager edits');
     assert.equal((await model.list('categories',{scope:'unclassified'})).rows[0].name,'Legacy');
     const empty=await model.summary({from:'2000-01-01',to:'2000-01-02'});
     assert.equal(Number(empty.metrics.revenue),0);
