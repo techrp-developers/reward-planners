@@ -16,7 +16,8 @@ Object.assign(process.env, {
   OTP_BYPASS_IDENTIFIERS: "bypass@acme.test",
   OTP_BYPASS_CODE: "999999",
 });
-delete process.env.SSO_PERSONAL_GOOGLE_ENABLED;
+// Keep the disabled fixture independent of a developer's enabled local .env.
+process.env.SSO_PERSONAL_GOOGLE_ENABLED = "false";
 
 const employees = [
   { id: 10, company_id: 1, name: "Asha", email: "asha@acme.test", phone: "9000000001", status: 1 },

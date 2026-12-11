@@ -192,6 +192,8 @@ const { normalizeEmployeePhone } = require("../utils/employeePhone");
         otp,
       },
     });
+    // Reason only (e.g. NO_RULE, TEMPLATE_NOT_FOUND): never the OTP or phone number.
+    if (!result.ok) console.error("Activation OTP WhatsApp not accepted:", result.reason);
     return result.ok;
   }
 
