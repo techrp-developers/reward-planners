@@ -7,6 +7,10 @@
  */
 const text = (value) => String(value || "").trim();
 
+// NSE wants "ARN-123456" and "E123456"; accept the bare digits people often store.
+const arnCode = (value) => (/^\d+$/.test(text(value)) ? `ARN-${text(value)}` : text(value).toUpperCase());
+const euinCode = (value) => (/^\d{6}$/.test(text(value)) ? `E${text(value)}` : text(value).toUpperCase());
+
 function loadConfig(env = process.env) {
   let pathOverrides = {};
   if (text(env.NSE_PATH_OVERRIDES)) {
@@ -28,8 +32,8 @@ function loadConfig(env = process.env) {
       pathOverrides,
     },
     distributor: {
-      arn: text(env.NSE_ARN_CODE),
-      euin: text(env.NSE_EUIN),
+      arn: arnCode(env.NSE_ARN_CODE),
+      euin: euinCode(env.NSE_EUIN),
       subBrokerCode: text(env.NSE_SUB_BROKER_CODE),
     },
     clientCodePrefix: text(env.NSE_CLIENT_CODE_PREFIX || "RP").toUpperCase(),
@@ -52,6 +56,8 @@ function missingSettings(config) {
   const missing = Object.keys(required).filter((name) => !required[name]);
   if (Buffer.from(config.dataKey, "base64").length !== 32) missing.push("MF_DATA_ENCRYPTION_KEY");
   if (!/^[A-Z0-9]{1,3}$/.test(config.clientCodePrefix)) missing.push("NSE_CLIENT_CODE_PREFIX");
+  if (config.distributor.arn && !/^ARN-\d+$/.test(config.distributor.arn)) missing.push("NSE_ARN_CODE");
+  if (config.distributor.euin && !/^E\d{6}$/.test(config.distributor.euin)) missing.push("NSE_EUIN");
   return missing;
 }
 

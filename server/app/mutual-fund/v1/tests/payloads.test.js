@@ -77,6 +77,13 @@ test("missing configuration is reported by name", () => {
     ["NSE_API_SECRET", "MF_DATA_ENCRYPTION_KEY"]);
 });
 
+test("ARN and EUIN are normalised to NSE's format, and malformed ones are refused", () => {
+  const distributor = (arn, euin) => loadConfig({ ...TEST_ENV, NSE_ARN_CODE: arn, NSE_EUIN: euin }).distributor;
+  assert.deepEqual(distributor("123456", "654321"), { arn: "ARN-123456", euin: "E654321", subBrokerCode: "" });
+  assert.deepEqual(distributor("arn-123456", "e654321"), { arn: "ARN-123456", euin: "E654321", subBrokerCode: "" });
+  assert.deepEqual(missingSettings(loadConfig({ ...TEST_ENV, NSE_ARN_CODE: "12AB", NSE_EUIN: "E12" })), ["NSE_ARN_CODE", "NSE_EUIN"]);
+});
+
 test("scheme master parsing is header based and refuses unknown layouts", () => {
   const rows = parseSchemeMaster("Scheme Code|Scheme Name|ISIN|Purchase Allowed\nABC-GR|Abc Fund|INF000000001|N\n");
   assert.equal(rows[0].scheme_code, "ABC-GR");
