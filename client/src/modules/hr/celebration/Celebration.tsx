@@ -6,6 +6,7 @@ import { useAuth } from '../../../common/auth/useAuth';
 import { button, field, label } from '../components/styles';
 import { Card, CardHeader, PageHeader } from '../components/ui';
 import CelebrationRequests from './CelebrationRequests';
+import CakeBooking from './CakeBooking';
 import { cakeFields, eventFields, commonFields, kindLabels, type CelebrationKind, type CelebrationForm } from './fields';
 
 export default function Celebration() {
@@ -57,7 +58,8 @@ export default function Celebration() {
       {(['cake', 'event', 'dining'] as const).map(value => <button type="button" aria-pressed={tab === value} key={value} disabled={busy} className={tab === value ? button.primary : button.secondary} onClick={() => { setTab(value); setError(''); setSuccess(''); }}>{value === 'cake' ? <FiGift /> : <FiCalendar />}{value === 'dining' ? 'Hosting & Dining' : kindLabels[value]}</button>)}
     </div>
     {success && <p role="status" className="rounded-xl bg-green-50 p-4 text-sm text-green-800">{success}</p>}
-    {tab === 'dining' ? <section aria-label="Hosting & Dining"><Card className="min-h-64"><CardHeader title="Hosting & Dining" /></Card></section> : <>
+    <div hidden={tab !== 'cake'}><CakeBooking /></div>
+    {tab === 'cake' ? null : tab === 'dining' ? <section aria-label="Hosting & Dining"><Card className="min-h-64"><CardHeader title="Hosting & Dining" /><p className="px-6 pb-6 text-sm text-slate-500">Hosting &amp; Dining is not available at the moment. Please check back soon.</p></Card></section> : <>
     <Card>
     <form onSubmit={submit}>
       <CardHeader title={kindLabels[kind]} description={`${kind === 'cake' ? 'Choose a cake and tell us when and where it should arrive.' : 'Tell us about your event, guest count and the services you need.'} All times are India time (IST).`} />

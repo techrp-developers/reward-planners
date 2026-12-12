@@ -15,15 +15,30 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); });
 function fill(label: string, value: string) { fireEvent.change(screen.getByLabelText(label), { target: { value } }); }
 function dates() { fill('Date *', '2099-12-20'); fill('Time (India time) *', '15:00'); }
 
-it('cake request prefills HR contact details and submits cake preferences', async () => {
+it('cake catalogue checks availability and completes a demo checkout without submitting an order', async () => {
   render(<Celebration />);
-  expect((screen.getByLabelText('Contact phone *') as HTMLInputElement).value).toBe('9876543210');
-  fill('Recipient / team *', 'Engineering birthdays'); fill('Cake flavour *', 'Chocolate'); dates(); fill('Delivery address *', 'Pune office');
-  fireEvent.click(screen.getByRole('button', { name: 'Send cake request' }));
-  await waitFor(() => expect(api.post).toHaveBeenCalledOnce());
-  expect(api.post.mock.calls[0][1]).toMatchObject({ kind: 'cake', flavour: 'Chocolate', quantity: '1', contact_phone: '9876543210' });
-  expect(api.post.mock.calls[0][1].company_id).toBeUndefined();
-  expect(await screen.findByText(/CEL-12.*awaiting confirmation/)).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'View Chocolate Truffle' }));
+  const checkout = screen.getByRole('button', { name: /Proceed to checkout/ }) as HTMLButtonElement;
+  expect(checkout.disabled).toBe(true);
+  fill('Check delivery availability', '999999');
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+  expect(screen.getByText(/outside our demo delivery area/)).toBeTruthy();
+  fill('Check delivery availability', '411001');
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+  expect(checkout.disabled).toBe(false);
+  fill('Check delivery availability', '400001');
+  expect(checkout.disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+  fireEvent.click(screen.getByRole('button', { name: '1 kg' }));
+  fill('Message on cake', 'Happy birthday!');
+  fireEvent.click(checkout);
+  expect((screen.getByLabelText('Recipient name *') as HTMLInputElement).value).toBe('HR Person');
+  fill('Delivery address *', 'Mumbai office'); fill('Delivery date *', '2099-12-20');
+  fireEvent.click(screen.getByRole('button', { name: 'Continue to payment' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Pay \u20b91,338 (demo)' }));
+  expect(screen.getByText('Demo checkout complete!')).toBeTruthy();
+  expect(api.post).not.toHaveBeenCalled();
+  await waitFor(() => expect(api.get).toHaveBeenCalled());
 });
 it('event request submits guest count, duration and services', async () => {
   render(<Celebration />); fireEvent.click(screen.getByRole('button', { name: 'Book Events' }));
@@ -34,23 +49,23 @@ it('event request submits guest count, duration and services', async () => {
   expect(api.post.mock.calls[0][1]).toMatchObject({ kind: 'event', guests: '80', services: 'Catering and decoration' });
 });
 it('Hosting & Dining stays empty and switching tabs preserves cake drafts', async () => {
-  render(<Celebration />); fill('Recipient / team *', 'Birthday draft');
+  render(<Celebration />); fireEvent.click(screen.getByRole('button', { name: 'View Chocolate Truffle' })); fill('Message on cake', 'Birthday draft');
   fireEvent.click(screen.getByRole('button', { name: 'Hosting & Dining' }));
   expect(screen.getByRole('region', { name: 'Hosting & Dining' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Send .* request/ })).toBeNull();
   expect(screen.queryByLabelText('Contact phone *')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: 'Schedule a Cake' }));
-  expect((screen.getByLabelText('Recipient / team *') as HTMLInputElement).value).toBe('Birthday draft');
+  expect((screen.getByLabelText('Message on cake') as HTMLInputElement).value).toBe('Birthday draft');
   await waitFor(() => expect(api.get).toHaveBeenCalled());
   expect(api.post).not.toHaveBeenCalled();
 });
 it('failed submissions retain entered details and the same retry key', async () => {
   api.post.mockRejectedValue(new Error('offline'));
-  render(<Celebration />); fill('Recipient / team *', 'Birthday'); fill('Cake flavour *', 'Vanilla'); dates(); fill('Delivery address *', 'Office');
-  fireEvent.click(screen.getByRole('button', { name: 'Send cake request' }));
+  render(<Celebration />); fireEvent.click(screen.getByRole('button', { name: 'Book Events' })); fill('Event name *', 'Birthday'); fill('Event type *', 'Team gathering'); fill('Expected guests *', '20'); dates(); fill('Venue / preferred location *', 'Office');
+  fireEvent.click(screen.getByRole('button', { name: 'Send event request' }));
   await screen.findByRole('alert');
-  expect((screen.getByLabelText('Cake flavour *') as HTMLInputElement).value).toBe('Vanilla');
-  fireEvent.click(screen.getByRole('button', { name: 'Send cake request' }));
+  expect((screen.getByLabelText('Event type *') as HTMLInputElement).value).toBe('Team gathering');
+  fireEvent.click(screen.getByRole('button', { name: 'Send event request' }));
   await waitFor(() => expect(api.post).toHaveBeenCalledTimes(2));
   expect(api.post.mock.calls[0][1].request_key).toBe(api.post.mock.calls[1][1].request_key);
 });
