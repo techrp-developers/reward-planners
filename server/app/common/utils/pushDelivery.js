@@ -64,7 +64,10 @@ function selectDeliveryTokens({ deviceRows = [], legacyToken = null, legacyToken
   for (const row of deviceRows) {
     if (!row?.fcm_token || seen.has(row.fcm_token)) continue;
     seen.add(row.fcm_token);
-    targets.push({ token: row.fcm_token, tokenId: row.id ?? null, platform: row.platform ?? null, firebaseProjectId: row.firebase_project_id ?? null });
+    targets.push({
+      token: row.fcm_token, tokenId: row.id ?? null, platform: row.platform ?? null, firebaseProjectId: row.firebase_project_id ?? null,
+      rejectedByPrimary: Boolean(Number(row.rejected_by_primary || 0)),
+    });
   }
 
   if (legacyToken && !legacyTokenTracked && !seen.has(legacyToken)) {
@@ -72,6 +75,28 @@ function selectDeliveryTokens({ deviceRows = [], legacyToken = null, legacyToken
   }
 
   return targets;
+}
+
+/**
+ * Split targets into those this server can deliver to and those it cannot:
+ *   - registered to a known Firebase project this server has no credentials
+ *     for (an older app build), or
+ *   - with unknown project, but already rejected by the primary project with
+ *     SenderId mismatch since the device last registered (rejectedByPrimary),
+ *     while no legacy Firebase app is available to try instead.
+ * Nothing is deactivated: the registration stays valid for its own project,
+ * and a fresh registration (app update / login) clears rejectedByPrimary.
+ */
+function partitionCompatibleTargets(targets, { primaryProjectId, legacyProjectId = null }) {
+  const sendable = new Set([primaryProjectId, legacyProjectId].filter(Boolean));
+  const send = [];
+  const incompatible = [];
+  for (const target of targets) {
+    const otherProject = Boolean(target.firebaseProjectId) && !sendable.has(target.firebaseProjectId);
+    const rejected = Boolean(target.rejectedByPrimary) && !target.firebaseProjectId && !legacyProjectId;
+    (otherProject || rejected ? incompatible : send).push(target);
+  }
+  return { send, incompatible };
 }
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -112,6 +137,7 @@ module.exports = {
   getErrorCode,
   hashToken,
   maskToken,
+  partitionCompatibleTargets,
   selectDeliveryTokens,
   sendWithRetry,
 };

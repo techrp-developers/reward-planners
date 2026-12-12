@@ -84,7 +84,7 @@ function BasicForm({ data, categories, onSaved }: { data: ServiceDetail; categor
       <label>Service pricing type (variants may override)<select name="pricing_mode" defaultValue={service.pricing_mode}><option value="legacy">Legacy (price includes GST)</option><option value="fixed_price">Fixed fee + GST</option><option value="enquiry_only">Enquiry only</option></select></label>
       {service.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This service is live. I confirm a pricing-type change applies to customers immediately.</label>}
     </fieldset>
-    <label>Change reason<textarea name="reason" required maxLength={500} rows={2} /></label>
+    <input type="hidden" name="reason" value="Updated from Service Master" />
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save details'}</button></footer>
   </form></section>;
@@ -175,7 +175,7 @@ function VariantPricing({ service, variant, rewardCapability, onSaved }: { servi
       </>)}
     </fieldset>
     {live && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This variant is live. I confirm customers will pay the new price immediately.</label>}
-    <label>Change reason<textarea name="reason" required maxLength={500} rows={2} /></label>
+    <input type="hidden" name="reason" value="Updated from Service Master" />
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save pricing'}</button></footer>
   </form></section>;
@@ -236,7 +236,7 @@ function VisibilityForm({ data, onSaved }: { data: ServiceDetail; onSaved: (mess
     <label className="sm-checkbox"><input type="checkbox" name="is_popular" defaultChecked={Number(service.is_popular) === 1} />Popular</label>
     <label className="sm-checkbox"><input type="checkbox" name="is_recommended" defaultChecked={Number(service.is_recommended) === 1} />Recommended</label>
     <label className="sm-checkbox"><input type="checkbox" name="show_enquiry" defaultChecked={Number(service.show_enquiry) === 1} />Show Enquire Now</label>
-    <label>Change reason<textarea name="reason" required maxLength={500} rows={2} /></label>
+    <input type="hidden" name="reason" value="Updated from Service Master" />
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save visibility'}</button></footer>
   </form></section>;

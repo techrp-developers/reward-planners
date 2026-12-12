@@ -89,7 +89,7 @@ export function PublicationDialog({ action, onClose, onDone }: { action: Action;
     <div className="sm-notice"><strong>{action.row.service_name}</strong><span>{action.action === 'publish' ? ' Publishing applies any staged pricing and makes the service visible to customers immediately. The server validates GST, HSN/SAC and reward values first.' : action.action === 'archive' ? ' Archived services are hidden. Orders and history are kept; nothing is deleted.' : ' The service is hidden from customers. Existing orders are unaffected.'}</span></div>
     {action.action === 'publish' && <label className="sm-checkbox"><input type="checkbox" name="ack" />I am authorised to activate the approved reward earning and redemption values for this service.</label>}
     {action.action === 'publish' && action.row.publication_status === 'archived' && <label className="sm-checkbox"><input type="checkbox" name="restore" required />Restore this archived service.</label>}
-    <label>Change reason<textarea name="reason" required maxLength={500} rows={3} /></label>
+    <input type="hidden" name="reason" value={`${actionText[action.action]} from Service dashboard`} />
     {error && <ErrorState message={error} />}
     <footer><button type="button" className="sm-btn" onClick={onClose} disabled={saving}>Cancel</button><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Working…' : actionText[action.action]}</button></footer>
   </form></Drawer>;

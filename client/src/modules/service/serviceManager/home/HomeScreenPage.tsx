@@ -319,7 +319,7 @@ function BannerDrawer({ banner, onClose, onSaved }: { banner: Banner | null; onC
     <label>Show from<input name="start_at" type="datetime-local" defaultValue={toLocal(banner?.start_at)} /></label>
     <label>Show until<input name="end_at" type="datetime-local" defaultValue={toLocal(banner?.end_at)} /></label>
     <label className="sm-checkbox"><input type="checkbox" name="is_active" defaultChecked={banner ? Number(banner.is_active) === 1 : true} />Active</label>
-    <label>Change reason<textarea name="reason" required maxLength={500} rows={2} /></label>
+    <input type="hidden" name="reason" value="Banner saved from Service dashboard" />
     {error && <ErrorState message={error} />}
     <footer><button type="button" className="sm-btn" onClick={onClose}>Cancel</button><button className="sm-btn sm-primary" disabled={saving}><Upload size={15} />{saving ? 'Saving…' : 'Save banner'}</button></footer>
   </form></Drawer>;
@@ -383,7 +383,7 @@ function PreviewSection({ section }: { section: PreviewResult['sections'][number
 function ReasonDialog({ title, action, description, onClose, onSubmit }: { title: string; action: string; description: string; onClose: () => void; onSubmit: (reason: string) => Promise<void> }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
   return <Drawer title={title} onClose={onClose}><form className="sm-form" onSubmit={async event => { event.preventDefault(); setSaving(true); setError(''); try { await onSubmit(String(new FormData(event.currentTarget).get('reason'))); } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); } }}>
-    <p className="sm-help">{description}</p><label>Change reason<textarea name="reason" required maxLength={500} rows={3} /></label>{error && <ErrorState message={error} />}
+    <p className="sm-help">{description}</p><input type="hidden" name="reason" value={`${title} from Service dashboard`} />{error && <ErrorState message={error} />}
     <footer><button type="button" className="sm-btn" onClick={onClose}>Cancel</button><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Working…' : action}</button></footer></form></Drawer>;
 }
 function PublishDialog({ dirty, save, token, onClose, onDone }: { dirty: boolean; save: () => Promise<boolean>; token?: string; onClose: () => void; onDone: (message: string) => void }) {

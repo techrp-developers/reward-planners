@@ -308,6 +308,10 @@ async function processRecipient(recipient, campaign, preferences, now = new Date
   if (result.skipped && result.reason === "missing_fcm_token") {
     return { ...base, status: "inbox_only", attempts: Number(recipient.attempts || 0) + 1, devices_attempted: 0, devices_accepted: 0, skip_reason: "no_active_device" };
   }
+  // Only devices registered to another Firebase project (older app build).
+  if (result.skipped && result.reason === "no_compatible_device") {
+    return { ...base, status: "inbox_only", attempts: Number(recipient.attempts || 0) + 1, devices_attempted: 0, devices_accepted: 0, skip_reason: "no_compatible_device" };
+  }
   if (result.skipped && result.reason === "firebase_disabled") {
     return { ...base, ...retryOrFail(recipient, now, "firebase_disabled") };
   }

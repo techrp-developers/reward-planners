@@ -88,6 +88,10 @@ async function save(req,res) {
 }
 router.post('/catalog/:kind',upload.single('image'),handle(save));
 router.patch('/catalog/:kind/:id',upload.single('image'),handle(save));
+router.delete('/catalog/:kind/:id',handle(async(req,res)=>{
+  if(!['categories','services','variants'].includes(req.params.kind))throw P.invalid('Unknown catalogue type.');
+  res.json({success:true,data:await workspace.remove(req.params.kind,P.id(req.params.id),req.body||{},req.user.user_id)});
+}));
 router.patch('/pricing/:id',handle(async(req,res)=>res.json({success:true,data:await workspace.commercial(P.id(req.params.id),req.body,req.user.user_id,'pricing',req.user.role)})));
 router.patch('/reward-rules/:id',handle(async(req,res)=>res.json({success:true,data:await workspace.commercial(P.id(req.params.id),req.body,req.user.user_id,'rewards',req.user.role)})));
 router.post('/reward-rules/preview',handle(async(req,res)=>{

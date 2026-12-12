@@ -134,6 +134,9 @@ export interface CampaignSummary {
   recipients: number; queued: number; pendingRetry: number; attempted: number; sent: number;
   inboxCreated?: number; inboxOnly?: number; opened?: number | null;
   firebaseAccepted: number; failed: number; skipped: number; cancelled: number;
+  eligible?: number; policySkipped?: number; noActiveDevice?: number; noCompatibleDevice?: number;
+  /** Per-device Firebase results from notification_push_attempts (null if not logged). */
+  push?: { attempts: number; accepted: number; rejected: number; invalidRegistrations: number; errors: { code: string | null; total: number }[] } | null;
 }
 
 export interface Campaign {

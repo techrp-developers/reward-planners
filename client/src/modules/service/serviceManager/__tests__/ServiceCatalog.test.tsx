@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-const mocks = vi.hoisted(() => ({ catalogue: vi.fn(), options: vi.fn() }));
+const mocks = vi.hoisted(() => ({ catalogue: vi.fn(), options: vi.fn(), del: vi.fn() }));
+vi.mock('../../../../common/api/api', () => ({ api: { delete: mocks.del, patch: vi.fn(), post: vi.fn(), get: vi.fn() } }));
 vi.mock('../shared/workspaceApi', async importOriginal => ({
   ...await importOriginal<typeof import('../shared/workspaceApi')>(),
   getCatalogue: mocks.catalogue, catalogueOptions: mocks.options,
 }));
 import ServiceCatalogPage from '../serviceListings/pages/ServiceCatalogPage';
+// jsdom has no <dialog> modal API; the editor drawer calls showModal()/close().
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 beforeEach(() => { mocks.options.mockResolvedValue([]); });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 const page = (name: string, total = 41) => ({ rows: [{ id: 1, name, status: 1, version: '{}' }], page: 1, limit: 20, total });
@@ -43,4 +47,42 @@ it('ignores an older empty search response after a newer result arrives', async 
   await act(async () => { resolveOld({ rows: [], total: 0, page: 1, limit: 20 }); });
   expect(screen.getByText('New result')).toBeTruthy();
   expect(screen.queryByText('No categories found')).toBeNull();
+});
+
+it('deletes a record after one confirmation, with an automatic audit reason, then reloads the list', async () => {
+  mocks.catalogue.mockResolvedValue(page('Duplicate category'));
+  mocks.del.mockResolvedValue({ data: { success: true } });
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Duplicate category' }));
+  await vi.waitFor(() => expect(mocks.del).toHaveBeenCalledWith(expect.stringMatching(/\/catalog\/categories\/1$/), { data: { reason: 'Deleted from Service dashboard', version: '{}' } }));
+  expect(await screen.findByText(/Deleted Duplicate category/)).toBeTruthy();
+  confirm.mockRestore();
+});
+
+it('does nothing when the confirmation is cancelled, and shows why the server refused a record in use', async () => {
+  mocks.catalogue.mockResolvedValue(page('Used category'));
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
+  mocks.del.mockRejectedValue(new Error('This category cannot be deleted because it is used by 3 services. Deactivate it instead to keep that history.'));
+  mount();
+  fireEvent.click(await screen.findByRole('button', { name: 'Delete Used category' }));
+  expect(mocks.del).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Delete Used category' }));
+  expect(await screen.findByText(/used by 3 services/)).toBeTruthy();
+  confirm.mockRestore();
+});
+
+it('a variant can reuse its service image, keep its own, or upload a new one, with a matching preview', async () => {
+  mocks.catalogue.mockResolvedValue({ rows: [{ id: 7, variant_name: 'Two-wheeler', title: 'Two-wheeler licence', service_id: 3, status: 1, version: '{}', image_url: 'public/v7.webp', parent_service_image: 'public/s3.webp' }], page: 1, limit: 20, total: 1 });
+  render(<MemoryRouter initialEntries={['/service/catalog/variants']}><Routes><Route path="/service/catalog/:section" element={<ServiceCatalogPage />} /></Routes></MemoryRouter>);
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Two-wheeler' }));
+  expect(screen.getByAltText('Current image').getAttribute('src')).toContain('v7.webp');
+  expect(screen.queryByLabelText(/up to 5 MB/)).toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: 'Use service image' }));
+  expect(screen.getByAltText('Service image').getAttribute('src')).toContain('s3.webp');
+  expect(document.querySelector('input[name="use_service_image"]')).not.toBeNull();
+  fireEvent.click(screen.getByRole('radio', { name: 'Upload new image' }));
+  expect(screen.getByLabelText(/up to 5 MB/)).toBeTruthy();
+  expect(document.querySelector('input[name="use_service_image"]')).toBeNull();
+  expect(screen.queryByLabelText(/Change reason/)).toBeNull();
 });

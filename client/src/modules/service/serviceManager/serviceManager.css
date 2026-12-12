@@ -308,3 +308,83 @@
 .shm-p-bundle { flex: 0 0 236px; min-height: 140px; align-content: start; }
 .shm-p-bundle-foot { display: flex; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 8px; }
 .shm-p-bundle-foot .shm-p-cta { margin: 0; }
+
+/* ------------------------------------------------------------------
+   Modern refresh (Service Manager). Visual only: same classes, same
+   layout structure. Remove this block to return to the previous look.
+   ------------------------------------------------------------------ */
+.sm-workspace { --sm-accent: #852baf; --sm-accent-soft: #f6effa; --sm-ring: 0 0 0 3px rgba(133, 43, 175, .16); --sm-shadow: 0 1px 2px rgba(15, 23, 42, .04), 0 4px 16px rgba(15, 23, 42, .05); gap: 20px; }
+.sm-page-header h1 { font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
+.sm-page-header > div > p:last-child { line-height: 1.6; }
+
+/* Cards */
+.sm-panel, .sm-kpi { border-color: #eceef3; border-radius: 16px; box-shadow: var(--sm-shadow); }
+.sm-panel { padding: 22px; }
+.sm-kpi { transition: transform .15s ease, box-shadow .15s ease; }
+.sm-kpi:hover { transform: translateY(-1px); box-shadow: 0 8px 24px rgba(15, 23, 42, .08); }
+
+/* Buttons */
+.sm-btn { border-radius: 10px; min-height: 38px; padding: 8px 15px; font-weight: 600; transition: background .15s, border-color .15s, box-shadow .15s, transform .05s; }
+.sm-btn:hover:not(:disabled) { border-color: #c9a6dc; background: #fdfbfe; }
+.sm-btn:active:not(:disabled) { transform: translateY(1px); }
+.sm-btn:focus-visible, .sm-icon-btn:focus-visible, .sm-text-btn:focus-visible { outline: none; box-shadow: var(--sm-ring); }
+.sm-primary { background: linear-gradient(180deg, #9134bd, #852baf); border-color: #7a26a1; box-shadow: 0 1px 2px rgba(133, 43, 175, .25); }
+.sm-primary:hover:not(:disabled) { background: linear-gradient(180deg, #8530ad, #722396); border-color: #6a2090; }
+.sm-icon-btn { border-radius: 9px; border-color: #eceef3; background: #fff; color: #475569; transition: background .15s, color .15s, border-color .15s; }
+.sm-icon-btn:hover { background: var(--sm-accent-soft, #f6effa); color: #852baf; border-color: #e4d2ee; }
+.sm-icon-btn[aria-label^="Delete"]:hover { background: #fef2f2; color: #dc2626; border-color: #fecaca; }
+.sm-text-btn { border-radius: 8px; padding: 7px 10px; font-weight: 600; }
+.sm-text-btn:hover { background: #f6effa; }
+
+/* Tabs as pills */
+.sm-tabs { gap: 6px; border-bottom: 0; padding: 4px; background: #f4f5f8; border-radius: 12px; width: fit-content; max-width: 100%; overflow-x: auto; }
+.sm-tabs a, .sm-tabs button { padding: 8px 16px; border: 0; border-radius: 9px; font-weight: 600; color: #64748b; white-space: nowrap; }
+.sm-tabs a:hover, .sm-tabs button:hover { color: #852baf; }
+.sm-tabs .sm-tab-active { background: #fff; color: #852baf; box-shadow: 0 1px 3px rgba(15, 23, 42, .1); }
+
+/* Toolbar and search */
+.sm-toolbar { margin-bottom: 14px; }
+.sm-search { border-radius: 10px; background: #f8f9fb; border-color: #eceef3; min-height: 38px; transition: box-shadow .15s, border-color .15s, background .15s; }
+.sm-search:focus-within { background: #fff; border-color: #c9a6dc; box-shadow: var(--sm-ring); }
+.sm-workspace select, .sm-form input:not([type="checkbox"]):not([type="radio"]):not([type="file"]), .sm-form select, .sm-form textarea { border-radius: 10px; border: 1px solid #e2e5ec; background: #fff; min-height: 38px; padding: 8px 11px; transition: border-color .15s, box-shadow .15s; }
+.sm-workspace select:focus, .sm-form input:focus, .sm-form select:focus, .sm-form textarea:focus { outline: none; border-color: #b88ace; box-shadow: var(--sm-ring); }
+
+/* Tables */
+.sm-table-wrap { border: 1px solid #eef0f4; border-radius: 12px; }
+.sm-table th { background: #f8f9fb; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; padding: 12px 14px; }
+.sm-table td { padding: 14px; border-bottom-color: #f1f2f6; }
+.sm-table tbody tr { transition: background .12s; }
+.sm-table tbody tr:hover { background: #fcfaff; }
+.sm-table tbody tr:last-child td { border-bottom: 0; }
+.sm-entity img, .sm-entity-initial { border-radius: 10px; }
+
+/* Badges and notices */
+.sm-badge { border-radius: 999px; padding: 4px 10px; font-weight: 600; }
+.sm-notice { border-radius: 12px; border-color: #ead9f2; background: linear-gradient(180deg, #fcf8fe, #f9f3fc); }
+
+/* Drawer and forms: sticky actions so Save is always reachable */
+.sm-drawer { border-radius: 18px 0 0 18px; box-shadow: -12px 0 40px rgba(15, 23, 42, .12); }
+.sm-drawer::backdrop { background: rgba(25, 16, 35, .38); backdrop-filter: blur(2px); }
+.sm-drawer > header { padding: 18px 24px; }
+.sm-form { gap: 18px; }
+.sm-form > label, .sm-form fieldset > label { color: #334155; font-weight: 600; }
+.sm-form fieldset { border-color: #eceef3; border-radius: 14px; background: #fcfcfd; }
+.sm-form footer { position: sticky; bottom: 0; margin: 4px -24px -24px; padding: 14px 24px; background: rgba(255, 255, 255, .96); backdrop-filter: blur(4px); border-top-color: #eceef3; }
+.sm-help { color: #64748b; font-size: 12px; line-height: 1.6; }
+
+/* Image picker (catalogue editor) */
+.sm-image-field { gap: 12px; }
+.sm-segmented { display: inline-flex; flex-wrap: wrap; gap: 4px; padding: 4px; background: #f1f2f6; border-radius: 12px; width: fit-content; }
+.sm-segmented label { display: inline-flex; align-items: center; gap: 6px; padding: 7px 12px; border-radius: 9px; font-size: 12px; font-weight: 600; color: #64748b; cursor: pointer; }
+.sm-segmented input { position: absolute; opacity: 0; pointer-events: none; }
+.sm-segmented label:has(input:checked) { background: #fff; color: #852baf; box-shadow: 0 1px 3px rgba(15, 23, 42, .12); }
+.sm-segmented label:has(input:disabled) { opacity: .45; cursor: not-allowed; }
+.sm-segmented label:has(input:focus-visible) { box-shadow: var(--sm-ring); }
+.sm-file { display: grid; gap: 8px; font-size: 12px; color: #64748b; }
+.sm-file input[type="file"] { padding: 14px; border: 1.5px dashed #d8c2e6; border-radius: 12px; background: #fdfaff; cursor: pointer; }
+.sm-file input[type="file"]:hover { border-color: #b88ace; background: #faf4fd; }
+.sm-image-figure { display: grid; gap: 6px; margin: 0; }
+.sm-image-figure figcaption { font-size: 11px; font-weight: 600; color: #64748b; }
+.sm-image-figure .sm-image-preview { border-radius: 12px; background: #f8f9fb; padding: 6px; }
+
+@media (prefers-reduced-motion: reduce) { .sm-workspace *, .sm-drawer * { transition: none !important; } }

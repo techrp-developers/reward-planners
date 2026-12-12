@@ -16,7 +16,7 @@
     "start": "node app.js",
     "dev": "nodemon app.js",
     "test:service-p0": "node --test app/service/v1/tests/p0Safety.db.test.js",
-    "test:service-manager": "node --test --test-force-exit tests/serviceRouteMount.test.js app/service/v1/tests/managerWorkspace.test.js app/service/v1/tests/managerRoute.test.js app/service/v1/tests/managerCancellationAudit.test.js app/service/v1/tests/managerWorkspace.db.test.js app/service/v1/tests/serviceRewards.test.js app/service/v1/tests/serviceOffers.test.js app/service/v1/tests/paymentState.test.js app/service/v1/tests/serviceReadiness.test.js app/service/v1/tests/serviceMasterRewards.test.js app/service/v1/tests/legacyVariantPricing.test.js",
+    "test:service-manager": "node --test --test-force-exit tests/serviceRouteMount.test.js app/service/v1/tests/managerWorkspace.test.js app/service/v1/tests/managerRoute.test.js app/service/v1/tests/managerCancellationAudit.test.js app/service/v1/tests/managerWorkspace.db.test.js app/service/v1/tests/managerCatalogueEditDelete.db.test.js app/service/v1/tests/serviceRewards.test.js app/service/v1/tests/serviceOffers.test.js app/service/v1/tests/paymentState.test.js app/service/v1/tests/serviceReadiness.test.js app/service/v1/tests/serviceMasterRewards.test.js app/service/v1/tests/legacyVariantPricing.test.js",
     "test:promotions": "node --test tests/rmPromotions.test.js",
     "migrate:rm-promotions": "node scripts/migrate-rm-promotions.js",
     "migrate:flea-market-invoices": "node scripts/migrate-invoices-add-flea-market-schedule.js",

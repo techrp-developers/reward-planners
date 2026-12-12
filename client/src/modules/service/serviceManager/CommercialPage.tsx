@@ -254,7 +254,7 @@ function CommercialEditor({ row, rewards, capability, mrpSupported, onClose, onS
         </fieldset>
       </>}
       {live && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" required />This variant is live. I confirm this change affects future customer prices immediately.</label>}
-      <label>Change reason<textarea name="reason" maxLength={500} required rows={3} /></label>
+      <input type="hidden" name="reason" value="Pricing or rewards updated from Service dashboard" />
       {error && <ErrorState message={error} />}
       <footer>
         <button className="sm-btn" type="button" disabled={saving} onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) onClose(); }}>Cancel</button>

@@ -21,7 +21,7 @@ export default function BookingFormTab({ serviceId }: { serviceId: number }) {
   const [config, setConfig] = useState<BookingFormConfig | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [working, setWorking] = useState<BookingDefinition | null>(null), [dirty, setDirty] = useState(false);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
-  const [busy, setBusy] = useState(false), [reason, setReason] = useState(''), [versions, setVersions] = useState<Awaited<ReturnType<typeof bookingFormVersions>> | null>(null);
+  const [busy, setBusy] = useState(false), [reason] = useState('Booking form updated from Service dashboard'), [versions, setVersions] = useState<Awaited<ReturnType<typeof bookingFormVersions>> | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true); setError('');
@@ -53,7 +53,7 @@ export default function BookingFormTab({ serviceId }: { serviceId: number }) {
     if (dirty) await saveBookingFormDraft(serviceId, { definition: working, token: config.draft?.token });
     const fresh = await getBookingForm(serviceId);
     const result = await bookingFormAction(serviceId, 'publish', { reason, token: fresh.draft?.token });
-    setReason(''); await load(); return `Version ${result.version_no} published. New bookings use it; existing orders keep the version they were booked with.`;
+    await load(); return `Version ${result.version_no} published. New bookings use it; existing orders keep the version they were booked with.`;
   });
   const discard = () => run(async () => { await bookingFormAction(serviceId, 'discard', { reason: reason || 'Draft discarded' }); await load(); return 'Draft discarded.'; });
 
@@ -92,10 +92,9 @@ export default function BookingFormTab({ serviceId }: { serviceId: number }) {
       <button className="sm-btn" disabled={working.fields.length >= 40} onClick={() => update({ ...working, fields: [...working.fields, blankField(working.fields.length)] })}><Plus size={15} />Add field</button>
 
       <div className="sm-form">
-        <label>Change reason (required to publish)<textarea rows={2} maxLength={500} value={reason} onChange={event => setReason(event.target.value)} /></label>
         <footer>
           {config.draft && <button className="sm-btn" disabled={busy} onClick={() => void discard()}><Trash2 size={15} />Discard draft</button>}
-          <button className="sm-btn sm-primary" disabled={busy || !reason.trim() || (!config.draft && !dirty)} onClick={() => void publish()}>{busy ? 'Working…' : 'Publish booking form'}</button>
+          <button className="sm-btn sm-primary" disabled={busy || (!config.draft && !dirty)} onClick={() => void publish()}>{busy ? 'Working…' : 'Publish booking form'}</button>
         </footer>
         <p className="sm-help">{config.orders_with_snapshot} order(s) have booking details frozen at the time of booking; publishing does not change them.</p>
       </div>
@@ -104,7 +103,7 @@ export default function BookingFormTab({ serviceId }: { serviceId: number }) {
     {versions && <section className="sm-panel"><div className="sm-toolbar"><strong>Version history</strong><button className="sm-btn" onClick={() => setVersions(null)}>Close</button></div>
       <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Version</th><th>State</th><th>Published</th><th>By</th><th>Reason</th><th /></tr></thead><tbody>
         {versions.map(row => <tr key={row.id}><td>{row.version_no}</td><td><StatusBadge status={row.state} /></td><td>{dateLabel(row.published_at || undefined)}</td><td>{row.published_by_name || '—'}</td><td>{row.note || '—'}</td>
-          <td><button className="sm-btn" disabled={busy || !reason.trim()} title={reason.trim() ? '' : 'Enter a change reason first'} onClick={() => void run(async () => { await restoreBookingForm(serviceId, row.id, reason); setVersions(null); await load(); return `Version ${row.version_no} copied into a new draft. Review and publish it to apply.`; })}><RotateCcw size={14} />Restore as draft</button></td></tr>)}
+          <td><button className="sm-btn" disabled={busy} onClick={() => void run(async () => { await restoreBookingForm(serviceId, row.id, reason); setVersions(null); await load(); return `Version ${row.version_no} copied into a new draft. Review and publish it to apply.`; })}><RotateCcw size={14} />Restore as draft</button></td></tr>)}
       </tbody></table>{!versions.length && <EmptyState title="No published versions yet" />}</div></section>}
 
     <section className="sm-panel"><div className="sm-notice">Post-payment documents and their conditions are configured in the <strong>Documents</strong> tab (draft, preview, approval, publish). Conditions there use the published booking form answers.</div></section>

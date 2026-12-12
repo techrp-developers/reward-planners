@@ -54,7 +54,7 @@ function ReconcileDrawer({ bundle, onClose, onSaved }: { bundle: BundlePricing; 
     {mode === 'item_prices' && <fieldset><legend>Bundle price per service</legend>{bundle.items.map(item => <label key={item.id}>{item.service_name} — {item.variant_title}<small> individually {item.individual_payable ? inr(item.individual_payable) : '—'}</small><input name={`item_${item.id}`} type="number" min="1" step="0.01" required defaultValue={item.price} /></label>)}</fieldset>}
     <label>Compare-at (original) price, optional<input name="original_price" type="number" min="0" step="0.01" defaultValue={bundle.original_price || ''} /></label>
     <label>Approval reference (who approved, ticket or email)<input name="approval_reference" required maxLength={120} /></label>
-    <label>Change reason<textarea name="reason" required maxLength={500} rows={2} /></label>
+    <input type="hidden" name="reason" value="Bundle pricing updated from Service dashboard" />
     {Number(bundle.status) === 1 && <label className="sm-checkbox"><input type="checkbox" name="confirm" required />This bundle is live. Customers will see and pay the new price immediately.</label>}
     {error && <ErrorState message={error} />}
     <footer><button type="button" className="sm-btn" onClick={onClose} disabled={saving}>Cancel</button><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Apply approved pricing'}</button></footer>

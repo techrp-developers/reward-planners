@@ -40,7 +40,6 @@ const MediaModel = require("../models/notificationMediaModel");
 const { INVALID_TOKEN_CODES } = require("../utils/pushDelivery");
 
 // FCM errors that prove a device registration is dead (analytics only).
-const INVALID_TOKEN_ERROR_CODES = [...INVALID_TOKEN_CODES];
 const { ANNOUNCEMENT_TYPES, CONTENT_TYPES, canSendNotifications, canManagePushNotifications, canManageRmCompanyAssignments, mediaIdForLanguage, mediaLanguageWarnings, notificationPermissionsFor } = require("../utils/campaignRules");
 const { DESTINATIONS, getDestination } = require("../utils/notificationDestinations");
 const {
@@ -1304,10 +1303,14 @@ class RmNotificationController {
                   COUNT(DISTINCT nc.campaign_id) AS campaigns, COUNT(r.recipient_id) AS recipients,
                   SUM(r.devices_accepted > 0) AS firebase_accepted, SUM(r.status = 'failed') AS failed,
                   SUM(r.attempts > 1) AS retried, SUM(r.image_fallback = 1) AS image_fallbacks,
-                  SUM(oe.outcome = 'opened_target') AS opened_target, SUM(oe.outcome = 'fallback') AS opened_fallback
+                  SUM(oe.opened_target) AS opened_target, SUM(oe.opened_fallback) AS opened_fallback
            FROM notification_campaign_recipients r
            JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
-           LEFT JOIN notification_open_events oe ON oe.notification_id = r.notification_id
+           LEFT JOIN (
+             SELECT notification_id, user_id, MAX(outcome = 'opened_target') AS opened_target,
+                    MAX(outcome = 'fallback') AS opened_fallback
+             FROM notification_open_events GROUP BY notification_id, user_id
+           ) oe ON oe.notification_id = r.notification_id AND oe.user_id = r.user_id
            WHERE ${where.join(" AND ")}
            GROUP BY nc.content_type, COALESCE(nc.destination_type, 'module_default')
            ORDER BY recipients DESC`,
@@ -1323,10 +1326,15 @@ class RmNotificationController {
       // come from the push attempt log; opens only from app-reported taps.
       const [[totals]] = await db.query(
         `SELECT COUNT(DISTINCT nc.campaign_id) AS campaigns, COUNT(r.recipient_id) AS recipients,
-                SUM(r.status IN ('sent', 'inbox_only')) AS in_inbox, SUM(r.status = 'skipped') AS excluded,
+                COUNT(n.notification_id) AS in_inbox, SUM(r.status = 'skipped') AS excluded,
+                SUM(r.notification_id IS NOT NULL OR r.attempts > 0) AS eligible,
+                SUM(r.status = 'skipped' AND r.skip_reason IN ('daily_cap_reached','quiet_hours','opted_out','no_consent_record')) AS policy_skipped,
+                SUM(r.status = 'inbox_only' AND r.skip_reason = 'no_active_device') AS no_active_device,
+                SUM(r.status = 'inbox_only' AND r.skip_reason = 'no_compatible_device') AS no_compatible_device,
                 SUM(r.status IN ('pending', 'processing')) AS queued,
                 SUM(r.devices_accepted > 0) AS firebase_accepted, SUM(r.status = 'failed') AS failed
          FROM notification_campaign_recipients r JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
+         LEFT JOIN notifications n ON n.notification_id = r.notification_id AND n.user_id = r.user_id
          WHERE ${where.join(" AND ")}`,
         params,
       );
@@ -1338,51 +1346,50 @@ class RmNotificationController {
          WHERE ${where.join(" AND ")} GROUP BY nc.category ORDER BY recipients DESC`,
         params,
       );
-      const [[devices]] = await db.query(
-        `SELECT COUNT(a.attempt_id) AS device_attempts, SUM(a.status = 'accepted') AS device_accepted,
-                SUM(a.status <> 'accepted') AS device_rejected,
-                SUM(a.error_code IN (${INVALID_TOKEN_ERROR_CODES.map(() => "?").join(",")})) AS invalid_registrations
-         FROM notification_campaign_recipients r JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
-         JOIN notification_push_attempts a ON a.notification_id = r.notification_id
-         WHERE ${where.join(" AND ")}`,
-        [...INVALID_TOKEN_ERROR_CODES, ...params],
-      );
+      const push = await CampaignModel.pushAttemptSummary(where.join(" AND "), params);
       let opened = null;
+      let openedWithAcceptedPush = null;
       if (opensAvailable) {
         const [[row]] = await db.query(
-          `SELECT COUNT(DISTINCT oe.notification_id) AS opened
+          `SELECT COUNT(DISTINCT oe.notification_id) AS opened,
+                  COUNT(DISTINCT CASE WHEN r.devices_accepted > 0 THEN oe.notification_id END) AS opened_with_accepted_push
            FROM notification_campaign_recipients r JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
-           JOIN notification_open_events oe ON oe.notification_id = r.notification_id
+           JOIN notification_open_events oe ON oe.notification_id = r.notification_id AND oe.user_id = r.user_id
            WHERE ${where.join(" AND ")}`,
           params,
         );
         opened = Number(row.opened || 0);
+        openedWithAcceptedPush = Number(row.opened_with_accepted_push || 0);
       }
       const accepted = Number(totals.firebase_accepted || 0);
       const summary = {
         campaigns: Number(totals.campaigns || 0),
         recipients: Number(totals.recipients || 0),
+        eligible: Number(totals.eligible || 0),
+        policySkipped: Number(totals.policy_skipped || 0),
+        noActiveDevice: Number(totals.no_active_device || 0),
+        noCompatibleDevice: Number(totals.no_compatible_device || 0),
         inInbox: Number(totals.in_inbox || 0),
         excluded: Number(totals.excluded || 0),
         queued: Number(totals.queued || 0),
         firebaseAccepted: accepted,
         failed: Number(totals.failed || 0),
-        deviceAttempts: Number(devices.device_attempts || 0),
-        deviceAccepted: Number(devices.device_accepted || 0),
-        deviceRejected: Number(devices.device_rejected || 0),
-        invalidRegistrations: Number(devices.invalid_registrations || 0),
+        deviceAttempts: push?.attempts ?? null,
+        deviceAccepted: push?.accepted ?? null,
+        deviceRejected: push?.rejected ?? null,
+        invalidRegistrations: push?.invalidRegistrations ?? null,
         // Taps reported by the app; null when open tracking is unavailable.
         opened,
         // Opens per employee whose push Firebase accepted. A lower bound:
         // taps on old app builds are not reported. Device delivery is not
         // measurable (FCM acceptance is not proof of display).
-        openRate: opened === null || !accepted ? null : Math.round((opened / accepted) * 1000) / 10,
+        openRate: openedWithAcceptedPush === null || !accepted ? null : Math.round((openedWithAcceptedPush / accepted) * 1000) / 10,
       };
 
       const n = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, typeof value === "string" && /^\d+$/.test(value) && key !== "day" ? Number(value) : value])));
       return res.json({
         success: true,
-        data: { summary, byCategory: n(byCategory), byModule: n(byModule), byLanguage: n(byLanguage), skipReasons: n(skipReasons), byDay: n(byDay), byContent: n(byContent), opensAvailable },
+        data: { summary, firebaseErrors: push?.errors ?? null, byCategory: n(byCategory), byModule: n(byModule), byLanguage: n(byLanguage), skipReasons: n(skipReasons), byDay: n(byDay), byContent: n(byContent), opensAvailable },
       });
     } catch (error) {
       return handleError(res, error, "analytics");
