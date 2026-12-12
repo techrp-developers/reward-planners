@@ -10,6 +10,23 @@ const {
 const { priceLines, getFlashSaleLimit } = require("../utils/activeOffers");
 
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
+
+// cart_items.price_at_add (migration 20261211_03) records the sale price shown
+// when an item was added, for honest price-drop alerts. Until the column exists
+// add-to-cart keeps its previous behaviour.
+let priceSnapshotColumn = null;
+let priceSnapshotCheckedAt = 0;
+async function hasPriceSnapshotColumn(conn) {
+  if (priceSnapshotColumn === true) return true;
+  if (priceSnapshotColumn === false && Date.now() - priceSnapshotCheckedAt < 60000) return false;
+  const [[row]] = await conn.query(
+    `SELECT 1 AS ok FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'cart_items' AND COLUMN_NAME = 'price_at_add'`,
+  );
+  priceSnapshotColumn = Boolean(row);
+  priceSnapshotCheckedAt = Date.now();
+  return priceSnapshotColumn;
+}
 function getPublicUrl(path) {
   if (!path) return null;
   return `${CDN_BASE_URL}/${path}`;
@@ -268,7 +285,7 @@ class cartModel {
       await conn.beginTransaction();
 
       const [[variant]] = await conn.execute(
-        `SELECT pv.stock
+        `SELECT pv.stock, pv.sale_price
          FROM product_variants pv
          JOIN eproducts p ON p.product_id = pv.product_id
          WHERE pv.variant_id = ?
@@ -297,14 +314,36 @@ class cartModel {
         throw new Error("FLASH_SALE_LIMIT_EXCEEDED");
       }
 
-      await conn.execute(
-        `
-      INSERT INTO cart_items (user_id, product_id, variant_id, quantity)
-      VALUES (?, ?, ?, ?)
-      ON DUPLICATE KEY UPDATE quantity = ?
-      `,
-        [userId, productId, variantId, quantity, newQty],
-      );
+      let snapshotWritten = false;
+      if (await hasPriceSnapshotColumn(conn)) {
+        // The first price seen is kept: raising the quantity is not a new baseline.
+        try {
+          await conn.execute(
+            `
+          INSERT INTO cart_items (user_id, product_id, variant_id, quantity, price_at_add)
+          VALUES (?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE quantity = ?, price_at_add = COALESCE(price_at_add, VALUES(price_at_add))
+          `,
+            [userId, productId, variantId, quantity, variant.sale_price ?? null, newQty],
+          );
+          snapshotWritten = true;
+        } catch (error) {
+          // Column dropped after it was detected (a rollback): forget it and
+          // add the item the old way instead of failing add-to-cart.
+          if (error.code !== "ER_BAD_FIELD_ERROR") throw error;
+          priceSnapshotColumn = null;
+        }
+      }
+      if (!snapshotWritten) {
+        await conn.execute(
+          `
+        INSERT INTO cart_items (user_id, product_id, variant_id, quantity)
+        VALUES (?, ?, ?, ?)
+        ON DUPLICATE KEY UPDATE quantity = ?
+        `,
+          [userId, productId, variantId, quantity, newQty],
+        );
+      }
 
       await conn.commit();
       return true;

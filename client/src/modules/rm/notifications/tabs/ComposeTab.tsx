@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FiBriefcase, FiCalendar, FiSave, FiSend, FiUsers, FiX } from "react-icons/fi";
-import { notificationApi, type CampaignInput } from "../notificationApi";
+import { FiBriefcase, FiCalendar, FiCheckCircle, FiSave, FiSend, FiUsers, FiX, FiZap } from "react-icons/fi";
+import { notificationApi, type CampaignInput, type TestDeviceUser, type TestResult } from "../notificationApi";
 import type { AudiencePreview, AudienceType, Campaign, Category, ContentType, DeliveryMode, Language, ManagerMeta, MediaAsset, MediaMap, RecurrenceType, RenderedPreview, Template } from "../notificationTypes";
 import { Card, LanguageTabs, Modal, Notice, NotificationPreviews, Spinner, Tag, inputCls, labelCls, primaryBtn, secondaryBtn } from "../components";
 import MediaDestinationSection, { type MediaDestinationValue } from "./MediaDestinationSection";
-import { campaignPreviewNotes, campaignExpired, firebaseUnavailableText, sendNowBlockedReason, expiryTooSoon, zonedInputsToUtc, AUDIENCE_LABELS, LANGUAGE_LABELS, apiErrorMessage, campaignVariablesNeeded, newClientRequestId, toZonedInputs } from "../notificationUtils";
+import TestDevicePicker, { type TestTarget } from "./TestDevicePicker";
+import { campaignPreviewNotes, campaignExpired, defaultTestTarget, firebaseUnavailableText, SKIP_REASON_LABELS, sendNowBlockedReason, expiryTooSoon, zonedInputsToUtc, AUDIENCE_LABELS, LANGUAGE_LABELS, apiErrorMessage, campaignVariablesNeeded, newClientRequestId, toZonedInputs } from "../notificationUtils";
 import type { TabNavigation } from "../NotificationManager";
 
 const TIMEZONES = ["Asia/Kolkata", "UTC", "Asia/Dubai", "Asia/Singapore", "Europe/London", "America/New_York"];
@@ -121,6 +122,21 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   const [busy, setBusy] = useState<string | null>(null);
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const sending = useRef(false);
+  // Send test: ONE allow-listed test employee's chosen device, confirmed first.
+  // The server refuses anything else (no audience, no retry, status unchanged).
+  const [testUsers, setTestUsers] = useState<TestDeviceUser[] | null>(null);
+  const [testTarget, setTestTarget] = useState<TestTarget>(null);
+  const [testDevicesError, setTestDevicesError] = useState("");
+  const [confirmTest, setConfirmTest] = useState(false);
+  const [testResults, setTestResults] = useState<TestResult[] | null>(null);
+  useEffect(() => {
+    if (!meta.testUsers.length) { setTestUsers([]); return undefined; }
+    let active = true;
+    notificationApi.testDevices()
+      .then((users) => { if (!active) return; setTestUsers(users); setTestTarget(defaultTestTarget(users)); setTestDevicesError(""); })
+      .catch((error) => { if (active) { setTestUsers([]); setTestDevicesError(apiErrorMessage(error)); } });
+    return () => { active = false; };
+  }, [meta.testUsers.length]);
   const [companies, setCompanies] = useState<{ company_id: number; company_name: string; active_employees: number }[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employeeResults, setEmployeeResults] = useState<{ user_id: number; name: string; company_id: number; company_name: string | null }[]>([]);
@@ -327,6 +343,34 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   };
 
   const saveDraft = async () => { if (await save()) toast.success("Draft saved. Nothing has been sent."); };
+
+  const sendTest = async () => {
+    if (!testTarget) { toast.error("Choose the test device first."); return; }
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      // A campaign that left draft is tested as stored: saving would take it off
+      // its schedule, and a test must never change the campaign.
+      const saved = campaign && campaign.status !== "draft" ? campaign : await save();
+      if (!saved) return;
+      setBusy("test");
+      const results = await notificationApi.testCampaign(saved.campaign_id, {
+        user_id: testTarget.userId,
+        device_id: testTarget.deviceId,
+        ...(previewLang === "en" ? {} : { language: previewLang }),
+      });
+      setTestResults(results);
+      if (results.some((result) => result.firebase_accepted > 0)) toast.success("Test accepted by Firebase. Check the test phone.");
+    } catch (error) {
+      toast.error(apiErrorMessage(error));
+    } finally {
+      sending.current = false;
+      setConfirmTest(false);
+      setBusy(null);
+    }
+  };
+  const testUser = testTarget ? testUsers?.find((user) => user.user_id === testTarget.userId) : undefined;
+  const testDevice = testTarget ? testUser?.devices.find((device) => device.device_id === testTarget.deviceId) : undefined;
 
   // Send Now / Schedule: save, then one confirmation (not an approval).
   const startSend = async (mode: "now" | "schedule") => {
@@ -636,10 +680,16 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
                   <p><span className="text-2xl font-black text-gray-900">{audience.eligible?.toLocaleString()}</span> eligible of {audience.total?.toLocaleString()} active employees</p>
                   <p className="text-xs text-gray-500">
                     {audience.withDevice} with a registered device · EN {audience.languages?.en} · HI {audience.languages?.hi} · MR {audience.languages?.mr}
-                    {form.category !== "announcement" && ` · ${audience.noPreferenceRecord} with no saved choice (included)`}
+                    {form.category !== "announcement" && ` · ${audience.noPreferenceRecord} with no saved choice (${audience.missingPreferences === "blocked" ? "excluded" : "included"})`}
                     {form.category !== "announcement" && audience.optedOut ? ` · ${audience.optedOut} opted out (not sent)` : ""}
                     {audience.reachable !== undefined && ` · ${audience.reachable} eligible and reachable on the current app build`}
                   </p>
+                  {audience.reachable !== undefined && (
+                    <p className="mt-1 text-xs text-gray-700" data-testid="audience-breakdown">
+                      {`Selected ${audience.total ?? 0} · Eligible ${audience.eligible ?? 0} · Excluded by preference ${Math.max(0, (audience.total ?? 0) - (audience.eligible ?? 0))} · With a current device ${audience.reachable} · Without a reachable device ${audience.unreachable ?? 0}${audience.otherProjectOnly ? ` (${audience.otherProjectOnly} on an old app build)` : ""} · Expected device sends ${audience.expectedDeviceAttempts ?? 0}`}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-gray-400">Counts are recalculated on the server before sending. A send counts as accepted by Firebase, not as delivered to the phone.</p>
                 </div>
               )}
             </div>
@@ -714,7 +764,14 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
             <label className="flex items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" disabled={!editable} checked={saveAsTemplate} onChange={(event) => setSaveAsTemplate(event.target.checked)} /> Also save as a reusable template
             </label>
+            {meta.testUsers.length > 0 && <TestDevicePicker users={testUsers} value={testTarget} onChange={setTestTarget} disabled={busy !== null} error={testDevicesError} />}
+            {campaign && campaign.status !== "draft" && !expired && <p className="text-[11px] text-gray-500">Send test uses the saved campaign and does not change its status.</p>}
             <div className="grid gap-2">
+              <button type="button" className={secondaryBtn} disabled={!tablesReady || busy !== null || !meta.firebase.enabled || !meta.testUsers.length || !testTarget || expired || (campaign !== null && (!campaign.can_manage || ["cancelled", "expired"].includes(campaign.status)))}
+                onClick={() => setConfirmTest(true)}
+                title={expired ? "This campaign has expired" : !meta.firebase.enabled ? firebaseUnavailableText(meta.firebase) : !meta.testUsers.length ? "No test users are configured" : !testTarget ? "Choose the test device" : "Sends one test to the chosen device only"}>
+                <FiZap /> {busy === "test" ? "Sending test…" : `Send test${previewLang !== "en" ? ` (${LANGUAGE_LABELS[previewLang]})` : ""}`}
+              </button>
               <button type="button" className={secondaryBtn} disabled={!tablesReady || !editable || busy !== null} onClick={saveDraft}><FiSave /> {busy === "save" ? "Saving…" : "Save draft"}</button>
               {meta.permissions.send && (
                 <>
@@ -767,7 +824,52 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
         </Modal>
       )}
 
+      {confirmTest && testTarget && (
+        <Modal title="Send one test push?" onClose={() => (busy ? undefined : setConfirmTest(false))}>
+          <div className="space-y-4" data-testid="test-confirm">
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <div><dt className="text-xs font-bold text-gray-500">Test employee</dt><dd>{testUser?.name ?? "—"} (#{testTarget.userId})</dd></div>
+              <div><dt className="text-xs font-bold text-gray-500">Device</dt><dd>#{testTarget.deviceId} · {testDevice?.platform ?? "—"} · {testDevice?.token ?? ""}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs font-bold text-gray-500">Title ({LANGUAGE_LABELS[previewLang]})</dt><dd className="font-semibold text-gray-900">{shown?.title || form.title_en}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs font-bold text-gray-500">Message</dt><dd>{shown?.message || form.body_en}</dd></div>
+              <div><dt className="text-xs font-bold text-gray-500">Target count</dt><dd><span className="text-lg font-black">1</span> device</dd></div>
+              <div><dt className="text-xs font-bold text-gray-500">Delivery</dt><dd>Real push now, sent once (never retried)</dd></div>
+            </dl>
+            <Notice tone="blue">Only this device receives it. The campaign audience is not used and the campaign status does not change.</Notice>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={secondaryBtn} disabled={busy !== null} onClick={() => setConfirmTest(false)}>Back</button>
+              <button type="button" className={primaryBtn} disabled={busy !== null} onClick={sendTest}>{busy === "test" ? "Sending…" : "Send 1 test"}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
+      {testResults && (
+        <Modal title="Test send results" onClose={() => setTestResults(null)}>
+          <div className="space-y-3">
+            <Notice tone="blue">“Accepted by Firebase” means FCM took the message. Check the test phone to confirm it was shown.</Notice>
+            {testResults.map((result) => (
+              <div key={result.user_id} className="flex items-start justify-between gap-3 rounded-xl border border-gray-100 p-3">
+                <div>
+                  <p className="font-bold text-gray-900">{result.name}</p>
+                  <p className="text-xs text-gray-500">{LANGUAGE_LABELS[result.language as Language] || result.language} · inbox {result.inbox_saved ? "saved" : "not saved"}</p>
+                  {result.skipped_reason && <p className="text-xs text-amber-700">{SKIP_REASON_LABELS[result.skipped_reason] || result.skipped_reason.replace(/_/g, " ")}</p>}
+                  <p className="text-xs text-gray-500">
+                    {result.image_sent ? "Sent with image" : result.image_fallback ? "Image unavailable: sent as text only" : "Text only"}
+                    {result.destination ? ` · opens ${result.destination}` : ""}
+                    {result.destination_blocked ? " · destination unavailable (real sends would skip)" : ""}
+                  </p>
+                  {result.device && <p className="text-xs text-gray-500">Device #{result.device.id} · {result.device.platform} · {result.device.token}</p>}
+                  {result.errors.length > 0 && <p className="text-xs text-red-600">{result.errors.join(", ")} (not retried)</p>}
+                </div>
+                {result.firebase_accepted > 0
+                  ? <Tag tone="green"><FiCheckCircle /> Accepted by Firebase</Tag>
+                  : <Tag tone={result.devices_attempted ? "red" : "amber"}>{result.devices_attempted ? "Not accepted" : "No device"}</Tag>}
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

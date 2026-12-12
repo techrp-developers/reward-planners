@@ -30,13 +30,49 @@ export default function AnalyticsTab({ meta }: { meta: ManagerMeta }) {
         <div className="grid gap-3 p-4 sm:grid-cols-3">
           <label><span className={labelCls}>From</span><input type="date" className={inputCls} value={range.from} onChange={(event) => setRange({ ...range, from: event.target.value })} /></label>
           <label><span className={labelCls}>To</span><input type="date" className={inputCls} value={range.to} onChange={(event) => setRange({ ...range, to: event.target.value })} /></label>
-          <p className="self-end pb-2 text-xs text-gray-500">“Accepted” means Firebase accepted the push. “Read” is the in-app inbox read flag; push taps are not tracked.</p>
+          <p className="self-end pb-2 text-xs text-gray-500">“Accepted” means Firebase accepted the push, not that the phone displayed it. “Opened” counts taps reported by updated app builds. “Read” is the in-app inbox flag.</p>
         </div>
       </Card>
       {error && <Notice tone="red">{error}</Notice>}
       {!data && !error && <Spinner />}
       {data && (
         <>
+          {data.summary && (
+            <Card title="Campaign summary" subtitle="RM campaigns only; automatic order, payment and reward notifications are not included.">
+              <dl className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-4 lg:grid-cols-6" aria-label="Campaign summary">
+                {[
+                  ["Campaigns", data.summary.campaigns],
+                  ["Recipients", data.summary.recipients],
+                  ["Excluded (consent, quiet hours, cap)", data.summary.excluded],
+                  ["Queued", data.summary.queued],
+                  ["Accepted by Firebase", data.summary.firebaseAccepted],
+                  ["Failed", data.summary.failed],
+                  ["Device sends", data.summary.deviceAttempts],
+                  ["Device sends rejected", data.summary.deviceRejected],
+                  ["Invalid registrations", data.summary.invalidRegistrations],
+                  ["Opened", data.summary.opened ?? "Not measurable"],
+                  ["Open rate (of accepted)", data.summary.openRate === null ? "Not measurable" : `${data.summary.openRate}%`],
+                  ["Delivered to device", "Not measurable"],
+                ].map(([label, value]) => (
+                  <div key={String(label)}><dt className="text-[11px] font-bold uppercase tracking-wider text-gray-500">{label}</dt><dd className="mt-1 text-lg font-black text-gray-900">{typeof value === "number" ? value.toLocaleString() : value}</dd></div>
+                ))}
+              </dl>
+            </Card>
+          )}
+          {!!data.byCategory?.length && (
+            <Card title="By category">
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[560px] text-left text-sm">
+                  <thead className="bg-gray-50 text-[11px] font-bold uppercase tracking-wider text-gray-500"><tr><th className="px-4 py-3">Category</th><th className="px-4 py-3 text-right">Campaigns</th><th className="px-4 py-3 text-right">Recipients</th><th className="px-4 py-3 text-right">Accepted by Firebase</th><th className="px-4 py-3 text-right">Failed</th><th className="px-4 py-3 text-right">Excluded</th></tr></thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {data.byCategory.map((row) => (
+                      <tr key={row.category}><td className="px-4 py-3 font-semibold capitalize">{row.category}</td><td className="px-4 py-3 text-right">{toNumber(row.campaigns)}</td><td className="px-4 py-3 text-right">{toNumber(row.recipients)}</td><td className="px-4 py-3 text-right text-emerald-700">{toNumber(row.firebase_accepted)}</td><td className="px-4 py-3 text-right text-red-600">{toNumber(row.failed)}</td><td className="px-4 py-3 text-right">{toNumber(row.excluded)}</td></tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          )}
           <Card title="By module">
             {!data.byModule.length ? <EmptyState title="No campaign deliveries in this period" /> : (
               <div className="overflow-x-auto">

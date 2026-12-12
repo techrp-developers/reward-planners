@@ -205,6 +205,9 @@ async function closeUnpaidParent(db, parentOrderId, { reason = 'expiry', actor =
     await conn.execute('UPDATE service_payment_closures SET coins_released=? WHERE id=?', [released ? 1 : 0, claim.id]);
     await saveRec(conn, 'expired');
     await event(conn, parentOrderId, reason === 'expiry' ? 'payment_expired' : 'unpaid_order_cancelled', { actorType, actorId: actor, metadata: { coins_released: released ? claim.coins : 0 } });
+    // A "payment incomplete" reminder for this order no longer applies.
+    const { resolvePaymentReminder } = require('../../../../services/Todo/checkoutAbandonment');
+    await resolvePaymentReminder(conn, 'service', parentOrderId, reason === 'expiry' ? 'expired' : 'cancelled');
     return { state: 'expired', changed: true, coins_released: released ? claim.coins : 0, parent_order_id: parentOrderId };
   });
 }

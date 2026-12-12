@@ -107,6 +107,7 @@ async function sendWithRetry(sendFn, { retryDelaysMs = [500, 2000], sleep = wait
 }
 
 module.exports = {
+  INVALID_TOKEN_CODES,
   classifyFcmError,
   getErrorCode,
   hashToken,

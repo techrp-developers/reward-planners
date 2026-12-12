@@ -74,6 +74,12 @@ async function finalizePaidServiceOrder({
     [paymentId, JSON.stringify(rawResponse), razorpayOrderId],
   );
 
+  // A "payment incomplete" reminder for this order no longer needs action.
+  if (orderUpdate.affectedRows) {
+    const { resolvePaymentReminder } = require("../../../../services/Todo/checkoutAbandonment");
+    await resolvePaymentReminder(conn, "service", parentOrderId, "paid");
+  }
+
   return orderUpdate.affectedRows;
 }
 

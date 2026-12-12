@@ -60,6 +60,21 @@ describe("audience modes after assignment", () => {
     expect(screen.getByText(/with no saved choice \(included\)/)).toBeTruthy(); // opt-out model
   });
 
+  it("shows the server's breakdown, and employees without a saved choice as excluded when blocked", async () => {
+    const user = userEvent.setup();
+    api.previewAudience.mockImplementation(async (body: { audience_type: string }) => (body.audience_type === "assigned_companies"
+      ? { ...allowed(12), total: 20, reachable: 9, unreachable: 3, otherProjectOnly: 2, expectedDeviceAttempts: 11, missingPreferences: "blocked" }
+      : { allowed: false, reason: "x" }));
+    renderCompose();
+    await user.selectOptions(audienceSelect(), "assigned_companies");
+    const breakdown = await screen.findByTestId("audience-breakdown");
+    expect(breakdown.textContent).toBe(
+      "Selected 20 · Eligible 12 · Excluded by preference 8 · With a current device 9 · Without a reachable device 3 (2 on an old app build) · Expected device sends 11",
+    );
+    expect(screen.getByText(/with no saved choice \(excluded\)/)).toBeTruthy();
+    expect(screen.getByText(/accepted by Firebase, not as delivered/)).toBeTruthy();
+  });
+
   it("Individual employee searches the scoped API (debounced) and picks one employee", async () => {
     const user = userEvent.setup();
     api.employees.mockResolvedValue([{ user_id: 100, name: "Asha Patil", email: null, company_id: 1, company_name: "Acme Foods" }]);

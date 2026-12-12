@@ -235,11 +235,21 @@ if (!ENABLED) {
     await admin.query("DELETE FROM notification_preferences WHERE user_id = 100");
   });
 
-  test("delivery readiness separates candidates, consent exclusions and registered devices", async () => {
+  test("delivery readiness separates candidates, consent exclusions and registered devices", async (t) => {
+    // Consent exclusions as configured for production (no saved choice = excluded).
+    const savedMode = process.env.NOTIFICATION_MISSING_PREFERENCES;
+    process.env.NOTIFICATION_MISSING_PREFERENCES = "blocked";
+    t.after(() => {
+      if (savedMode === undefined) delete process.env.NOTIFICATION_MISSING_PREFERENCES;
+      else process.env.NOTIFICATION_MISSING_PREFERENCES = savedMode;
+    });
     const scope = await models.audience.getScope(RM);
     const filter = { user_ids: [100] };
     const before = await models.audience.deliveryReadiness("selected", filter, scope, "marketing", ["reward-planners-2324d"]);
-    assert.deepEqual(before, { candidates: 1, withDevice: 0, consented: 0, noPreferenceRecord: 1, optedOut: 0, reachable: 0, unknownProjectDevices: 0 });
+    assert.deepEqual(before, {
+      candidates: 1, withDevice: 0, consented: 0, noPreferenceRecord: 1, optedOut: 0, reachable: 0, unknownProjectDevices: 0,
+      unreachable: 0, expectedDeviceAttempts: 0, otherProjectOnly: 0, missingPreferences: "blocked",
+    });
     await admin.query("INSERT INTO user_push_tokens (user_id, fcm_token, platform, is_active, firebase_project_id) VALUES (100, 'test-token-primary', 'android', 1, 'reward-planners-2324d')");
     const deviceOnly = await models.audience.deliveryReadiness("selected", filter, scope, "marketing", ["reward-planners-2324d"]);
     assert.equal(deviceOnly.withDevice, 1);
@@ -247,6 +257,7 @@ if (!ENABLED) {
     await admin.query("INSERT INTO notification_preferences (user_id, marketing_enabled, engagement_enabled) VALUES (100, 1, 0)");
     const consented = await models.audience.deliveryReadiness("selected", filter, scope, "marketing", ["reward-planners-2324d"]);
     assert.deepEqual([consented.consented, consented.reachable], [1, 1]);
+    assert.deepEqual([consented.expectedDeviceAttempts, consented.unreachable], [1, 0]);
     const engagement = await models.audience.deliveryReadiness("selected", filter, scope, "engagement", ["reward-planners-2324d"]);
     assert.deepEqual([engagement.consented, engagement.optedOut, engagement.reachable], [0, 1, 0]);
     const transactional = await models.audience.deliveryReadiness("selected", filter, scope, "transactional", ["reward-planners-2324d"]);

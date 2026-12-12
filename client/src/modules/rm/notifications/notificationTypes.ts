@@ -216,6 +216,14 @@ export interface AudiencePreview {
   /** Eligible employees with a device on a Firebase project this server can send to. */
   reachable?: number;
   unknownProjectDevices?: number;
+  /** Eligible employees with no device on a sendable Firebase project. */
+  unreachable?: number;
+  /** One FCM send per active current-project device of each eligible employee. */
+  expectedDeviceAttempts?: number;
+  /** Eligible, but registered only on an older Firebase project (need the updated app). */
+  otherProjectOnly?: number;
+  /** How employees without a saved choice are treated: included (opted_in) or excluded (blocked). */
+  missingPreferences?: "opted_in" | "blocked" | null;
   category?: Category;
 }
 

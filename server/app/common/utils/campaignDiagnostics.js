@@ -3,6 +3,8 @@
 // same rules drive the dashboard diagnostics, the send guard and the tests.
 // Counts only; no employee data or device tokens.
 
+const { missingPreferencesMode } = require("./notificationConsentConfig");
+
 const CONSENT_CATEGORIES = new Set(["marketing", "engagement"]);
 // The worker polls once a minute and retries after 5 and 15 minutes, so an
 // expiry closer than this to the start time usually ends the campaign before
@@ -148,7 +150,7 @@ function diagnoseCampaign({ campaign, now = new Date(), schedulerRunning, worker
       audience ? `${audience.candidates} candidate(s) in the creator's current company scope${started ? ` · ${recipients} recipient row(s) created` : ""}` : null),
     step("consent", consentNeeded ? `Consent check (${campaign.category} opt-in)` : "Consent check (not required)",
       !audience ? "info" : !consentNeeded ? "pass" : hasEligible ? "pass" : hasCandidates ? "fail" : "pending",
-      audience && consentNeeded ? `${audience.consented} eligible · ${consentExcluded} excluded (${audience.optedOut} turned it off; ${audience.noPreferenceRecord} with no saved choice are included)` : null),
+      audience && consentNeeded ? `${audience.consented} eligible · ${consentExcluded} excluded (${audience.optedOut} turned it off; ${audience.noPreferenceRecord} with no saved choice are ${missingPreferencesMode() === "blocked" ? "excluded" : "included"})` : null),
     step("tokens", "Token lookup", !audience ? "info" : audience.reachable ? "pass" : hasEligible ? "fail" : "pending",
       audience ? `${n(audience.withDevice)} candidate(s) with a registered device · ${audience.reachable} eligible and reachable${audience.unknownProjectDevices ? ` · ${audience.unknownProjectDevices} only on an unknown Firebase project` : ""}` : null),
     step("queue", "Queue", started ? (recipients ? "pass" : "fail") : "pending",

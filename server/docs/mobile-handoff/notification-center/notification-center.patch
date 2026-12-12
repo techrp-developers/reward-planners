@@ -1,0 +1,775 @@
+diff --git a/__tests__/push/notificationInbox.test.tsx b/__tests__/push/notificationInbox.test.tsx
+index 716a5c61..1b350d88 100644
+--- a/__tests__/push/notificationInbox.test.tsx
++++ b/__tests__/push/notificationInbox.test.tsx
+@@ -31,6 +31,8 @@ jest.mock('../../src/modules/common/notifications/chatNotificationTarget', () =>
+ jest.mock('../../src/modules/dashboard/notification/NotificationAPI', () => ({
+   getMyNotifications: jest.fn(),
+   getNotificationBadge: jest.fn(async () => ({ count: 1 })),
++  getNotificationBadgeByCategory: jest.fn(async () => ({ success: true, count: 1, byCategory: { offers: 1, orders: 0, rewards: 0, activity: 0 } })),
++  INBOX_TABS: ['all', 'offers', 'orders', 'rewards', 'activity'],
+   markNotificationAsRead: jest.fn(async () => ({})),
+   reportNotificationOpened: jest.fn(async () => ({})),
+   NOTIFICATION_PAGE_SIZE: 20,
+@@ -92,6 +94,56 @@ describe('Android notification inbox', () => {
+     expect(tree.root.findByType(FlatList).props.data[0].title).toBe(item.title);
+   });
+ 
++  it('shows the tabs with per-tab unread counts and loads one tab with its own paging', async () => {
++    const offer = { ...item, inbox_category: 'offers' };
++    const order = { ...item, notification_id: 2, title: 'Payment received', module: 'ecommerce', type: 'order_paid', metadata: null, inbox_category: 'orders' };
++    (getMyNotifications as jest.Mock).mockResolvedValue({ success: true, data: [order, offer] });
++    await act(async () => { tree = TestRenderer.create(<Inbox />); });
++    expect(getMyNotifications).toHaveBeenLastCalledWith({ category: 'all' });
++    const tab = (name: string) => tree.root.findByProps({ testID: `notification-tab-${name}` });
++    expect(['all', 'offers', 'orders', 'rewards', 'activity'].every(name => tab(name))).toBe(true);
++    expect(tab('all').props.accessibilityState).toEqual({ selected: true });
++    expect(tab('offers').props.accessibilityLabel).toBe('notifications:tabOffers, 1 notifications:unread');
++
++    (getMyNotifications as jest.Mock).mockResolvedValue({ success: true, data: [offer] });
++    await act(async () => tab('offers').props.onPress());
++    expect(getMyNotifications).toHaveBeenLastCalledWith({ category: 'offers' });
++    expect(tab('offers').props.accessibilityState).toEqual({ selected: true });
++    expect(tree.root.findByType(FlatList).props.data.map((row: any) => row.notification_id)).toEqual([1]);
++
++    // Paging stays inside the selected tab.
++    (getMyNotifications as jest.Mock).mockResolvedValue({ success: true, data: Array.from({ length: 20 }, (_, i) => ({ ...offer, notification_id: 100 - i })) });
++    await act(async () => tab('all').props.onPress());
++    await act(async () => tab('offers').props.onPress());
++    await act(async () => tree.root.findByType(FlatList).props.onEndReached());
++    expect(getMyNotifications).toHaveBeenLastCalledWith({ beforeId: 81, category: 'offers' });
++  });
++
++  it('labels cards for screen readers and shows a CTA only when the card has a destination', async () => {
++    Platform.OS = 'ios';
++    const order = { ...item, notification_id: 2, title: 'Payment received', message: 'Order paid.', module: 'wallet', type: 'order_reward_earned', metadata: JSON.stringify({ destination_type: 'wallet' }), inbox_category: 'rewards' };
++    const plain = { ...item, notification_id: 3, title: 'Password changed', message: 'Done.', module: 'common', type: 'password_changed', metadata: null, inbox_category: 'activity' };
++    (getMyNotifications as jest.Mock).mockResolvedValue({ success: true, data: [order, plain] });
++    await act(async () => { tree = TestRenderer.create(<Inbox />); });
++    const cards = tree.root.findAll(node => node.type === TouchableOpacity && /Payment received|Password changed/.test(String(node.props.accessibilityLabel)));
++    expect(cards.map(card => card.props.accessibilityLabel)).toEqual([
++      expect.stringMatching(/^notifications:unread. Payment received. Order paid. /),
++      expect.stringMatching(/^notifications:unread. Password changed. Done. /),
++    ]);
++    // Host nodes only: findAllByProps also matches the composite <Text> wrapper.
++    const cta = (card: TestRenderer.ReactTestInstance) =>
++      card.findAll(node => typeof node.type === 'string' && node.props.testID === 'notification-cta');
++    expect(cta(cards[0])).toHaveLength(1);
++    expect(cta(cards[1])).toHaveLength(0);
++  });
++
++  it('shows every row under a tab when an older backend sends no inbox_category', async () => {
++    await act(async () => { tree = TestRenderer.create(<Inbox />); });
++    (getMyNotifications as jest.Mock).mockResolvedValue({ success: true, data: [item] });
++    await act(async () => tree.root.findByProps({ testID: 'notification-tab-rewards' }).props.onPress());
++    expect(tree.root.findByType(FlatList).props.data).toHaveLength(1);
++  });
++
+   it('keeps an iOS row compact', async () => {
+     Platform.OS = 'ios';
+     await act(async () => { tree = TestRenderer.create(<Inbox />); });
+diff --git a/__tests__/push/notificationPreferences.test.tsx b/__tests__/push/notificationPreferences.test.tsx
+index d47495ee..3dda6f9f 100644
+--- a/__tests__/push/notificationPreferences.test.tsx
++++ b/__tests__/push/notificationPreferences.test.tsx
+@@ -93,6 +93,8 @@ const switchFor = (label: string) =>
+   tree.root.findAllByType(Switch).find(node => node.props.accessibilityLabel === label)!;
+ const marketing = () => switchFor('Offers & promotions');
+ const engagement = () => switchFor('Engagement notifications');
++// Host nodes only: findAllByProps also matches the composite <Text> wrapper.
++const byTestId = (id: string) => tree.root.findAll(node => typeof node.type === 'string' && node.props.testID === id);
+ const texts = () => tree.root.findAllByType(Text).map(node => [].concat(node.props.children).join(''));
+ 
+ beforeEach(() => {
+@@ -132,6 +134,33 @@ describe('Notification Settings: Marketing and Engagement display', () => {
+     expect(engagement().props.value).toBe(false);
+   });
+ 
++  it('marks a switch with no saved choice as not set, from the server state or from stored=false', async () => {
++    get.mockResolvedValue(prefs({ stored: false, marketing_enabled: false, engagement_enabled: false, marketing_state: 'not_configured', engagement_state: 'not_configured' }));
++    await render();
++    expect(byTestId('consent-not-set-marketing_enabled')).toHaveLength(1);
++    expect(byTestId('consent-not-set-engagement_enabled')).toHaveLength(1);
++    expect(marketing().props.value).toBe(false);
++    await act(async () => tree.unmount());
++
++    // An older backend sends no *_state: stored=false still means "not set".
++    get.mockResolvedValue(prefs({ stored: false }));
++    await render();
++    expect(byTestId('consent-not-set-marketing_enabled')).toHaveLength(1);
++    await act(async () => tree.unmount());
++
++    get.mockResolvedValue(prefs({ marketing_state: 'on', engagement_state: 'off', engagement_enabled: false }));
++    await render();
++    expect(byTestId('consent-not-set-marketing_enabled')).toHaveLength(0);
++    expect(byTestId('consent-not-set-engagement_enabled')).toHaveLength(0);
++    expect(byTestId('consent-disclosure')).toHaveLength(1);
++  });
++
++  it('labels the server default quiet hours as the default window', async () => {
++    get.mockResolvedValue(prefs({ quiet_hours_start: '21:00', quiet_hours_end: '08:00', quiet_hours_default: true }));
++    await render();
++    expect(texts()).toContain('notifications:quietHoursDefault 21:00–08:00');
++  });
++
+   it('keeps OS notification permission separate from backend preferences', async () => {
+     (getNotificationPermissionState as jest.Mock).mockResolvedValue('denied');
+     get.mockResolvedValue(prefs());
+@@ -151,7 +180,11 @@ describe('Notification Settings: saving', () => {
+ 
+     await act(async () => { await marketing().props.onValueChange(false); });
+     expect(put).toHaveBeenCalledTimes(1);
+-    expect(put).toHaveBeenCalledWith('/v1/notification/preferences', { marketing_enabled: false });
++    // Only the changed switch, plus the version of the consent wording shown (server audit).
++    expect(put).toHaveBeenCalledWith('/v1/notification/preferences', {
++      marketing_enabled: false,
++      consent_disclosure_version: 'notif-consent-2026-12',
++    });
+     expect(marketing().props.value).toBe(false);
+     expect(engagement().props.value).toBe(true);
+   });
+diff --git a/src/i18n/locales/en/notifications.json b/src/i18n/locales/en/notifications.json
+index 5f851944..25aacbd6 100644
+--- a/src/i18n/locales/en/notifications.json
++++ b/src/i18n/locales/en/notifications.json
+@@ -15,5 +15,25 @@
+   "offersOptIn": "Offers are never turned on automatically. You can change this anytime in Notification settings.",
+   "orderBenefits": "Order, booking and payment updates",
+   "rewardBenefits": "Rewards and recognition as they happen",
+-  "messageBenefits": "Messages from your colleagues"
++  "messageBenefits": "Messages from your colleagues",
++  "tabAll": "All",
++  "tabOffers": "Offers",
++  "tabOrders": "Orders & Services",
++  "tabRewards": "Rewards",
++  "tabActivity": "Activity",
++  "unread": "Unread",
++  "cardHint": "Opens the update. Long press to delete.",
++  "ctaOffers": "Explore offer",
++  "ctaOrders": "View details",
++  "ctaRewards": "View rewards",
++  "ctaActivity": "Open",
++  "emptyTitle": "No notifications yet",
++  "emptyAll": "Important order, wallet, and service updates will appear here.",
++  "emptyOffers": "No offers right now. Offers you have opted in to will appear here.",
++  "emptyOrders": "Order, payment and service updates will appear here.",
++  "emptyRewards": "RP Coins and achievements you earn will appear here.",
++  "emptyActivity": "Reminders, messages and account updates will appear here.",
++  "notSet": "Not set yet. Turn on to receive these.",
++  "quietHoursDefault": "Default",
++  "consentDisclosure": "Offers and engagement notifications are optional. We use your choice only to decide which of these to send. You can turn them off at any time; order, payment and account updates are not affected."
+ }
+diff --git a/src/i18n/locales/hi/notifications.json b/src/i18n/locales/hi/notifications.json
+index 266d607f..dbaa3f46 100644
+--- a/src/i18n/locales/hi/notifications.json
++++ b/src/i18n/locales/hi/notifications.json
+@@ -15,5 +15,25 @@
+   "offersOptIn": "ऑफ़र की सूचनाएँ अपने आप चालू नहीं होतीं। आप इसे सूचना की सेटिंग में कभी भी बदल सकते हैं।",
+   "orderBenefits": "ऑर्डर, बुकिंग और भुगतान की सूचनाएँ",
+   "rewardBenefits": "रिवॉर्ड और सराहना की तुरंत सूचना",
+-  "messageBenefits": "सहकर्मियों के संदेश"
++  "messageBenefits": "सहकर्मियों के संदेश",
++  "tabAll": "सभी",
++  "tabOffers": "ऑफ़र",
++  "tabOrders": "ऑर्डर और सेवाएँ",
++  "tabRewards": "रिवॉर्ड्स",
++  "tabActivity": "गतिविधि",
++  "unread": "अपठित",
++  "cardHint": "अपडेट खोलता है। हटाने के लिए देर तक दबाएँ।",
++  "ctaOffers": "ऑफ़र देखें",
++  "ctaOrders": "विवरण देखें",
++  "ctaRewards": "रिवॉर्ड्स देखें",
++  "ctaActivity": "खोलें",
++  "emptyTitle": "अभी कोई सूचना नहीं",
++  "emptyAll": "ज़रूरी ऑर्डर, वॉलेट और सेवा अपडेट यहाँ दिखेंगे।",
++  "emptyOffers": "अभी कोई ऑफ़र नहीं है। जिन ऑफ़र के लिए आपने सहमति दी है, वे यहाँ दिखेंगे।",
++  "emptyOrders": "ऑर्डर, भुगतान और सेवा अपडेट यहाँ दिखेंगे।",
++  "emptyRewards": "आपके कमाए RP Coins और उपलब्धियाँ यहाँ दिखेंगी।",
++  "emptyActivity": "रिमाइंडर, संदेश और खाता अपडेट यहाँ दिखेंगे।",
++  "notSet": "अभी चुना नहीं गया। पाने के लिए चालू करें।",
++  "quietHoursDefault": "डिफ़ॉल्ट",
++  "consentDisclosure": "ऑफ़र और एंगेजमेंट सूचनाएँ वैकल्पिक हैं। आपकी पसंद का उपयोग केवल यह तय करने के लिए होता है कि इनमें से कौन-सी भेजी जाएँ। आप इन्हें कभी भी बंद कर सकते हैं; ऑर्डर, भुगतान और खाता अपडेट पर इसका असर नहीं पड़ता।"
+ }
+diff --git a/src/i18n/locales/mr/notifications.json b/src/i18n/locales/mr/notifications.json
+index ac83b0af..6f5d6907 100644
+--- a/src/i18n/locales/mr/notifications.json
++++ b/src/i18n/locales/mr/notifications.json
+@@ -15,5 +15,25 @@
+   "offersOptIn": "ऑफरच्या सूचना आपोआप सुरू होत नाहीत. तुम्ही हे सूचना सेटिंग्जमधून कधीही बदलू शकता.",
+   "orderBenefits": "ऑर्डर, बुकिंग आणि पेमेंटच्या सूचना",
+   "rewardBenefits": "रिवॉर्ड्स आणि कौतुकाची लगेच सूचना",
+-  "messageBenefits": "सहकाऱ्यांचे संदेश"
++  "messageBenefits": "सहकाऱ्यांचे संदेश",
++  "tabAll": "सर्व",
++  "tabOffers": "ऑफर्स",
++  "tabOrders": "ऑर्डर आणि सेवा",
++  "tabRewards": "रिवॉर्ड्स",
++  "tabActivity": "क्रियाकलाप",
++  "unread": "न वाचलेले",
++  "cardHint": "अपडेट उघडते. हटवण्यासाठी दाबून ठेवा.",
++  "ctaOffers": "ऑफर पहा",
++  "ctaOrders": "तपशील पहा",
++  "ctaRewards": "रिवॉर्ड्स पहा",
++  "ctaActivity": "उघडा",
++  "emptyTitle": "अद्याप कोणत्याही सूचना नाहीत",
++  "emptyAll": "महत्त्वाचे ऑर्डर, वॉलेट आणि सेवा अपडेट येथे दिसतील.",
++  "emptyOffers": "सध्या कोणतीही ऑफर नाही. ज्या ऑफर्ससाठी तुम्ही संमती दिली आहे त्या येथे दिसतील.",
++  "emptyOrders": "ऑर्डर, पेमेंट आणि सेवा अपडेट येथे दिसतील.",
++  "emptyRewards": "तुम्ही मिळवलेले RP Coins आणि यश येथे दिसतील.",
++  "emptyActivity": "स्मरणपत्रे, संदेश आणि खाते अपडेट येथे दिसतील.",
++  "notSet": "अद्याप निवडलेले नाही. मिळवण्यासाठी चालू करा.",
++  "quietHoursDefault": "डीफॉल्ट",
++  "consentDisclosure": "ऑफर आणि एंगेजमेंट सूचना ऐच्छिक आहेत. तुमची निवड फक्त यापैकी कोणत्या पाठवायच्या हे ठरवण्यासाठी वापरली जाते. तुम्ही त्या कधीही बंद करू शकता; ऑर्डर, पेमेंट आणि खाते अपडेटवर याचा परिणाम होत नाही."
+ }
+diff --git a/src/modules/dashboard/notification/Notification.tsx b/src/modules/dashboard/notification/Notification.tsx
+index 2765d43e..31ce4d59 100644
+--- a/src/modules/dashboard/notification/Notification.tsx
++++ b/src/modules/dashboard/notification/Notification.tsx
+@@ -8,6 +8,7 @@ import {
+   TouchableOpacity,
+   ActivityIndicator,
+   RefreshControl,
++  ScrollView,
+   Alert,
+   Platform,
+ } from "react-native";
+@@ -22,12 +23,15 @@ import { useAppTheme } from "../../../theme/ThemeContext";
+ import OrderHeading from "../../ecommerce/constants/heading/OrderHeading";
+ import {
+   deleteNotification,
+-  getNotificationBadge,
++  getNotificationBadgeByCategory,
+   getMyNotifications,
+   markAllNotificationsAsRead,
+   markNotificationAsRead,
+   NOTIFICATION_PAGE_SIZE,
+   reportNotificationOpened,
++  INBOX_TABS,
++  type InboxCategory,
++  type InboxTab,
+   type NotificationItem,
+ } from "./NotificationAPI";
+ import { queryClient } from "../../../query/queryClient";
+@@ -118,6 +122,31 @@ function formatNotificationTime(value: string) {
+   });
+ }
+ 
++const TAB_LABEL_KEYS: Record<InboxTab, string> = {
++  all: "notifications:tabAll",
++  offers: "notifications:tabOffers",
++  orders: "notifications:tabOrders",
++  rewards: "notifications:tabRewards",
++  activity: "notifications:tabActivity",
++};
++const TAB_FALLBACK_LABELS: Record<InboxTab, string> = {
++  all: "All", offers: "Offers", orders: "Orders & Services", rewards: "Rewards", activity: "Activity",
++};
++// What tapping a card opens, by tab; shown only when the card has a destination.
++const CTA_KEYS: Record<InboxCategory, [string, string]> = {
++  offers: ["notifications:ctaOffers", "Explore offer"],
++  orders: ["notifications:ctaOrders", "View details"],
++  rewards: ["notifications:ctaRewards", "View rewards"],
++  activity: ["notifications:ctaActivity", "Open"],
++};
++const EMPTY_KEYS: Record<InboxTab, [string, string]> = {
++  all: ["notifications:emptyAll", "Important order, wallet, and service updates will appear here."],
++  offers: ["notifications:emptyOffers", "No offers right now. Offers you have opted in to will appear here."],
++  orders: ["notifications:emptyOrders", "Order, payment and service updates will appear here."],
++  rewards: ["notifications:emptyRewards", "RP Coins and achievements you earn will appear here."],
++  activity: ["notifications:emptyActivity", "Reminders, messages and account updates will appear here."],
++};
++
+ function isUnread(item: NotificationItem) {
+   return item.is_read === false || Number(item.is_read) === 0;
+ }
+@@ -134,6 +163,10 @@ function Notification() {
+   const [hasMore, setHasMore] = useState(false);
+   const [loadingMore, setLoadingMore] = useState(false);
+   const [failedArtwork, setFailedArtwork] = useState<Record<string, true>>({});
++  // Notification Center tab; the ref lets stable callbacks read the current tab.
++  const [tab, setTab] = useState<InboxTab>("all");
++  const tabRef = useRef<InboxTab>("all");
++  const [tabUnread, setTabUnread] = useState<Partial<Record<InboxCategory, number>>>({});
+   const navigatedFromInbox = useRef(false);
+   // Only the latest list request may write state, so a slow older response
+   // cannot overwrite newer data (e.g. focus reload racing a push refresh).
+@@ -162,6 +195,7 @@ function Notification() {
+   );
+ 
+   const loadNotifications = useCallback(async (refresh = false) => {
++    const category = tabRef.current;
+     const requestId = ++requestIdRef.current;
+     if (refresh) setRefreshing(true);
+     else setLoading(true);
+@@ -169,23 +203,27 @@ function Notification() {
+ 
+     try {
+       const [notificationsRes, badgeRes] = await Promise.all([
+-        getMyNotifications(),
+-        getNotificationBadge(),
++        getMyNotifications({ category }),
++        getNotificationBadgeByCategory(),
+       ]);
+       if (requestId !== requestIdRef.current) return;
+-      const fetched = notificationsRes.success ? notificationsRes.data : [];
++      const page = notificationsRes.success ? notificationsRes.data : [];
++      // An older backend ignores ?category and has no inbox_category: show all.
++      const fetched = page.filter(item => category === "all" || !item.inbox_category || item.inbox_category === category);
+ 
+       setNotifications(fetched);
+-      setHasMore(fetched.length >= NOTIFICATION_PAGE_SIZE);
++      setHasMore(page.length >= NOTIFICATION_PAGE_SIZE);
+       setBadgeCount(
+         badgeRes.success ? badgeRes.count : fetched.filter(isUnread).length
+       );
++      setTabUnread(badgeRes.byCategory || {});
+     } catch (err: any) {
+       if (requestId !== requestIdRef.current) return;
+       setError(err?.message || "Failed to load notifications");
+       setNotifications([]);
+       setHasMore(false);
+       setBadgeCount(0);
++      setTabUnread({});
+     } finally {
+       if (requestId === requestIdRef.current) {
+         setLoading(false);
+@@ -201,7 +239,7 @@ function Notification() {
+     const requestId = requestIdRef.current;
+     setLoadingMore(true);
+     try {
+-      const res = await getMyNotifications({ beforeId: lastId });
++      const res = await getMyNotifications({ beforeId: lastId, category: tabRef.current });
+       if (requestId !== requestIdRef.current) return;
+       const page = res.success ? res.data : [];
+       const merged = mergeById(notifications, page);
+@@ -215,6 +253,22 @@ function Notification() {
+     }
+   }, [hasMore, loading, loadingMore, notifications, refreshing]);
+ 
++  const selectTab = useCallback((next: InboxTab) => {
++    if (next === tabRef.current) return;
++    tabRef.current = next;
++    setTab(next);
++    setHasMore(false);
++    // Refresh mode keeps the tabs and current cards visible until the new
++    // tab's page arrives; requestIdRef discards any slower older response.
++    loadNotifications(true);
++  }, [loadNotifications]);
++
++  const decrementTabUnread = (item: NotificationItem) => {
++    const category = item.inbox_category;
++    if (!category) return;
++    setTabUnread(prev => ({ ...prev, [category]: Math.max(0, (prev[category] || 0) - 1) }));
++  };
++
+   useFocusEffect(
+     useCallback(() => {
+       navigatedFromInbox.current = false;
+@@ -244,6 +298,7 @@ function Notification() {
+         )
+       );
+       setBadgeCount(prev => Math.max(0, prev - 1));
++      decrementTabUnread(item);
+       markNotificationAsRead(item.notification_id)
+         .then(refreshBellBadge)
+         .catch(() => loadNotifications(true));
+@@ -264,11 +319,13 @@ function Notification() {
+ 
+     const previousNotifications = notifications;
+     const previousBadgeCount = badgeCount;
++    const previousTabUnread = tabUnread;
+ 
+     setNotifications(prev =>
+       prev.map(notification => ({ ...notification, is_read: 1 }))
+     );
+     setBadgeCount(0);
++    setTabUnread({});
+ 
+     try {
+       await markAllNotificationsAsRead();
+@@ -276,6 +333,7 @@ function Notification() {
+     } catch {
+       setNotifications(previousNotifications);
+       setBadgeCount(previousBadgeCount);
++      setTabUnread(previousTabUnread);
+     }
+   };
+ 
+@@ -298,7 +356,10 @@ function Notification() {
+                   notification.notification_id !== item.notification_id
+               )
+             );
+-            if (isUnread(item)) setBadgeCount(prev => Math.max(0, prev - 1));
++            if (isUnread(item)) {
++              setBadgeCount(prev => Math.max(0, prev - 1));
++              decrementTabUnread(item);
++            }
+ 
+             try {
+               await deleteNotification(item.notification_id);
+@@ -313,13 +374,25 @@ function Notification() {
+     );
+   };
+ 
++  // Read aloud as separate sentences; trailing punctuation is dropped so
++  // "Order paid." does not become "Order paid..".
++  const cardLabel = (item: NotificationItem, unread: boolean) =>
++    [unread ? translateUi("notifications:unread", "Unread") : null, item.title, item.message, formatNotificationTime(item.created_at)]
++      .map(part => String(part || "").trim().replace(/[.!?।]+$/u, ""))
++      .filter(Boolean)
++      .join(". ");
++
+   const renderNotification = ({ item }: { item: NotificationItem }) => {
+     const unread = isUnread(item);
++    const target = resolveNotificationTarget({ ...parsePushData(item), metadata: item.metadata });
++    const cta = item.inbox_category && target.route !== "Notification" ? CTA_KEYS[item.inbox_category] : null;
+     const artwork = Platform.OS === "android" ? getNotificationImage(item) : null;
+     if (artwork && !failedArtwork[artwork]) {
+       return (
+         <TouchableOpacity
+           accessibilityRole="button"
++          accessibilityLabel={cardLabel(item, unread)}
++          accessibilityHint={translateUi("notifications:cardHint", "Opens the update. Long press to delete.")}
+           activeOpacity={0.85}
+           style={[styles.card, themed.card, unread && themed.unreadCard, styles.artworkCard]}
+           onPress={() => handleNotificationPress(item)}
+@@ -339,6 +412,7 @@ function Notification() {
+             </View>
+             <Text style={[styles.message, themed.mutedText]}>{item.message}</Text>
+             <Text style={[styles.time, themed.mutedText, styles.artworkTime]}>{formatNotificationTime(item.created_at)}</Text>
++            {cta ? <Text style={[styles.ctaText, themed.actionText]}>{translateUi(cta[0], cta[1])}</Text> : null}
+           </View>
+         </TouchableOpacity>
+       );
+@@ -351,6 +425,9 @@ function Notification() {
+ 
+     return (
+       <TouchableOpacity
++        accessibilityRole="button"
++        accessibilityLabel={cardLabel(item, unread)}
++        accessibilityHint={translateUi("notifications:cardHint", "Opens the update. Long press to delete.")}
+         activeOpacity={0.85}
+         style={[
+           styles.card,
+@@ -391,6 +468,11 @@ function Notification() {
+           <Text style={[styles.message, themed.mutedText]} numberOfLines={2}>
+             {item.message}
+           </Text>
++          {cta ? (
++            <Text style={[styles.ctaText, themed.actionText]} testID="notification-cta">
++              {translateUi(cta[0], cta[1])}
++            </Text>
++          ) : null}
+         </View>
+ 
+         <View style={styles.cardAction}>
+@@ -486,6 +568,39 @@ function Notification() {
+                   <MaterialCommunityIcons name="cog-outline" size={21} color="#FFFFFF" />
+                 </TouchableOpacity>
+               </LinearGradient>
++              <ScrollView
++                horizontal
++                showsHorizontalScrollIndicator={false}
++                contentContainerStyle={styles.tabRow}
++                accessibilityRole="tablist"
++              >
++                {INBOX_TABS.map(option => {
++                  const selected = option === tab;
++                  const unreadInTab = option === "all" ? badgeCount : tabUnread[option] || 0;
++                  const label = translateUi(TAB_LABEL_KEYS[option], TAB_FALLBACK_LABELS[option]);
++                  return (
++                    <TouchableOpacity
++                      key={option}
++                      testID={`notification-tab-${option}`}
++                      accessibilityRole="tab"
++                      accessibilityState={{ selected }}
++                      accessibilityLabel={unreadInTab ? `${label}, ${unreadInTab} ${translateUi("notifications:unread", "Unread").toLowerCase()}` : label}
++                      activeOpacity={0.8}
++                      style={[styles.tabChip, themed.softButton, selected && styles.tabChipSelected]}
++                      onPress={() => selectTab(option)}
++                    >
++                      <Text style={[styles.tabText, themed.actionText, selected && styles.tabTextSelected]}>{label}</Text>
++                      {unreadInTab > 0 ? (
++                        <View style={[styles.tabCount, selected && styles.tabCountSelected]}>
++                          <Text style={[styles.tabCountText, selected && styles.tabCountTextSelected]}>
++                            {unreadInTab > 99 ? "99+" : unreadInTab}
++                          </Text>
++                        </View>
++                      ) : null}
++                    </TouchableOpacity>
++                  );
++                })}
++              </ScrollView>
+               {notifications.length > 0 ? (
+                 <View style={styles.sectionHeader}>
+                   <Text style={[styles.sectionTitle, themed.mutedText]}>Recent updates</Text>
+@@ -520,9 +635,11 @@ function Notification() {
+               <View style={[styles.emptyIconWrap, themed.emptyIcon]}>
+                 <MaterialCommunityIcons name="bell-sleep-outline" size={34} color="#7C3AED" />
+               </View>
+-              <Text style={[styles.emptyTitle, themed.text]}>No notifications yet</Text>
++              <Text style={[styles.emptyTitle, themed.text]}>
++                {translateUi("notifications:emptyTitle", "No notifications yet")}
++              </Text>
+               <Text style={[styles.emptyText, themed.mutedText]}>
+-                Important order, wallet, and service updates will appear here.
++                {translateUi(EMPTY_KEYS[tab][0], EMPTY_KEYS[tab][1])}
+               </Text>
+             </View>
+           }
+@@ -535,6 +652,51 @@ function Notification() {
+ export default Notification;
+ 
+ const styles = StyleSheet.create({
++  tabRow: {
++    gap: 8,
++    paddingBottom: 12,
++  },
++  tabChip: {
++    flexDirection: "row",
++    alignItems: "center",
++    borderRadius: 999,
++    paddingHorizontal: 14,
++    paddingVertical: 8,
++  },
++  tabChipSelected: {
++    backgroundColor: "#6D5AE6",
++  },
++  tabText: {
++    fontSize: 13,
++    fontWeight: "700",
++  },
++  tabTextSelected: {
++    color: "#FFFFFF",
++  },
++  tabCount: {
++    marginLeft: 6,
++    minWidth: 18,
++    paddingHorizontal: 5,
++    borderRadius: 9,
++    backgroundColor: "#6D5AE6",
++    alignItems: "center",
++  },
++  tabCountSelected: {
++    backgroundColor: "#FFFFFF",
++  },
++  tabCountText: {
++    color: "#FFFFFF",
++    fontSize: 11,
++    fontWeight: "800",
++  },
++  tabCountTextSelected: {
++    color: "#6D5AE6",
++  },
++  ctaText: {
++    marginTop: 6,
++    fontSize: 12,
++    fontWeight: "800",
++  },
+   safe: {
+     flex: 1,
+     backgroundColor: "#F5F3FA",
+diff --git a/src/modules/dashboard/notification/NotificationAPI.ts b/src/modules/dashboard/notification/NotificationAPI.ts
+index 3e1e3c65..f497fade 100644
+--- a/src/modules/dashboard/notification/NotificationAPI.ts
++++ b/src/modules/dashboard/notification/NotificationAPI.ts
+@@ -24,8 +24,14 @@ export type NotificationItem = {
+   priority: "low" | "normal" | "high" | string;
+   is_read: number | boolean;
+   created_at: string;
++  // Notification Center tab, set by the backend (absent on older backends).
++  inbox_category?: InboxCategory;
+ };
+ 
++export type InboxCategory = "offers" | "orders" | "rewards" | "activity";
++export type InboxTab = "all" | InboxCategory;
++export const INBOX_TABS: InboxTab[] = ["all", "offers", "orders", "rewards", "activity"];
++
+ export type NotificationResponse = {
+   success: boolean;
+   data: NotificationItem[];
+@@ -35,13 +41,15 @@ export type NotificationResponse = {
+ export type NotificationBadgeResponse = {
+   success: boolean;
+   count: number;
++  // Unread per tab; only when requested with byCategory and the backend supports it.
++  byCategory?: Partial<Record<InboxCategory, number>>;
+   message?: string;
+ };
+ 
+ export const NOTIFICATION_PAGE_SIZE = 20;
+ 
+ export const getMyNotifications = async (
+-  page: { limit?: number; beforeId?: number } = {},
++  page: { limit?: number; beforeId?: number; category?: InboxTab } = {},
+ ): Promise<NotificationResponse> => {
+   try {
+     const headers = await getAuthHeaders();
+@@ -51,6 +59,7 @@ export const getMyNotifications = async (
+       params: {
+         limit: page.limit ?? NOTIFICATION_PAGE_SIZE,
+         ...(page.beforeId ? { before_id: page.beforeId } : {}),
++        ...(page.category && page.category !== "all" ? { category: page.category } : {}),
+       },
+     });
+ 
+@@ -69,17 +78,29 @@ export const getMyNotifications = async (
+   }
+ };
+ 
+-export const getNotificationBadge = async (): Promise<NotificationBadgeResponse> => {
++// Used directly as a React Query queryFn (navbar/header bell), which passes
++// its own context argument, so it takes no options: the plain, cheaper count.
++export const getNotificationBadge = (): Promise<NotificationBadgeResponse> => fetchNotificationBadge(false);
++
++// Inbox screen: also unread counts per Notification Center tab.
++export const getNotificationBadgeByCategory = (): Promise<NotificationBadgeResponse> => fetchNotificationBadge(true);
++
++const fetchNotificationBadge = async (byCategory: boolean): Promise<NotificationBadgeResponse> => {
+   try {
+     const headers = await getAuthHeaders();
+ 
+     const res = await axios.get(`${BASE_API_URL}/notification/notification-badge`, {
+       headers,
++      ...(byCategory ? { params: { by_category: 1 } } : {}),
+     });
+ 
++    const counts = res.data?.by_category && typeof res.data.by_category === "object"
++      ? Object.fromEntries(Object.entries(res.data.by_category).map(([key, value]) => [key, Number(value) || 0]))
++      : undefined;
+     return {
+       success: Boolean(res.data?.success),
+       count: Number(res.data?.count || 0),
++      ...(counts ? { byCategory: counts } : {}),
+       message: res.data?.message,
+     };
+   } catch (error: any) {
+@@ -177,14 +198,28 @@ export type NotificationPreferences = {
+   quiet_hours_end: string | null;
+   // false = backend defaults are being shown; that is NOT an opt-in.
+   stored: boolean;
++  // not_configured = the employee never chose; the boolean is what applies.
++  // Older backends do not send these; they are derived from `stored`.
++  marketing_state: ConsentState;
++  engagement_state: ConsentState;
++  // true = the server's default quiet hours are shown (none saved by the employee).
++  quiet_hours_default: boolean;
+ };
+ 
++export type ConsentState = "on" | "off" | "not_configured";
++
++// Version of the consent wording shown next to the switches. Sent with every
++// consent change and stored in the server's consent audit; bump it whenever
++// the wording in notifications.json (consentDisclosure) changes.
++export const CONSENT_DISCLOSURE_VERSION = "notif-consent-2026-12";
++
+ export type NotificationPreferencesUpdate = Partial<
+   Pick<NotificationPreferences, "language" | "marketing_enabled" | "engagement_enabled">
+ > & {
+   // The backend requires both quiet-hour bounds together.
+   quiet_hours_start?: string | null;
+   quiet_hours_end?: string | null;
++  consent_disclosure_version?: string;
+ };
+ 
+ const QUIET_HOUR_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
+@@ -213,8 +248,18 @@ const normalizePreferences = (data: any): NotificationPreferences => ({
+   quiet_hours_start: toHourMinute(data?.quiet_hours_start),
+   quiet_hours_end: toHourMinute(data?.quiet_hours_end),
+   stored: data?.stored === true,
++  marketing_state: consentState(data, "marketing"),
++  engagement_state: consentState(data, "engagement"),
++  quiet_hours_default: data?.quiet_hours_default === true,
+ });
+ 
++function consentState(data: any, kind: "marketing" | "engagement"): ConsentState {
++  const state = data?.[`${kind}_state`];
++  if (state === "on" || state === "off" || state === "not_configured") return state;
++  if (data?.stored !== true) return "not_configured";
++  return data?.[`${kind}_enabled`] === true ? "on" : "off";
++}
++
+ // A 2xx body that says success:false, or carries no preference object, is a
+ // rejection. Normalizing it would show both switches OFF (on load) or report a
+ // save as successful that the backend did not apply.
+diff --git a/src/modules/dashboard/notification/NotificationSettings.tsx b/src/modules/dashboard/notification/NotificationSettings.tsx
+index 70725fcd..99fbcd14 100644
+--- a/src/modules/dashboard/notification/NotificationSettings.tsx
++++ b/src/modules/dashboard/notification/NotificationSettings.tsx
+@@ -17,6 +17,7 @@ import { useAppTheme } from "../../../theme/ThemeContext";
+ import OrderHeading from "../../ecommerce/constants/heading/OrderHeading";
+ import {
+   buildQuietHoursUpdate,
++  CONSENT_DISCLOSURE_VERSION,
+   getNotificationPreferences,
+   updateNotificationPreferences,
+   type NotificationPreferences,
+@@ -193,8 +194,13 @@ function NotificationSettings() {
+   };
+ 
+   // Only an explicit toggle by the user changes consent, and only that field is sent.
++  // The disclosure version records which wording the employee saw (server consent audit).
+   const handleToggle = (field: ConsentField, value: boolean) =>
+-    savePreferences(field, { [field]: value }, "Could not save your choice. Please try again.");
++    savePreferences(
++      field,
++      { [field]: value, consent_disclosure_version: CONSENT_DISCLOSURE_VERSION },
++      "Could not save your choice. Please try again.",
++    );
+ 
+   const handleQuietHours = (start: string | null, end: string | null) => {
+     const update = buildQuietHoursUpdate(start, end);
+@@ -209,7 +215,9 @@ function NotificationSettings() {
+   const quietHourChoices = currentQuietHours &&
+     !QUIET_HOUR_PRESETS.some(p => p.start && `${p.start}–${p.end}` === currentQuietHours)
+     ? [...QUIET_HOUR_PRESETS, {
+-        label: currentQuietHours,
++        label: preferences?.quiet_hours_default
++          ? `${translateUi("notifications:quietHoursDefault", "Default")} ${currentQuietHours}`
++          : currentQuietHours,
+         start: preferences!.quiet_hours_start,
+         end: preferences!.quiet_hours_end,
+       }]
+@@ -315,6 +323,11 @@ function NotificationSettings() {
+                   <View style={styles.rowCopy}>
+                     <Text style={[styles.rowTitle, themed.text]}>{option.title}</Text>
+                     <Text style={[styles.rowDescription, themed.mutedText]}>{option.description}</Text>
++                    {preferences[option.field === "marketing_enabled" ? "marketing_state" : "engagement_state"] === "not_configured" ? (
++                      <Text style={[styles.rowDescription, styles.notSetText]} testID={`consent-not-set-${option.field}`}>
++                        {translateUi("notifications:notSet", "Not set yet. Turn on to receive these.")}
++                      </Text>
++                    ) : null}
+                   </View>
+                   <Switch
+                     accessibilityLabel={option.title}
+@@ -329,6 +342,15 @@ function NotificationSettings() {
+             ))
+           )}
+ 
++          {preferences && !loading && !unavailable ? (
++            <Text style={[styles.rowDescription, themed.mutedText, styles.disclosure]} testID="consent-disclosure">
++              {translateUi(
++                "notifications:consentDisclosure",
++                "Offers and engagement notifications are optional. We use your choice only to decide which of these to send. You can turn them off at any time; order, payment and account updates are not affected.",
++              )}
++            </Text>
++          ) : null}
++
+           {preferences && !loading && !unavailable ? (
+             <View>
+               <View style={[styles.divider, themed.divider]} />
+@@ -406,6 +428,14 @@ function NotificationSettings() {
+ export default NotificationSettings;
+ 
+ const styles = StyleSheet.create({
++  notSetText: {
++    marginTop: 4,
++    color: "#B45309",
++    fontWeight: "700",
++  },
++  disclosure: {
++    marginTop: 12,
++  },
+   safe: {
+     flex: 1,
+   },

@@ -1,0 +1,20 @@
+--- a/ios/Podfile
++++ b/ios/Podfile
+@@
+ platform :ios, min_ios_version_supported
+ prepare_react_native_project!
++
++# React Native Firebase on iOS requires static frameworks. This replaces the optional
++# USE_FRAMEWORKS env switch below; do not also export USE_FRAMEWORKS=dynamic.
++use_frameworks! :linkage => :static
++$RNFirebaseAsStaticFramework = true
+@@
+ target 'RewardsPlanners' do
+   config = use_native_modules!
+   ...
+ end
++
++# Notification Service Extension: FirebaseMessaging only, no React Native pods.
++target 'RewardsPlannersNotificationService' do
++  pod 'FirebaseMessaging'
++end

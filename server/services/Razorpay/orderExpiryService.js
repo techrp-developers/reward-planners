@@ -56,6 +56,10 @@ async function expirePendingOrder(conn, orderId) {
     [orderId],
   );
 
+  // A "payment incomplete" reminder for this order no longer applies.
+  const { resolvePaymentReminder } = require("../Todo/checkoutAbandonment");
+  await resolvePaymentReminder(conn, "ecommerce", orderId, "expired");
+
   return true;
 }
 

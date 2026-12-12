@@ -24,7 +24,7 @@ const {
   startOfDayUtc,
   zonedParts,
 } = require("../../app/common/utils/campaignSchedule");
-const { CAPS } = require("../../app/common/utils/notificationPolicy");
+const { CAPS, effectivePreferences } = require("../../app/common/utils/notificationPolicy");
 const { canSendNotifications } = require("../../app/common/utils/campaignRules");
 const { firebaseStatus } = require("../../config/firebase");
 
@@ -263,7 +263,9 @@ async function processRecipient(recipient, campaign, preferences, now = new Date
   // The campaign's own inbox row (created by an earlier attempt) is excluded
   // from the daily count so a retry is not blocked by itself.
   if (["marketing", "engagement", "announcement"].includes(campaign.category)) {
-    const prefs = preferences || { missing: true };
+    const effective = effectivePreferences(campaign.category, preferences || { missing: true });
+    if (effective.reason) return { status: "skipped", skip_reason: effective.reason };
+    const prefs = effective.preferences;
     const counted = campaign.category === "announcement" ? ["announcement"] : ["marketing", "engagement"];
     const nowMinutes = minutesInZone(now, EMPLOYEE_TIMEZONE);
     const eligibility = checkPromotionalEligibility({
