@@ -129,8 +129,14 @@ export function newClientRequestId(): string {
 }
 
 export function apiErrorMessage(error: unknown, fallback = "Something went wrong. Please try again."): string {
-  const data = (error as { response?: { data?: { message?: string; code?: string } } })?.response?.data;
-  return data?.message || fallback;
+  const failure = error as { code?: string; request?: unknown; response?: { status?: number; data?: { message?: string; code?: string } } };
+  const data = failure?.response?.data;
+  if (data?.message) return data.message;
+  if (failure && !failure.response && (failure.request || failure.code)) {
+    return failure.code === "ECONNABORTED" ? "The server took too long to respond. Check your connection and try again." : "Could not reach the server. Check your connection and try again.";
+  }
+  if (failure?.response?.status === 401) return "Your session has expired. Please sign in again.";
+  return fallback;
 }
 
 /** Status-aware message for company assignment requests (server text wins for 404/409/422). */
@@ -205,10 +211,33 @@ export const MIN_EXPIRY_WINDOW_MIN = 10;
 
 /** True when an optional expiry would end the campaign before the worker can send it. */
 export function expiryTooSoon(expiry: { date: string; time: string }, timeZone: string, startAt: Date): boolean {
-  if (!expiry.date) return false;
-  const expires = zonedInputsToUtc(expiry.date, expiry.time || "23:59", timeZone);
-  return Boolean(expires && expires.getTime() - startAt.getTime() < MIN_EXPIRY_WINDOW_MIN * 60 * 1000);
+  return expiryProblem(expiry, timeZone, startAt, startAt) !== null;
 }
+
+export type ExpiryProblem = "invalid" | "past" | "before_send" | "too_soon";
+
+/**
+ * Why an optional expiry cannot be used, or null (also when there is none).
+ * Mirrors the server (campaignRules.validateCampaignInput): entered in the
+ * campaign timezone (blank time = 23:59), it must be in the future and at
+ * least MIN_EXPIRY_WINDOW_MIN after the send time (now for Send immediately).
+ */
+export function expiryProblem(expiry: { date: string; time: string }, timeZone: string, startAt: Date, now = new Date()): ExpiryProblem | null {
+  if (!expiry.date) return null;
+  const expires = zonedInputsToUtc(expiry.date, expiry.time || "23:59", timeZone);
+  if (!expires) return "invalid";
+  if (startAt.getTime() > now.getTime() && expires.getTime() <= startAt.getTime()) return "before_send";
+  if (expires.getTime() <= now.getTime()) return "past";
+  if (expires.getTime() - Math.max(startAt.getTime(), now.getTime()) < MIN_EXPIRY_WINDOW_MIN * 60 * 1000) return "too_soon";
+  return null;
+}
+
+export const EXPIRY_PROBLEM_TEXT: Record<ExpiryProblem, string> = {
+  invalid: "The expiry date or time is not valid.",
+  past: "This expiry time has already passed. Clear the expiry or choose a later time.",
+  before_send: "The expiry is before the send time. Clear the expiry or choose a later time.",
+  too_soon: `This expiry is less than ${MIN_EXPIRY_WINDOW_MIN} minutes after the send time, so the campaign would expire before it is sent. Clear the expiry or choose a later time.`,
+};
 
 /** Preselect a test device only when exactly one exists; otherwise the RM must choose. */
 export function defaultTestTarget(users: { user_id: number; devices: { device_id: number }[] }[]): { userId: number; deviceId: number } | null {
@@ -246,4 +275,53 @@ export function campaignPreviewNotes(input: {
     : input.destinationInApp === false ? `${input.destinationLabel} (not in the app yet; opens a fallback)`
       : input.destinationName ? `${input.destinationLabel} — ${input.destinationName}` : input.destinationLabel;
   return { tapDestination, warnings };
+}
+
+/** Field-level conflicts between content type, module, category and destination. */
+export interface ContentProblems { module?: string; category?: string; destination?: string }
+
+/**
+ * Mirrors the server (campaignRules.validateCampaignInput): a product catalog
+ * belongs to the Products & E-commerce module and is never an Announcement, and a
+ * destination must belong to the chosen module (General may open any). Never
+ * fixes anything itself: the sender changes the field.
+ */
+export function contentProblems(
+  form: { content_type: string; module: string; category: string; destination_type: string },
+  meta: { modules: { value: string; module: string }[]; destinations: { key: string; module: string; campaignAllowed: boolean; mobileRoute: string }[] },
+): ContentProblems {
+  const problems: ContentProblems = {};
+  const backendModule = meta.modules.find((option) => option.value === form.module)?.module || "common";
+  if (form.content_type === "catalog") {
+    if (backendModule !== "ecommerce") problems.module = "Product catalog notifications use the Products & E-commerce module. Change the module, or choose another content type.";
+    // Same as the server: an Announcement cannot carry products (Engagement is consent-gated too).
+    if (form.category === "announcement") problems.category = "Product catalogs are promotions: send them as Marketing, or choose another content type.";
+  } else if (form.destination_type && !destinationAllowedFor(form.destination_type, backendModule, meta.destinations)) {
+    problems.destination = "This destination does not belong to the selected module. Choose a destination again.";
+  }
+  return problems;
+}
+
+export function destinationAllowedFor(key: string, backendModule: string, destinations: { key: string; module: string; campaignAllowed: boolean; mobileRoute: string }[]): boolean {
+  const item = destinations.find((destination) => destination.key === key);
+  return Boolean(item && item.campaignAllowed && item.mobileRoute === "verified" && (backendModule === "common" || item.module === backendModule || item.module === "common"));
+}
+
+/**
+ * Why a category-gated audience has nobody eligible, using the server's
+ * counts: no active employees, explicit opt-outs, or (missing preferences
+ * = blocked) employees who never chose. Explicit OFF choices are respected.
+ */
+export function zeroEligibleReason(audience: { total?: number; optedOut?: number; noPreferenceRecord?: number; missingPreferences?: string | null }, category: string): string {
+  const total = Number(audience.total || 0);
+  if (!total) return "This audience has no active employees. Choose another company or employees.";
+  if (category === "announcement") return "This audience has no active employees.";
+  const optedOut = Number(audience.optedOut || 0);
+  const noChoice = audience.missingPreferences === "blocked" ? Number(audience.noPreferenceRecord || 0) : 0;
+  if (optedOut >= total) return `Every employee in this audience has turned ${category} notifications off in the app, so nothing can be sent.`;
+  const parts = [
+    optedOut ? `${optedOut} turned ${category} notifications off` : "",
+    noChoice ? `${noChoice} have not chosen yet and are excluded until they opt in` : "",
+  ].filter(Boolean);
+  return `Nobody in this audience can receive ${category} notifications${parts.length ? ` (${parts.join("; ")})` : ""}, so nothing can be sent.`;
 }

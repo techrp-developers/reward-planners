@@ -224,6 +224,10 @@ export interface AudiencePreview {
   otherProjectOnly?: number;
   /** How employees without a saved choice are treated: included (opted_in) or excluded (blocked). */
   missingPreferences?: "opted_in" | "blocked" | null;
+  /** Daily limit for this category, eligible employees already at it today, and who Send now would still reach. */
+  dailyCap?: number;
+  cappedToday?: number | null;
+  reachableAfterCap?: number | null;
   category?: Category;
 }
 

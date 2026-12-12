@@ -27,12 +27,18 @@ interface Props {
   hasMarathi: boolean;
   /** Name of the record the notification opens, for "Tap opens" in the preview. */
   onDestinationName?: (name: string | null) => void;
+  /** Field-level conflict for the content type (catalog needs the Products & E-commerce module and Marketing). */
+  contentError?: string;
+  /** The chosen destination does not belong to the module. */
+  destinationError?: string;
+  /** Offered with a module conflict: the sender switches the module explicitly. */
+  onUseEcommerceModule?: () => void;
 }
 
 const SLOT_LABELS: Record<MediaSlot, string> = { default: "Default image (all languages)", en: "English image", hi: "Hindi image", mr: "Marathi image" };
 const formatPrice = (value: number | null) => (value == null ? "—" : `₹${value.toLocaleString("en-IN", { maximumFractionDigits: 2 })}`);
 
-export default function MediaDestinationSection({ meta, editable, module, value, onChange, assets, onAssets, approvedLanguages, hasHindi, hasMarathi, onDestinationName }: Props) {
+export default function MediaDestinationSection({ meta, editable, module, value, onChange, assets, onAssets, approvedLanguages, hasHindi, hasMarathi, onDestinationName, contentError, destinationError, onUseEcommerceModule }: Props) {
   const mediaReady = meta.infrastructure.mediaTables;
   const backendModule = meta.modules.find((option) => option.value === module)?.module || "common";
   // A campaign may only open a screen the app has; the server refuses the rest.
@@ -60,11 +66,9 @@ export default function MediaDestinationSection({ meta, editable, module, value,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mediaKey]);
 
+  // A catalog may be chosen in any module; the conflict is shown beside the
+  // field (and blocks saving) rather than refused with a passing toast.
   const setContentType = (contentType: ContentType) => {
-    if (contentType === "catalog" && backendModule !== "ecommerce") {
-      toast.error("Product catalog notifications use the Products & E-commerce module. Change the module first.");
-      return;
-    }
     onChange({
       content_type: contentType,
       media: contentType === "standard" ? {} : value.media,
@@ -94,6 +98,13 @@ export default function MediaDestinationSection({ meta, editable, module, value,
             ))}
           </div>
           {!mediaReady && <p className="mt-2 text-xs text-amber-700">Image and catalog notifications need migration 20261028_01 (notification media library).</p>}
+          {contentError && (
+            <div role="alert" className="mt-2 flex flex-wrap items-center gap-2 text-xs font-semibold text-red-600">
+              <span>{contentError}</span>
+              {onUseEcommerceModule && <button type="button" className={secondaryBtn} disabled={!editable} onClick={onUseEcommerceModule}>Use Products &amp; E-commerce module</button>}
+            </div>
+          )}
+          {destinationError && <p role="alert" className="mt-2 text-xs font-semibold text-red-600">{destinationError}</p>}
         </div>
 
         {value.content_type === "catalog" && (

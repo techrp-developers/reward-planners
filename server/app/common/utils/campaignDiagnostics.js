@@ -28,9 +28,12 @@ const WORKER_STALE_MS = 3 * 60 * 1000;
 /**
  * The campaign worker's real state in this process. `runtime` is what
  * startScheduledJobs() actually started, `heartbeat` is the worker's own last
- * run, `configured` is only what the environment asks for.
+ * run, `configured` is only what the environment asks for. `firebase` is the
+ * live credential status: the heartbeat only changes on the next tick (once a
+ * minute), so a run that found Firebase still verifying at start-up must not
+ * keep Send now off after the credentials are verified.
  */
-function describeWorkerState({ runtime = {}, heartbeat = {}, configured = false, now = new Date() }) {
+function describeWorkerState({ runtime = {}, heartbeat = {}, configured = false, now = new Date(), firebase = null }) {
   const lastRun = heartbeat.lastRunAt ? new Date(heartbeat.lastRunAt) : null;
   const started = runtime.campaignWorkerStartedAt ? new Date(runtime.campaignWorkerStartedAt) : null;
   let state = "off";
@@ -46,10 +49,16 @@ function describeWorkerState({ runtime = {}, heartbeat = {}, configured = false,
     } else if (heartbeat.lastOutcome === "error") {
       state = "error";
       reason = `The last worker run failed (${heartbeat.lastError || "unknown error"}).`;
-    } else if (heartbeat.lastOutcome === "firebase_disabled") {
+    } else if (heartbeat.lastOutcome === "firebase_disabled" && !firebase?.enabled) {
       state = "waiting_for_firebase";
-      reason = "The worker is running but Firebase is not configured, so campaigns wait.";
+      reason = firebase?.credentialCheck === "pending"
+        ? "The worker is running and Firebase credentials are still being verified after the server started, so campaigns wait. This clears by itself, usually within a minute."
+        : firebase?.reason
+          ? `The worker is running but Firebase is unavailable, so campaigns wait: ${firebase.reason}`
+          : "The worker is running but Firebase is not configured, so campaigns wait.";
     } else {
+      // Includes a last run that waited for Firebase which is ready now: the
+      // next tick (or a Send now kick) sends.
       state = lastRun ? "running" : "starting";
       reason = null;
     }

@@ -142,8 +142,19 @@ class NotificationAudienceModel {
    * projects the server can send to; tokens of unknown project are reported
    * separately because they usually belong to an older app build.
    */
-  async deliveryReadiness(audienceType, filter, scope, category, projectIds = []) {
+  async deliveryReadiness(audienceType, filter, scope, category, projectIds = [], { dailyCap = null, sinceUtc = null } = {}) {
     const { sql, params } = this.audienceWhere(audienceType, filter, scope);
+    // The worker skips anyone who already received the daily limit for this
+    // category today (daily_cap_reached). Counted the same way here
+    // (notificationTemplateModel.countCategoryToday), so the preview does not
+    // promise recipients the worker will skip. Only when the caller asks.
+    const capped = dailyCap != null && sinceUtc
+      ? `(SELECT COUNT(*) FROM notifications n WHERE n.user_id = c.user_id
+           AND CONVERT_TZ(n.created_at, @@session.time_zone, '+00:00') >= ?
+           AND JSON_UNQUOTE(JSON_EXTRACT(n.metadata, '$.category')) IN (?)) >= ?`
+      : null;
+    const capCategories = category === "announcement" ? ["announcement"] : ["marketing", "engagement"];
+    const capParams = capped ? [sinceUtc, capCategories, dailyCap] : [];
     const needsConsent = category === "marketing" || category === "engagement";
     const consentColumn = category === "engagement" ? "engagement_enabled" : "marketing_enabled";
     const consented = needsConsent ? consentSql(consentColumn) : "1 = 1";
@@ -181,11 +192,17 @@ class NotificationAudienceModel {
           SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
             AND upt.firebase_project_id IS NOT NULL AND upt.firebase_project_id NOT IN (${projects.map(() => "?").join(",")})
         )) AS other_project_only
+        ${capped ? `,
+        SUM(${consented} AND ${capped}) AS capped_today,
+        SUM(${consented} AND NOT ${capped} AND EXISTS (
+          SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
+            AND upt.firebase_project_id IN (${projects.map(() => "?").join(",")})
+        )) AS reachable_after_cap` : ""}
       FROM customer c
       LEFT JOIN notification_preferences np ON np.user_id = c.user_id
       WHERE ${sql}
       `,
-      [...projects, ...projects, ...projects, ...projects, ...projects, ...params],
+      [...projects, ...projects, ...projects, ...projects, ...projects, ...(capped ? [...capParams, ...capParams, ...projects] : []), ...params],
     );
     const n = (value) => Number(value || 0);
     return {
@@ -202,6 +219,9 @@ class NotificationAudienceModel {
       otherProjectOnly: n(row.other_project_only),
       // How employees without a saved choice are treated (opted_in | blocked).
       missingPreferences: needsConsent ? missingPreferencesMode() : null,
+      // Eligible employees already at today's limit, and who is still reachable (null = not computed).
+      cappedToday: capped ? n(row.capped_today) : null,
+      reachableAfterCap: capped ? n(row.reachable_after_cap) : null,
     };
   }
 

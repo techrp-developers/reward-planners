@@ -34,7 +34,7 @@ const {
   listPlaceholders,
   resolveModule,
 } = require("../utils/notificationTemplate");
-const { DEFAULT_TIMEZONE, EMPLOYEE_TIMEZONE, dayRangeUtc, sessionToUtcSql, toSqlUtc, utcOffsetString } = require("../utils/campaignSchedule");
+const { DEFAULT_TIMEZONE, EMPLOYEE_TIMEZONE, dayRangeUtc, sessionToUtcSql, startOfDayUtc, toSqlUtc, utcOffsetString } = require("../utils/campaignSchedule");
 const { buildCampaignPayload, buildDeliveryContext, getWorkerHeartbeat, runCampaignWorkerExclusive } = require("../../../services/Notifications/campaignWorker");
 const MediaModel = require("../models/notificationMediaModel");
 const { INVALID_TOKEN_CODES } = require("../utils/pushDelivery");
@@ -78,6 +78,7 @@ const campaignWorkerState = () => describeWorkerState({
   runtime: campaignWorkerRuntime(),
   heartbeat: getWorkerHeartbeat(),
   configured: campaignWorkerEnabled(process.env),
+  firebase: firebaseStatus,
 });
 // Firebase projects this server can deliver to right now.
 const sendableProjectIds = () => [
@@ -1183,7 +1184,12 @@ class RmNotificationController {
       const eligible = value.category === "marketing" ? preview.marketingConsented
         : value.category === "engagement" ? preview.engagementConsented
           : preview.total;
-      const readiness = await AudienceModel.deliveryReadiness(value.audience_type, value.audience_filter, scope, value.category, sendableProjectIds());
+      const dailyCap = value.category === "announcement"
+        ? Number(process.env.NOTIFICATION_ANNOUNCEMENT_DAILY_CAP || 2)
+        : Number(process.env.NOTIFICATION_PROMO_DAILY_CAP || 2);
+      const readiness = await AudienceModel.deliveryReadiness(value.audience_type, value.audience_filter, scope, value.category, sendableProjectIds(), {
+        dailyCap, sinceUtc: toSqlUtc(startOfDayUtc(new Date(), EMPLOYEE_TIMEZONE)),
+      });
       return res.json({
         success: true,
         data: {
@@ -1193,6 +1199,8 @@ class RmNotificationController {
           // Recomputed on every preview call (and again by the send guard).
           unreachable: readiness.unreachable, expectedDeviceAttempts: readiness.expectedDeviceAttempts,
           otherProjectOnly: readiness.otherProjectOnly, missingPreferences: readiness.missingPreferences,
+          // Send now today reaches only reachableAfterCap: the rest already had their daily limit.
+          dailyCap, cappedToday: readiness.cappedToday, reachableAfterCap: readiness.reachableAfterCap,
         },
       });
     } catch (error) {
