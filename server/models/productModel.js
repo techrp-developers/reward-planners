@@ -1219,7 +1219,8 @@ class ProductModel {
         COALESCE(c.category_name, p.custom_category) AS category_name,
         COALESCE(sc.subcategory_name, p.custom_subcategory) AS subcategory_name,
         p.status,
-        p.created_at
+        p.created_at,
+        (SELECT MIN(pv.sale_price) FROM product_variants pv WHERE pv.product_id = p.product_id) AS price
       FROM eproducts p
       LEFT JOIN vendors v ON p.vendor_id = v.vendor_id
       LEFT JOIN categories c ON p.category_id = c.category_id

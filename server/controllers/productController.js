@@ -1019,6 +1019,7 @@ class ProductController {
         { header: "Brand", key: "brand_name", width: 20 },
         { header: "Category", key: "category_name", width: 22 },
         { header: "Subcategory", key: "subcategory_name", width: 22 },
+        { header: "Price", key: "price", width: 14, style: { numFmt: "#,##0.00" } },
         { header: "Status", key: "status", width: 15 },
         { header: "Created At", key: "created_at", width: 20 },
       ];
@@ -1026,12 +1027,13 @@ class ProductController {
       worksheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
       worksheet.getRow(1).fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF852BAF" } };
       worksheet.views = [{ state: "frozen", ySplit: 1 }];
-      worksheet.autoFilter = { from: "A1", to: "H1" };
+      worksheet.autoFilter = { from: "A1", to: "I1" };
 
       data.forEach((item) => {
         worksheet.addRow({
           ...item,
           product_id: `PRD-${item.product_id}`,
+          price: item.price != null ? Number(item.price) : "",
         });
       });
 
