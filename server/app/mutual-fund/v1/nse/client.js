@@ -19,6 +19,20 @@ const { NseError } = require("../utils/errors");
 // Errors raised before any bytes reach NSE: the request definitely did not run.
 const NOT_SENT = new Set(["ENOTFOUND", "ECONNREFUSED", "EAI_AGAIN", "ERR_TLS_CERT_ALTNAME_INVALID", "EPROTO"]);
 
+/**
+ * NSE explains a rejected request in the body of its 4xx reply. Pull out one short
+ * plain-text reason so the app can show it. Anything that is not a short string is
+ * dropped, and the body itself is never logged by default.
+ */
+function refusalText(data) {
+  const pick = (value) => (Array.isArray(value) ? pick(value[0]) : value);
+  const candidates = [data, data?.message, data?.error, data?.errors, data?.response_message, data?.errorMessage, data?.status_message]
+    .map(pick)
+    .filter((value) => typeof value === "string");
+  const text = (candidates[0] || "").replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
+  return text && text.length <= 300 && !text.startsWith("<") ? text : "";
+}
+
 function createNseClient(config, { http } = {}) {
   const transport = http || axios.create({
     httpsAgent: new https.Agent({ keepAlive: true, minVersion: "TLSv1.3" }),
@@ -59,9 +73,14 @@ function createNseClient(config, { http } = {}) {
     const { status, data } = response;
     if (status < 200 || status >= 300) {
       console.error(`[mf] NSE ${name} HTTP ${status}`);
+      // Opt-in, UAT only: show NSE's raw error body to debug a rejected payload.
+      if (process.env.NSE_DEBUG_ERRORS === "true") console.error(`[mf] NSE ${name} body: ${JSON.stringify(data).slice(0, 1500)}`);
       // 4xx: NSE refused the request outright. 5xx: it may have been processed.
+      const detail = status >= 400 && status < 500 && status !== 401 && status !== 403 ? refusalText(data) : "";
       throw new NseError(
-        status === 401 || status === 403 ? "NSE refused the server's credentials or IP address." : "NSE could not process the request.",
+        status === 401 || status === 403
+          ? "NSE refused the server's credentials or IP address."
+          : detail || "NSE could not process the request.",
         { outcomeUnknown: status >= 500, httpStatus: status },
       );
     }
