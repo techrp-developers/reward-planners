@@ -143,6 +143,12 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
         await conn.execute(`UPDATE ${e.table} SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
         if (publication) await conn.execute('UPDATE services SET publication_status=? WHERE id=?',[publication,recordId]);
       } else { const [result]=await conn.execute(`INSERT INTO ${e.table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`,keys.map(key=>data[key])); savedId=result.insertId;
+        // A new service starts as a hidden Service Master draft (the column default is 'published'):
+        // it reaches customers only through Publish, which validates pricing, GST and rewards.
+        if (kind === 'services') {
+          const [[created]] = await conn.execute('SELECT * FROM services WHERE id=?', [savedId]);
+          if (created && 'publication_status' in created) await conn.execute("UPDATE services SET publication_status='draft', status=0 WHERE id=?", [savedId]);
+        }
       }
       const [[after]]=await conn.execute(`SELECT * FROM ${e.table} WHERE id=?`,[savedId]);
       await audit(conn,actor,kind,savedId,before?'updated':'created',reason,before,after);

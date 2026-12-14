@@ -132,18 +132,20 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
     } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
   return <section className="sm-panel"><form className="sm-form" onChange={() => onDirty(true)} onSubmit={event => void submit(event)}>
-    <fieldset><legend>Identity</legend>
+    <fieldset><legend>General information</legend>
       <label>Service name<input name="name" required maxLength={255} defaultValue={service?.name} /></label>
       <label>Service code<input name="service_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={service?.service_code || ''} /></label>
       <label>Category<select name="category_id" required key={categories.length} defaultValue={service?.category_id || categoryId || ''}><option value="">Select category</option>{categories.filter(c => c.service_scope === 'in_house').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <label>Sub-category<input name="sub_category" maxLength={150} defaultValue={service?.sub_category || ''} /></label>
       {service?.service_image && <img className="sm-image-preview" src={assetUrl(service.service_image)} alt="Current service image" />}
       <label>Service image<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+    </fieldset>
+    <fieldset><legend>Service settings</legend>
+      <label>Default pricing mode<select name="pricing_mode" defaultValue={service?.pricing_mode || 'legacy'}><option value="legacy">Legacy</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option></select></label>
+      <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
       <label>Featured<select name="is_featured" defaultValue={service?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label>
     </fieldset>
-    <label>Default pricing mode<select name="pricing_mode" defaultValue={service?.pricing_mode || 'legacy'}><option value="legacy">Legacy</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option></select></label>
-    <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
-    <details><summary>Additional service details</summary><fieldset><legend>Provider &amp; delivery</legend>
+    <details className="sm-collapsible"><summary>Provider &amp; delivery <small>Optional</small></summary><fieldset><legend>Provider &amp; delivery</legend>
       <label>Provider type<input name="provider_type" maxLength={150} defaultValue={service?.provider_type || ''} /></label>
       <label>Provider name<input name="provider_name" maxLength={150} defaultValue={service?.provider_name || ''} /></label>
       <label>Customer segment<select name="customer_segment" defaultValue={service?.customer_segment || ''}><option value="">Not set</option><option value="individual">Individual</option><option value="business">Business</option><option value="both">Both</option></select></label>
@@ -180,10 +182,10 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
   return <section className="sm-panel">
     <div className="sm-toolbar"><h2>Variants</h2><button className="sm-btn sm-primary" onClick={() => setEditor('new')}>Add variant</button></div>
     {data.variants.length ? <div className="sm-table-wrap"><table className="sm-table">
-      <thead><tr><th>Variant</th><th>Pricing</th><th>Rewards configured</th><th>Content</th><th>Status</th><th>Actions</th></tr></thead>
+      <thead><tr><th>Variant</th><th className="sm-num">Pricing</th><th>Rewards configured</th><th>Content</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>{data.variants.map(variant => <tr key={variant.id}>
         <td><div className="sm-entity">{variant.image_url && <img src={assetUrl(variant.image_url)} alt="" />}<div><strong>{variant.title}</strong><small>{variant.variant_code || variant.variant_name}</small></div></div></td>
-        <td>{variant.pricing.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : variant.pricing.payable_without_redemption != null ? inr(variant.pricing.payable_without_redemption) : 'Price pending'}<small>{modeLabel[variant.pricing.pricing_mode]}</small></td>
+        <td className="sm-num">{variant.pricing.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : variant.pricing.payable_without_redemption != null ? inr(variant.pricing.payable_without_redemption) : 'Price pending'}<small>{modeLabel[variant.pricing.pricing_mode]}</small></td>
         <td>{[Number(variant.can_earn_reward) ? 'Earn' : '', Number(variant.can_redeem_reward) ? 'Redeem' : ''].filter(Boolean).join(' / ') || 'None'}</td>
         <td><button className="sm-text-btn" onClick={() => openSection('information', variant.id)}>{contentLabel(variant.id)}</button></td>
         <td>{data.service.publication_status === 'published' && Number(variant.status) === 1 ? 'Active' : 'Draft'}</td>
@@ -370,13 +372,16 @@ function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }
   return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => { setPreview(null); onDirty(true); }}>
     <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {modeLabel[variant.pricing?.pricing_mode || 'legacy']} · {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div>{variant.pricing?.error && <span className="sm-error-text">{variant.pricing.error}</span>}</div>
     {variant.staged.length > 0 && <div className="sm-notice">Staged from import (applies on publish): {Object.entries(variant.staged[variant.staged.length - 1].payload.variant || {}).filter(([key]) => ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'].includes(key)).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' · ') || 'activate variant'}</div>}
+    <div className="sm-pricing-layout"><div className="sm-pricing-config">
     <label>Pricing type<select name="pricing_mode" value={pricingMode} onChange={event => setPricingMode(event.target.value as PricingMode | '')}><option value="">Inherit service ({modeLabel[service.pricing_mode]})</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option><option value="legacy">Legacy (price includes GST)</option></select></label>
     {enquiryOnly && <p className="sm-notice">Price on Enquiry. Customers see Enquire Now. Existing pricing and reward settings are kept.</p>}
     <fieldset hidden={enquiryOnly} disabled={enquiryOnly} style={enquiryOnly ? { display: 'none' } : undefined}>
-    <fieldset><legend>Pricing and GST</legend>
+    <fieldset><legend>Service pricing &amp; GST</legend>
       <label>{(pricingMode || service.pricing_mode) === 'legacy' ? 'Selling price including GST (INR)' : 'Professional fee (INR)'}<input name="price" type="number" min="0" step="0.01" required defaultValue={variant.price} /></label>
       <label>GST rate override (%) — blank uses the service default<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={variant.gst_rate || ''} /></label>
       {mrpSupported && <label>GST basis (fixed price only)<select name="price_includes_gst" defaultValue={String(Number(variant.price_includes_gst || 0))}><option value="0">Exclusive — GST is added to the fee</option><option value="1">Inclusive — the fee already contains GST</option></select></label>}
+    </fieldset>
+    <fieldset><legend>Additional fees</legend>
       <label>Government / statutory fee<select name="govt_fee_type" defaultValue={variant.govt_fee_type}><option value="none">None (confirmed nil)</option><option value="fixed">Fixed amount</option><option value="at_actual">At actual (not charged at checkout)</option><option value="enquiry">On enquiry</option></select></label>
       <label>Government fee amount (INR, when fixed)<input name="govt_fee" type="number" min="0" step="0.01" defaultValue={variant.govt_fee || ''} /></label>
       <label className="sm-checkbox"><input type="checkbox" name="govt_fee_gst_applicable" defaultChecked={Number(variant.govt_fee_gst_applicable) === 1} />GST applies to the government fee (only if confirmed by finance)</label>
@@ -390,29 +395,33 @@ function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }
         {variant.original_price && !variant.approved_mrp ? ` Historical original price ${inr(variant.original_price)} is not used.` : ''}</p>
       <label className="sm-checkbox"><input type="checkbox" name="mrp_ack" />I confirm this MRP is the approved regular comparison price for this variant (required when setting or changing it).</label>
     </fieldset>}
-    <fieldset><legend>Rewards</legend>
+    <fieldset><legend>Reward mode</legend>
       <label>Reward mode<select name="reward_mode" value={rewardMode} onChange={event => setRewardMode(event.target.value)}><option value="none">No rewards</option><option value="earn" disabled={!rewardCapability?.can_configure && rewardMode !== 'earn'}>Earn only</option><option value="redeem" disabled={!rewardCapability?.can_configure && rewardMode !== 'redeem'}>Redeem only</option><option value="both" disabled={!rewardCapability?.can_configure && rewardMode !== 'both'}>Earn and redeem</option></select></label>
       {!rewardCapability?.can_configure && <div className="sm-notice">{rewardCapability?.reason || 'Checking reward-rule policy and wallet schema compatibility.'} Existing rules can be disabled; activation and rule changes stay blocked.</div>}
       {(rewardMode === 'earn' || rewardMode === 'both') && <fieldset disabled={!rewardCapability?.can_configure}>
-        <legend>Earning configuration</legend>
+        <legend>Earn rewards</legend>
         <label>Earning type<select name="earn_reward_type" defaultValue={variant.earn_reward_type}><option value="fixed">Fixed coins</option><option value="percentage">Percentage of fee basis</option></select></label>
         <label>Reward gain value (whole coins for fixed)<input name="earn_reward_value" type="number" min="0" step="0.01" defaultValue={variant.earn_reward_value} /></label>
         <label>Earning cap (coins, blank = none)<input name="max_earn_reward" type="number" min="0" step="1" defaultValue={variant.max_earn_reward || ''} /></label>
       </fieldset>}
       {(rewardMode === 'redeem' || rewardMode === 'both') && <fieldset disabled={!rewardCapability?.can_configure}>
-        <legend>Redemption configuration</legend>
+        <legend>Redeem rewards</legend>
         <label>Maximum redemption type<select name="redemption_type" defaultValue={variant.redemption_type}><option value="fixed">Fixed coins (1 coin = ₹1)</option><option value="percentage">Percentage of fee basis</option></select></label>
         <label>Maximum redemption value<input name="redemption_value" type="number" min="0" step="0.01" defaultValue={variant.redemption_value} /></label>
         <label>Redemption cap (coins, blank = none)<input name="max_redemption_amount" type="number" min="0" step="1" defaultValue={variant.max_redemption_amount || ''} /></label>
       </fieldset>}
       {rewardCapability?.can_configure && rewardMode !== 'none' && <label className="sm-checkbox"><input type="checkbox" name="reward_ack" />I am authorised to apply the approved reward rules.</label>}
     </fieldset>
-    <details><summary>Internal pricing references</summary><fieldset>
+    <details className="sm-collapsible"><summary>Internal pricing references <small>Not shown to customers</small></summary><fieldset>
       <label>MPS listed price reference<input name="mps_listed_price_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_listed_price_reference || ''} /></label>
       <label>MPS professional fee reference<input name="mps_professional_fee_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_professional_fee_reference || ''} /></label>
       <p className="sm-help">MPS govt fee reference: {variant.mps_govt_fee_reference || '—'} · Sheet payable: {variant.sheet_payable_reference ? inr(variant.sheet_payable_reference) : '—'} · Input status: {variant.pricing_input_status || '—'}</p>
     </fieldset></details>
-    <fieldset><legend>Live pricing preview (server)</legend>
+    </fieldset>
+    </div>
+    <aside className="sm-pricing-preview" hidden={enquiryOnly} aria-label="Customer pricing preview">
+    <fieldset disabled={enquiryOnly}><legend>Customer pricing preview</legend>
+      <p className="sm-help">Calculated by the server from the values in this form.</p>
       <label>Example wallet balance (blank = enough for maximum redemption)<input name="wallet_balance" type="number" min="0" step="1" /></label>
       <label>Example offer fee excl. GST (optional)<input name="offer_price" type="number" min="0" step="0.01" /></label>
       <button type="button" className="sm-btn" disabled={previewing} onClick={event => { const form = event.currentTarget.form; if (form) void quote(form); }}><Calculator size={15} />{previewing ? 'Calculating…' : 'Calculate preview'}</button>
@@ -423,13 +432,17 @@ function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }
         <div className="sm-preview-grid"><QuoteList title="Without redemption" quote={preview.without_redemption!} /><QuoteList title={`With redemption (${preview.applied_coins} coins)`} quote={preview.with_redemption!} /><p className="sm-help">{preview.note}</p></div>
       </>)}
     </fieldset>
-    </fieldset>
+    </aside>
+    </div>
     {live && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This variant is live. I confirm customers will pay the new price immediately.</label>}
     <input type="hidden" name="reason" value="Updated from Service Master" />
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save pricing'}</button></footer>
   </form></section>;
 }
+
+/** Visual emphasis for the figures customers act on (text labels carry the meaning; colour only reinforces it). */
+const rowTone = (label: string) => label === 'RP price' ? 'sm-rp' : label === 'Final payable' ? 'sm-final' : /^(Earn on completion|Reward gain)$/.test(label) ? 'sm-earn' : undefined;
 
 /** Regular payable -> RP redemption benefit -> GST and fees -> RP price -> earn coins. */
 function PricingStepsView({ steps }: { steps: PricingSteps }) {
@@ -444,7 +457,7 @@ function PricingStepsView({ steps }: { steps: PricingSteps }) {
     ['RP price', inr(steps.rp_price)],
     ['Earn on completion', `${steps.earn_coins} coins${steps.reward_fraction_pending ? ' (fraction not credited)' : ''}`],
   ];
-  return <dl className="sm-preview"><dt><strong>Effective RP price</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}</dl>;
+  return <dl className="sm-preview"><dt><strong>Effective RP price</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt className={rowTone(label)}>{label}</dt><dd className={rowTone(label)}>{value}</dd></Fragment>)}</dl>;
 }
 
 function DisplayCompare({ now, configured }: { now: PriceDisplay; configured: PriceDisplay }) {
@@ -459,7 +472,7 @@ function QuoteList({ title, quote }: { title: string; quote: Quote }) {
     ['Government fee', feeLabel(quote.govt_fee_type, quote.govt_fee && inr(quote.govt_fee))], ['Follow-up fee', feeLabel(quote.follow_up_fee_type, quote.follow_up_fee && inr(quote.follow_up_fee))],
     ['Final payable', inr(quote.final_payable_amount)], ['Reward gain', `${inr(quote.reward_gain)}${quote.reward_fraction_pending ? ' (fractional — blocked)' : ''}`],
   ];
-  return <dl className="sm-preview"><dt><strong>{title}</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}{quote.additional_fee_notice && <><dt>Additional fees</dt><dd>{quote.additional_fee_notice}</dd></>}</dl>;
+  return <dl className="sm-preview"><dt><strong>{title}</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt className={rowTone(label)}>{label}</dt><dd className={rowTone(label)}>{value}</dd></Fragment>)}{quote.additional_fee_notice && <><dt>Additional fees</dt><dd>{quote.additional_fee_notice}</dd></>}</dl>;
 }
 
 

@@ -47,12 +47,12 @@ export default function ServiceMasterPage() {
       </div>
       {error ? <ErrorState message={error} retry={() => void load()} /> : loading ? <LoadingState /> : <>
         <div className="sm-table-wrap"><table className="sm-table">
-          <thead><tr><th>Service</th><th>Category</th><th>Variants</th><th>Pricing mode</th><th>Selling price</th><th>Rewards configured</th><th>Common description</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Service</th><th>Category</th><th className="sm-num">Variants</th><th>Pricing mode</th><th className="sm-num">Selling price</th><th>Rewards configured</th><th>Common description</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.id}>
             <td><Link to={`/service/master/${row.id}${section}`}><strong>{row.name}</strong></Link>{row.service_code && <small>{row.service_code}</small>}</td>
-            <td>{row.category_name || 'Uncategorised'}</td><td>{row.variant_count}</td>
+            <td>{row.category_name || 'Uncategorised'}</td><td className="sm-num">{row.variant_count}</td>
             <td>{row.pricing_mode === 'mixed' ? 'Mixed' : modeLabel[row.pricing_mode]}</td>
-            <td>{row.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : row.price_from == null ? 'Price pending' : `${row.variant_count > 1 ? 'From ' : ''}${inr(row.price_from)}`}</td>
+            <td className="sm-num">{row.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : row.price_from == null ? 'Price pending' : `${row.variant_count > 1 ? 'From ' : ''}${inr(row.price_from)}`}</td>
             <td>{row.rewards_configured ? 'Configured' : 'None'}</td>
             <td>{row.has_description ? 'Saved' : 'Missing'}</td>
             <td><StatusBadge status={row.publication_status} />{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
