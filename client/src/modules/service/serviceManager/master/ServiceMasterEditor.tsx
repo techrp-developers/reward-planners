@@ -207,6 +207,7 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
 
 function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; onSaved: (message: string) => void; openSection: (section: Section, id: number) => void }) {
   const [editor, setEditor] = useState<Variant | 'new' | null>(null);
+  const [deletingId, setDeletingId] = useState<number | null>(null), [deleteError, setDeleteError] = useState('');
   const serviceId = data.service.id;
   const contentQuery = useServiceRead('content', 'detail', signal => getServiceContent(serviceId, signal), { serviceId, enabled: data.variants.length > 0 });
   const content: ServiceContent['by_variant'] | null = contentQuery.data?.by_variant ?? null;
@@ -219,8 +220,24 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
     if (values.includes('inherited')) return 'Uses common content';
     return 'Content pending';
   };
+  const deleteVariant = async (variant: Variant) => {
+    if (!window.confirm(`Permanently delete "${variant.title}"? This cannot be undone. Variants referenced by orders, carts, bundles, offers or pricing history cannot be deleted.`)) return;
+    setDeletingId(variant.id);
+    setDeleteError('');
+    try {
+      await api.delete(`${workspaceApi}/catalog/variants/${variant.id}`, {
+        data: { service_id: serviceId, reason: 'Deleted from Service Master' },
+      });
+      onSaved(`Deleted variant "${variant.title}".`);
+    } catch (err) {
+      setDeleteError(workspaceError(err));
+    } finally {
+      setDeletingId(null);
+    }
+  };
   return <section className="sm-panel">
     <div className="sm-toolbar"><h2>Variants</h2><button className="sm-btn sm-primary" onClick={() => setEditor('new')}>Add variant</button></div>
+    {deleteError && <ErrorState title="Variant not deleted" message={deleteError} />}
     {data.variants.length ? <div className="sm-table-wrap"><table className="sm-table">
       <thead><tr><th>Variant</th><th className="sm-num">Pricing</th><th>Rewards configured</th><th>Content</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>{data.variants.map(variant => <tr key={variant.id}>
@@ -232,6 +249,7 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
         <td><div className="sm-actions">
           <button className="sm-btn" onClick={() => setEditor(variant)}>Edit</button>
           <button className="sm-btn" onClick={() => openSection('pricing', variant.id)}>Pricing</button>
+          <button className="sm-text-btn" aria-label={`Delete variant ${variant.title}`} disabled={deletingId !== null} onClick={() => void deleteVariant(variant)}>{deletingId === variant.id ? 'Deleting…' : 'Delete'}</button>
         </div></td>
       </tr>)}</tbody>
     </table></div> : <EmptyState title="No variants yet" description="Add a variant to set its price and customize its service page." />}

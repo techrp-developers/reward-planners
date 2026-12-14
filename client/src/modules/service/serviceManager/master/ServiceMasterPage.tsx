@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, Plus, Search } from 'lucide-react';
-import { inr, workspaceError } from '../shared/workspaceApi';
+import { api } from '../../../../common/api/api';
+import { inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
 import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
 import { listMasterServices, masterCategories, modeLabel, publicationAction, type MasterRow, type Variant } from './masterApi';
 
@@ -14,6 +15,7 @@ export default function ServiceMasterPage() {
   const [params] = useSearchParams();
   const [search, setSearch] = useState(''), [category, setCategory] = useState(params.get('category_id') || ''), [mode, setMode] = useState('');
   const [publication, setPublication] = useState(''), [page, setPage] = useState(1);
+  const [actionError, setActionError] = useState(''), [notice, setNotice] = useState('');
   const term = useDebouncedServiceSearch(search);
   const filters = { page, limit: 25, search: term || undefined, category_id: category || undefined, pricing_mode: mode || undefined, publication_status: publication || undefined, sort: 'name' };
   const query = useServiceRead('master', filters, signal => listMasterServices(filters, signal), { enabled: term === search, keepPrevious: true });
@@ -24,6 +26,26 @@ export default function ServiceMasterPage() {
   const error = query.error && !query.data ? workspaceError(query.error) : '';
   const load = () => query.refetch({ cancelRefetch: false });
   const reset = (fn: () => void) => { fn(); setPage(1); };
+  const deleteService = async (row: typeof data.rows[number]) => {
+    setActionError('');
+    setNotice('');
+    if (row.publication_status === 'published') {
+      setActionError('Unpublish or archive this service before deleting it.');
+      return;
+    }
+    if (row.variant_count > 0) {
+      setActionError(`Delete its unused variants from Service Master first. This service still has ${row.variant_count} variant${row.variant_count === 1 ? '' : 's'}.`);
+      return;
+    }
+    if (!window.confirm(`Permanently delete "${row.name}"? This cannot be undone. Records referenced by orders, enquiries, carts, bundles, offers or history cannot be deleted.`)) return;
+    try {
+      await api.delete(`${workspaceApi}/catalog/services/${row.id}`, { data: { reason: 'Deleted from Service Master' } });
+      setNotice(`Deleted service "${row.name}".`);
+      await load();
+    } catch (err) {
+      setActionError(workspaceError(err));
+    }
+  };
   const shortcut = params.get('section');
   const section = shortcut === 'variants' || shortcut === 'pricing' ? `?section=${shortcut}` : '';
   const categoryName = categories.find(item => String(item.id) === category)?.name;
@@ -34,6 +56,8 @@ export default function ServiceMasterPage() {
       <Link className="sm-btn sm-primary" to={`/service/master/new${category ? `?category_id=${category}` : ''}`}><Plus size={15} />Add service</Link>
     </PageHeader>
     <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
+    {actionError && <ErrorState title="Service not deleted" message={actionError} />}
+    {notice && <p role="status" className="sm-notice">{notice}</p>}
     <section className="sm-panel">
       <div className="sm-toolbar">
         <label className="sm-search"><Search size={16} /><input aria-label="Search services" placeholder="Search name or code" value={search} maxLength={100} onChange={event => reset(() => setSearch(event.target.value))} /></label>
@@ -54,7 +78,7 @@ export default function ServiceMasterPage() {
             <td>{row.rewards_configured ? 'Configured' : 'None'}</td>
             <td>{row.has_description ? 'Saved' : 'Missing'}</td>
             <td><StatusBadge status={row.publication_status} />{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
-            <td><Link className="sm-text-btn" to={`/service/master/${row.id}${section}`}>Edit</Link></td>
+            <td><div className="sm-actions"><Link className="sm-text-btn" to={`/service/master/${row.id}${section}`}>Edit</Link><button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button></div></td>
           </tr>)}</tbody>
         </table>{!data.rows.length && <EmptyState title="No services match" description="Add a service or adjust the filters." />}</div>
         <Pagination page={page} total={data.total} limit={25} onChange={setPage} />

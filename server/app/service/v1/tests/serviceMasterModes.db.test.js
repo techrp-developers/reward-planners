@@ -225,6 +225,66 @@ test('pricing modes end to end: fixed price, enquiry only, mixed and switching, 
     assert.equal((await lockCheckoutVariant(db, fixedService.id, fixedVariant.id)).id, fixedVariant.id);
     const [[orderAfter]] = await db.query('SELECT * FROM service_orders WHERE id=?', [order.id]);
     assert.deepEqual(orderAfter, order, 'existing order is unchanged');
+
+    // ---------------------------------------------------------------- E: approved reward modes on an isolated service
+    process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = 'true';
+    process.env.SERVICE_WALLET_SETTLEMENT_ENABLED = 'false';
+    const { rewardRuleCapability } = require('../utils/serviceReadinessSchema');
+    const capability = await rewardRuleCapability(db, 'service_manager');
+    assert.equal(capability.can_configure, true);
+    assert.equal(capability.policy_approved, true);
+    assert.equal(capability.schema_compatible, true);
+    assert.equal(capability.wallet_settlement_enabled, false);
+    assert.equal(capability.operational_rewards_enabled, false);
+
+    const rewardService = await createService('E2E Reward rules', 'fixed_price', 'RW401');
+    const rewardVariant = await addVariant(rewardService.id, 'Reward test', 'RW402');
+    await master.updateVariantPricing(rewardVariant.id, {
+      version: await versionOf(rewardService.id, rewardVariant.id), price: '300', price_includes_gst: 1,
+      govt_fee_type: 'none', follow_up_fee_type: 'none', approved_mrp: '400', mrp_approval_confirmed: true,
+      reason: 'Prepare isolated reward-mode test',
+    }, manager, 'admin');
+
+    const modeCases = [
+      { mode: 'none', earn: 0, redeem: 0, rpPrice: '300.00', earnCoins: 0 },
+      { mode: 'earn', earn: 1, redeem: 0, rpPrice: '300.00', earnCoins: 50 },
+      { mode: 'redeem', earn: 0, redeem: 1, rpPrice: '250.00', earnCoins: 0 },
+      { mode: 'both', earn: 1, redeem: 1, rpPrice: '250.00', earnCoins: 50 },
+    ];
+    const rewardHistoryBefore = (await db.query('SELECT COUNT(*) AS n FROM service_pricing_history WHERE variant_id=?', [rewardVariant.id]))[0][0].n;
+    const walletTransactionsBefore = (await db.query('SELECT COUNT(*) AS n FROM wallet_transactions'))[0][0].n;
+    for (let index = 0; index < modeCases.length; index += 1) {
+      const expected = modeCases[index];
+      await master.updateVariantPricing(rewardVariant.id, {
+        version: await versionOf(rewardService.id, rewardVariant.id),
+        reason: `Isolated reward mode ${expected.mode}`,
+        reward_policy_acknowledged: true,
+        rewards: {
+          mode: expected.mode, earn_reward_type: 'fixed', earn_reward_value: '50', max_earn_reward: '0',
+          redemption_type: 'fixed', redemption_value: '50', max_redemption_amount: '0',
+        },
+      }, manager, 'service_manager');
+
+      const persisted = await variantRow(rewardVariant.id);
+      assert.equal(Number(persisted.can_earn_reward), expected.earn, `${expected.mode} earning persisted`);
+      assert.equal(Number(persisted.can_redeem_reward), expected.redeem, `${expected.mode} redemption persisted`);
+
+      const preview = await master.preview({ variant_id: rewardVariant.id });
+      assert.equal(preview.steps.rp_price, expected.rpPrice, `${expected.mode} calculated RP Price`);
+      assert.equal(preview.steps.max_rp_price, expected.rpPrice, `${expected.mode} maximum RP Price`);
+      assert.equal(preview.steps.earn_coins, expected.earnCoins, `${expected.mode} calculated earning`);
+      assert.equal(preview.configured_display.rp_price, expected.redeem ? expected.rpPrice : null);
+      assert.equal(preview.customer_display.rp_price, null, 'wallet settlement remains disabled');
+      assert.equal(preview.wallet_capabilities.settlement_enabled, false);
+
+      const history = await master.pricingHistory({ variant_id: rewardVariant.id, page: 1, limit: 10 });
+      assert.equal(history.total, Number(rewardHistoryBefore) + index + 1);
+      assert.equal(Number(history.rows[0].new_pricing.can_earn_reward), expected.earn);
+      assert.equal(Number(history.rows[0].new_pricing.can_redeem_reward), expected.redeem);
+      assert.equal(Number(history.rows[0].pricing_version), Number(persisted.pricing_version));
+    }
+    assert.equal((await db.query('SELECT COUNT(*) AS n FROM wallet_transactions'))[0][0].n, walletTransactionsBefore,
+      'configuration changes do not create wallet transactions');
   } finally {
     if (policy === undefined) delete process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED; else process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = policy;
     if (settlement === undefined) delete process.env.SERVICE_WALLET_SETTLEMENT_ENABLED; else process.env.SERVICE_WALLET_SETTLEMENT_ENABLED = settlement;
