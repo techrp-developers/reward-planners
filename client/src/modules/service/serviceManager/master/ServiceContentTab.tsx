@@ -163,7 +163,8 @@ function Preview({ section, value }: { section: ContentSection; value: ContentVa
   if (section === 'description') { const text = (value as DescriptionContent).text; return text.trim() ? <p className="sc-pre">{text}</p> : none; }
   if (section === 'included') {
     const v = value as IncludedContent;
-    return v.features.length || v.details.length ? <>{v.features.length > 0 && <ul>{v.features.map((item, i) => <li key={i}>{item}</li>)}</ul>}{v.details.length > 0 && <ul className="sc-muted">{v.details.map((item, i) => <li key={i}>{item}</li>)}</ul>}</> : none;
+    const items = [...v.features, ...v.details];
+    return items.length ? <ul>{items.map((item, i) => <li key={i}>{item}</li>)}</ul> : none;
   }
   if (section === 'journey') {
     const v = value as JourneyContent;
@@ -212,13 +213,13 @@ function DescriptionEditor({ value, onSave, saveLabel, disabled }: EditorProps<D
 }
 
 function IncludedEditor({ value, onSave, saveLabel, disabled }: EditorProps<IncludedContent>) {
-  const [features, setFeatures] = useState(toText(value.features)), [details, setDetails] = useState(toText(value.details));
+  // One simple list. Older content kept a separate "Service details" list; it is shown here
+  // with the included items and saved as one list, so nothing is lost.
+  const [items, setItems] = useState(toText([...value.features, ...value.details]));
   return <>
-    <div className="sc-grid">
-      <label className="sc-field">Included items <small>One per line</small><textarea rows={6} value={features} onChange={event => setFeatures(event.target.value)} /></label>
-      <label className="sc-field">Service details <small>One per line</small><textarea rows={6} value={details} onChange={event => setDetails(event.target.value)} /></label>
-    </div>
-    <SaveBar work={() => onSave({ features: toLines(features), details: toLines(details) })} label={saveLabel} disabled={disabled} />
+    <label className="sc-field">What's included <small>One item per line</small>
+      <textarea rows={6} value={items} placeholder={'Expert consultation\nDocument verification\nFiling and acknowledgement'} onChange={event => setItems(event.target.value)} /></label>
+    <SaveBar work={() => onSave({ features: toLines(items), details: [] })} label={saveLabel} disabled={disabled} />
   </>;
 }
 

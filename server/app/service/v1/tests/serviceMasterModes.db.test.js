@@ -58,8 +58,8 @@ test('pricing modes end to end: fixed price, enquiry only, mixed and switching, 
     }
 
     // Policy flags stay off: reward activation and wallet settlement must not be bypassed.
-    delete process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED;
-    delete process.env.SERVICE_WALLET_SETTLEMENT_ENABLED;
+    process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = 'false'; // explicit: dotenv would refill a deleted value from .env
+    process.env.SERVICE_WALLET_SETTLEMENT_ENABLED = 'false';
     db = require('../../../../config/database');
     const [[{ current }]] = await db.query('SELECT DATABASE() AS current');
     assert.equal(current, schema);

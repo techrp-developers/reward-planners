@@ -114,10 +114,9 @@ test('Service Master draft, variants, common content, mixed pricing and publicat
     const docDraft = await documents.saveDraft(service.id, { definition: { documents: [
       { document_key: 'tax_proof', document_name: 'Tax proof', requirement_type: 'mandatory', subject: 'applicant', applies_to_variant_ids: [fixed.id] },
     ] } }, 10);
-    await assert.rejects(documents.publish(service.id, { reason, token: docDraft.draft.token }, 10), { code: 'DOCUMENT_APPROVAL_REQUIRED' });
-    const submitted = await documents.submit(service.id, { token: docDraft.draft.token, note: reason }, 10);
-    const approved = await documents.approve(service.id, { token: submitted.draft.token, reason }, 11, 'admin');
-    await documents.publish(service.id, { token: approved.draft.token, reason }, 11);
+    // No second-person approval: the Service Manager who saved the draft publishes it.
+    await assert.rejects(documents.publish(service.id, { reason, token: 'stale' }, 10), { code: 'DOCUMENT_DRAFT_CHANGED' });
+    await documents.publish(service.id, { token: docDraft.draft.token, reason }, 10);
     const withDocuments = await content.get(service.id);
     assert.deepEqual(withDocuments.by_variant[fixed.id].documents.map(document => document.document_key), ['tax_proof']);
     assert.deepEqual(withDocuments.by_variant[enquiry.id].documents, []);
