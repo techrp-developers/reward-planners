@@ -16,6 +16,7 @@ function formatShipmentProgress(shipment) {
     return {
       shipment_id: shipment.shipment_id,
       vendor_order_id: shipment.vendor_order_id,
+      vendor_name: shipment.vendor_name,
       courier_name: shipment.courier_name,
       awb_number: shipment.awb_number,
       shipping_status: "cancelled",
@@ -35,6 +36,7 @@ function formatShipmentProgress(shipment) {
   return {
     shipment_id: shipment.shipment_id,
     vendor_order_id: shipment.vendor_order_id,
+    vendor_name: shipment.vendor_name,
     courier_name: shipment.courier_name,
     awb_number: shipment.awb_number,
     shipping_status: shipment.shipping_status,
@@ -305,13 +307,16 @@ class OrderModel {
     );
 
     const [shipments] = await db.execute(
-      `SELECT id AS shipment_id, vendor_order_id, courier_name, awb_number, shipping_status,
-              booked_at, picked_up_at, in_transit_at, out_for_delivery_at,
-              delivered_at, cancelled_at, created_at AS shipment_created_at,
-              expected_delivery_date
-       FROM order_shipments
-       WHERE order_id = ?
-       ORDER BY id ASC`,
+      `SELECT os.id AS shipment_id, os.vendor_order_id,
+              COALESCE(v.company_name, v.full_name, CONCAT('Vendor #', os.vendor_id)) AS vendor_name,
+              os.courier_name, os.awb_number, os.shipping_status,
+              os.booked_at, os.picked_up_at, os.in_transit_at, os.out_for_delivery_at,
+              os.delivered_at, os.cancelled_at, os.created_at AS shipment_created_at,
+              os.expected_delivery_date
+       FROM order_shipments os
+       LEFT JOIN vendors v ON v.vendor_id = os.vendor_id
+       WHERE os.order_id = ?
+       ORDER BY os.id ASC`,
       [orderId],
     );
 

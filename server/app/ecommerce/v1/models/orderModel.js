@@ -683,6 +683,7 @@ class orderModel {
       `
         SELECT
         os.vendor_id,
+        COALESCE(v.company_name, v.full_name, CONCAT('Vendor #', os.vendor_id)) AS vendor_name,
         os.courier_name,
         os.awb_number,
         os.shipping_charges,
@@ -704,7 +705,9 @@ class orderModel {
             AND oi.fulfillment_status <> 'cancelled'
         ) AS has_active_items
         FROM order_shipments os
+        LEFT JOIN vendors v ON v.vendor_id = os.vendor_id
         WHERE os.order_id = ?
+        ORDER BY os.id ASC
         `,
       [orderId],
     );
@@ -762,6 +765,7 @@ class orderModel {
 
       return {
         vendor_id: s.vendor_id,
+        vendor_name: s.vendor_name,
         courier_name: s.courier_name,
         awb_number: s.awb_number,
         shipping_status: s.shipping_status,

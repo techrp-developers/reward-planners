@@ -265,7 +265,7 @@ const OrderView: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h3 className="text-sm font-extrabold text-gray-900">
-                Shipment {s.awb_number || `#${s.shipment_id}`} · <span className="capitalize">{s.shipping_status.replaceAll("_", " ")}</span>
+                {s.vendor_name ? `${s.vendor_name} · ` : ""}Shipment {s.awb_number || `#${s.shipment_id}`} · <span className="capitalize">{s.shipping_status.replaceAll("_", " ")}</span>
               </h3>
               <p className="mt-1 text-xs text-gray-500">
                 {s.shipping_status === "cancelled"
