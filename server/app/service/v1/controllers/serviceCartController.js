@@ -243,7 +243,7 @@ class ServiceCartController {
           ...cartData,
           total,
           pricing,
-          bill: customerBill(lines),
+          bill: customerBill(lines, capability),
           wallet_capabilities: { settlement_enabled: capability.settlement_enabled, redemption_enabled: capability.redemption_enabled, earning_enabled: capability.earning_enabled, unavailable_reason: capability.unavailable_reason },
         },
       });

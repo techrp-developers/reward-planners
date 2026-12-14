@@ -90,6 +90,17 @@ const dec = paise => M.decimal(paise);
 const sumOrNull = (values) => (values.some(value => value === null) ? null : values.reduce((a, b) => a + b, 0n));
 
 /** One bill line from a finalized cart/checkout line (same values Place Order saves). */
+/**
+ * Approved MRP for a standalone line, from the catalogue price display (customer-payable basis:
+ * GST and fixed fees included). Only a manager-approved MRP that is not below the price is used.
+ */
+function lineMrp(item, servicePaise) {
+  const display = item.customer_pricing?.price_display;
+  if (!display || display.mrp_source !== 'approved_mrp' || display.mrp == null) return { mrp: null, mrp_saving: null };
+  const mrp = M.paise(String(display.mrp));
+  return mrp >= servicePaise ? { mrp: dec(mrp), mrp_saving: dec(mrp - servicePaise) } : { mrp: null, mrp_saving: null };
+}
+
 function billLine(item, states) {
   const quantity = BigInt(item.quantity || 1);
   const coins = BigInt(Math.max(0, Math.floor(Number(item.redeem_coins || 0))));
@@ -107,7 +118,7 @@ function billLine(item, states) {
       rp_benefit: dec(service - final), taxable_amount: q.taxable_amount, gst_rate: q.gst_rate, gst_amount: q.gst_amount,
       cgst_amount: split.cgst_amount, sgst_amount: split.sgst_amount, igst_amount: split.igst_amount, supply_type: split.supply_type,
       govt_fee_type: q.govt_fee_type, govt_fee: q.govt_fee, follow_up_fee_type: q.follow_up_fee_type, follow_up_fee: q.follow_up_fee,
-      additional_fee_notice: q.additional_fee_notice, final_payable: dec(final), earn_coins_configured: Number(q.reward_coins || 0) };
+      additional_fee_notice: q.additional_fee_notice, final_payable: dec(final), earn_coins_configured: Number(q.reward_coins || 0), ...lineMrp(item, service) };
   }
   // Legacy and bundle lines: the price is GST-inclusive and no GST rate is configured, so no
   // tax amount is invented; 1 coin lowers the payable by ₹1.
@@ -118,7 +129,7 @@ function billLine(item, states) {
     regular_price: dec(regular > service ? regular : service), promo_discount: dec(regular > service ? regular - service : 0n), service_price: dec(service),
     rp_benefit: dec(coins * 100n), taxable_amount: null, gst_rate: null, gst_amount: null, cgst_amount: null, sgst_amount: null, igst_amount: null, supply_type: null,
     govt_fee_type: 'none', govt_fee: null, follow_up_fee_type: 'none', follow_up_fee: null, additional_fee_notice: null,
-    final_payable: dec(final), earn_coins_configured: Number(item.rewards?.earn_coins || 0) };
+    final_payable: dec(final), earn_coins_configured: Number(item.rewards?.earn_coins || 0), ...lineMrp(item, service) };
 }
 
 /**
@@ -144,6 +155,11 @@ function buildBill(items, states = null) {
     govt_fee: dec(lines.reduce((sum, line) => sum + (times(line, 'govt_fee') || 0n), 0n)),
     follow_up_fee: dec(lines.reduce((sum, line) => sum + (times(line, 'follow_up_fee') || 0n), 0n)),
     final_payable: dec(total('final_payable')),
+    // MRP total: lines without an approved MRP count at their service price, so the saving is
+    // only what approved MRPs show. null when no line has an approved MRP (nothing to compare).
+    mrp: lines.some(line => line.mrp) ? dec(sumOrNull(lines.map(line => M.paise(line.mrp ?? line.service_price) * BigInt(line.quantity)))) : null,
+    mrp_saving: lines.some(line => line.mrp) ? dec(lines.reduce((sum, line) => sum + (line.mrp_saving ? M.paise(line.mrp_saving) * BigInt(line.quantity) : 0n), 0n)) : null,
+    earn_coins_configured: lines.reduce((sum, line) => sum + line.earn_coins_configured * line.quantity, 0),
   };
   return {
     lines, totals,

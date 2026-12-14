@@ -132,6 +132,36 @@ test('bill: partial redemption across two lines, legacy line reported as missing
   assert.equal(bill.rp_is_promotion, false);
 });
 
+test('bill shows approved MRP, MRP saving and earn coins; earn coins only while earning is enabled', () => {
+  const { customerBill } = require('../utils/customerCheckoutPricing');
+  const variant = { pricing_mode: 'fixed_price', price: '300.00', price_includes_gst: 1, gst_rate: '18.00', approved_mrp: '400.00', ...rewards };
+  const fixed = resolveConfig({}, variant);
+  const q = quoteLine(fixed, { treatment: 'discount' });
+  const lines = () => [
+    { variant_id: 1, service_name: 'Inclusive service', pricing_config: fixed, price: Number(q.payable_without_redemption), regular_price: 300, rewards: q.rewards, quantity: 1,
+      customer_pricing: { price_display: display(variant) } },
+    { variant_id: 2, service_name: 'Legacy service', price: 250, rewards: { max_redeem_coins: 0, earn_coins: 0 }, quantity: 1 },
+  ];
+  process.env.SERVICE_REDEMPTION_TAX_TREATMENT = 'discount';
+  const on = customerBill(lines(), ON);
+  assert.equal(on.lines[0].mrp, '400.00');
+  assert.equal(on.lines[0].mrp_saving, '100.00');
+  assert.equal(on.lines[1].mrp, null, 'no approved MRP: nothing is invented');
+  assert.equal(on.totals.service_price, '550.00');
+  assert.equal(on.totals.mrp, '650.00', 'lines without an MRP count at their service price');
+  assert.equal(on.totals.mrp_saving, '100.00');
+  assert.equal(on.totals.earn_coins_configured, 15);
+  assert.equal(on.totals.earn_coins, 15);
+  assert.equal(on.earning_enabled, true);
+  const off = customerBill(lines(), OFF);
+  assert.equal(off.totals.earn_coins, 0, 'earning is not promised while service settlement is disabled');
+  assert.equal(off.totals.earn_coins_configured, 15);
+  assert.equal(off.earning_enabled, false);
+  const noMrp = customerBill(lines().map(line => ({ ...line, customer_pricing: undefined })), ON);
+  assert.equal(noMrp.totals.mrp, null);
+  assert.equal(noMrp.totals.mrp_saving, null);
+});
+
 test('expiry policy: off by default, requires approved minutes and a start date; older orders are never automatic', () => {
   assert.equal(expiryPolicy({}).enabled, false);
   const incomplete = expiryPolicy({ SERVICE_UNPAID_EXPIRY_ENABLED: 'true' });

@@ -43,11 +43,16 @@ function customerRp(items, walletBalance, capability) {
     rp_limited_by_wallet: best.coins < configuredCoins };
 }
 
-/** Cart bill before any coins are applied (same finalisation as Place Order, on a copy). */
-function customerBill(items) {
+/**
+ * Cart bill before any coins are applied (same finalisation as Place Order, on a copy). Earn
+ * coins are shown only while service earning is actually enabled, as at checkout.
+ */
+function customerBill(items, capability = null) {
   const copy = structuredClone(items.filter(item => !item.unavailable)).map(item => ({ ...item, redeem_coins: 0 }));
   finalizeLines(copy);
-  return buildBill(copy);
+  const bill = buildBill(copy);
+  const earning = Boolean(capability?.earning_enabled);
+  return { ...bill, totals: { ...bill.totals, earn_coins: earning ? bill.totals.earn_coins_configured : 0 }, earning_enabled: earning, redemption_enabled: Boolean(capability?.redemption_enabled) };
 }
 
 /**
