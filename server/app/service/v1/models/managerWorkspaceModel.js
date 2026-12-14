@@ -1,4 +1,5 @@
 const P = require('../utils/managerPolicy');
+const { createServiceMasterModel } = require('./serviceMasterModel');
 
 const ENTITIES = {
   categories: { table: 'service_categories', alias: 'c', fields: ['name','description','sort_order','status','icon','service_scope'] },
@@ -14,7 +15,7 @@ function utcRow(row) {
   }
   return result;
 }
-function createWorkspaceModel(db) {
+function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db) } = {}) {
   async function ready() {
     const [rows] = await db.execute(`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
       WHERE TABLE_SCHEMA=DATABASE() AND ((TABLE_NAME IN ('services','service_categories') AND COLUMN_NAME='service_scope')
@@ -56,6 +57,7 @@ function createWorkspaceModel(db) {
     const scope = query.scope === 'unclassified' ? 'IS NULL' : "= 'in_house'";
     const joins = kind === 'services' ? 'LEFT JOIN service_categories c ON c.id=s.category_id' : kind === 'variants' ? 'JOIN services s ON s.id=v.service_id' : '';
     conditions.push(`${kind === 'variants' ? 's' : e.alias}.service_scope ${scope}`);
+    if (query.id) { conditions.push(`${e.alias}.id=?`); args.push(P.id(query.id)); }
     if (query.search) { conditions.push(`${e.alias}.${kind === 'variants' ? 'variant_name' : 'name'} LIKE ?`); args.push(`%${P.text(query.search,'Search',100)}%`); }
     if (query.status !== undefined && query.status !== '') { conditions.push(`${e.alias}.status=?`); args.push(P.status(query.status)); }
     const filter = kind === 'services' ? 'category_id' : kind === 'variants' ? 'service_id' : null;
@@ -65,24 +67,38 @@ function createWorkspaceModel(db) {
     const extra = kind === 'categories' ? `, (SELECT COUNT(*) FROM services s WHERE s.category_id=c.id AND s.service_scope <=> c.service_scope) AS service_count`
       : kind === 'services' ? `, c.name AS category_name, (SELECT COUNT(*) FROM service_variants v WHERE v.service_id=s.id) AS variant_count,
       (SELECT MIN(v.price) FROM service_variants v WHERE v.service_id=s.id AND v.status=1) AS price_from`
-      : ', s.name AS service_name';
+      : ', s.name AS service_name, s.service_image AS parent_service_image';
     const sort = query.sort === 'name' ? `${e.alias}.${kind === 'variants' ? 'variant_name' : 'name'} ASC` : `${e.alias}.id DESC`;
     const epochs=`, UNIX_TIMESTAMP(${e.alias}.created_at) AS created_at_epoch${kind!=='variants'?`,UNIX_TIMESTAMP(${e.alias}.updated_at) AS updated_at_epoch`:''}`;
     const [rows] = await db.execute(`SELECT ${e.alias}.* ${extra} ${epochs} FROM ${e.table} ${e.alias} ${joins} WHERE ${where} ORDER BY ${sort} LIMIT ${limit} OFFSET ${(page-1)*limit}`,args);
-    const computed = ['service_count','category_name','variant_count','price_from','service_name','created_at_epoch','updated_at_epoch'];
+    const computed = ['service_count','category_name','variant_count','price_from','service_name','parent_service_image','created_at_epoch','updated_at_epoch'];
     return { rows: rows.map(row => ({ ...utcRow(row), version: JSON.stringify(Object.fromEntries(Object.entries(row).filter(([key])=>!computed.includes(key)))) })), total: Number(count.total), page, limit };
   }
   async function save(kind, recordId, body, actor, uploadPath) {
     const e = ENTITIES[kind]; if (!e) throw P.invalid('Unknown catalogue type.');
+    const masterForm = body.workspace === 'service_master' && kind !== 'categories';
+    if (masterForm) {
+      await serviceMaster.ready();
+      if (kind === 'services' && recordId) return serviceMaster.updateService(recordId, body, actor, uploadPath);
+    }
     const reason = P.text(body.reason,'Change reason',500);
     return transaction(async conn => {
       const before = recordId ? await record(conn,kind,recordId) : null;
-      if (before && (!body.version || String(body.version) !== JSON.stringify(before))) throw P.invalid('This record changed. Refresh before saving.',409);
+      if (before && body.version !== (masterForm ? serviceMaster.rowVersion(before) : JSON.stringify(before))) throw P.invalid('This record changed. Refresh before saving.',409);
       const data = { status: P.status(body.status ?? before?.status ?? 1) };
       if (kind === 'categories') Object.assign(data, { name: P.text(body.name,'Category name',100), description: P.text(body.description,'Description',5000,false), sort_order:P.integer(body.sort_order ?? 0) });
-      if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
+      if (kind === 'services' && masterForm) {
+        Object.assign(data, await serviceMaster.serviceFields(conn, body), { price: '0.00', status: 0, publication_status: 'draft' });
+        if (!data.name || !data.category_id) throw P.invalid('Service name and category are required.');
+      } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
       if (kind === 'variants') Object.assign(data, { service_id:P.id(body.service_id), variant_name:P.text(body.variant_name,'Variant name'), title:P.text(body.title,'Title'), short_description:P.text(body.short_description,'Description',5000,false), price:before?.price ?? P.money(body.price ?? '0') });
       if (kind !== 'categories') await parent(conn,kind,data);
+      // A variant can reuse its service's image instead of uploading its own.
+      if (kind === 'variants' && !uploadPath && String(body.use_service_image || '') === '1') {
+        const [[service]] = await conn.execute('SELECT service_image FROM services WHERE id=?', [data.service_id]);
+        if (!service?.service_image) throw P.invalid('This service has no image yet. Upload an image for the variant instead.');
+        data.image_url = service.service_image;
+      }
       // Moving a historical variant to a different service corrupts order context.
       if (before && kind === 'variants' && Number(before.service_id) !== data.service_id) throw P.invalid('A variant cannot be moved to another service. Create a new variant.');
       if (kind !== 'variants') {
@@ -104,38 +120,109 @@ function createWorkspaceModel(db) {
       }
       const imageField = kind === 'categories' ? 'icon' : kind === 'services' ? 'service_image' : 'image_url';
       if (uploadPath) data[imageField]=uploadPath;
-      const keys = Object.keys(data).filter(key => e.fields.includes(key));
+      const keys = Object.keys(data).filter(key => (masterForm && kind === 'services') || e.fields.includes(key));
+      if (masterForm && kind === 'variants') {
+        if (!before || Number(before.status) === 0) {
+          if (before && data.status === 1) throw P.invalid('Publish the variant from Service Master after reviewing its pricing.', 409);
+          data.status = 0;
+        }
+        if (!before) {
+          data.can_earn_reward = 0;
+          data.can_redeem_reward = 0;
+          keys.push('can_earn_reward', 'can_redeem_reward');
+        }
+        if ('variant_code' in body) {
+          data.variant_code = P.text(body.variant_code, 'Variant code', 20, false).toUpperCase() || null;
+          if (data.variant_code && !/^[A-Z]{2}[0-9]{3,5}$/.test(data.variant_code)) throw P.invalid('Use two letters followed by 3–5 digits for the variant code.');
+          keys.push('variant_code');
+        }
+      }
       let savedId=recordId;
-      if (recordId) await conn.execute(`UPDATE ${e.table} SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
-      if (recordId && publication) await conn.execute('UPDATE services SET publication_status=? WHERE id=?',[publication,recordId]);
-      else { const [result]=await conn.execute(`INSERT INTO ${e.table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`,keys.map(key=>data[key])); savedId=result.insertId; }
+      // Editing updates the existing row only; a new row is inserted only when adding.
+      if (recordId) {
+        await conn.execute(`UPDATE ${e.table} SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
+        if (publication) await conn.execute('UPDATE services SET publication_status=? WHERE id=?',[publication,recordId]);
+      } else { const [result]=await conn.execute(`INSERT INTO ${e.table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`,keys.map(key=>data[key])); savedId=result.insertId;
+        // A new service starts as a hidden Service Master draft (the column default is 'published'):
+        // it reaches customers only through Publish, which validates pricing, GST and rewards.
+        if (kind === 'services') {
+          const [[created]] = await conn.execute('SELECT * FROM services WHERE id=?', [savedId]);
+          if (created && 'publication_status' in created) await conn.execute("UPDATE services SET publication_status='draft', status=0 WHERE id=?", [savedId]);
+        }
+      }
       const [[after]]=await conn.execute(`SELECT * FROM ${e.table} WHERE id=?`,[savedId]);
       await audit(conn,actor,kind,savedId,before?'updated':'created',reason,before,after);
       return after;
     });
   }
-  async function commercial(recordId, body, actor, mode) {
-    const reason=P.text(body.reason,'Change reason',500);
-    const data=mode==='pricing' ? P.price(body) : P.rewards(body);
-    if (mode==='rewards' && (data.can_earn_reward || data.can_redeem_reward)) {
-      // Preserve existing policy. New conversion assumptions must be approved.
-      if (body.policy_acknowledged !== true) throw P.invalid('Confirm the existing reward policy before saving.');
-      const [[column]]=await db.execute(`SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wallet_transactions' AND COLUMN_NAME='reason_code'`);
-      if (!column?.COLUMN_TYPE.includes("'SERVICE_REWARD'")) throw P.invalid('Reward activation is blocked: the wallet schema does not support SERVICE_REWARD. Administrator review required.',409);
-    }
-    return transaction(async conn=>{
-      const before=await record(conn,'variants',recordId);
-      if (!body.version || body.version !== JSON.stringify(before)) throw P.invalid('This variant changed. Refresh before saving.',409);
-      if(mode==='rewards' && ((data.can_earn_reward>Number(before.can_earn_reward||0)) || (data.can_redeem_reward>Number(before.can_redeem_reward||0))
-        || (data.can_earn_reward && data.earn_reward_type!==before.earn_reward_type) || (data.can_redeem_reward && data.redemption_type!==before.redemption_type))) {
-        throw P.invalid('New reward activations and reward-type changes are disabled until financial policy review. Existing enabled rules may be adjusted or disabled.',409);
+  // Tables that keep a reference to a catalogue record. A record any of them
+  // points to is never deleted (orders, carts, offers and history would lose
+  // their context); it can be deactivated instead.
+  const DELETE_REFERENCES = {
+    categories: [['services','category_id','services'],['service_home_section_items','category_id','home screen items']],
+    services: [['service_variants','service_id','variants'],['service_orders','service_id','orders'],['service_enquiries','service_id','enquiries'],
+      ['service_cart_items','service_id','cart items'],['service_bundle_items','service_id','bundles'],['service_booking_drafts','service_id','booking drafts'],
+      ['campaign_service_items','service_id','campaigns'],['content_service_offers','service_id','offers'],['service_home_section_items','service_id','home screen items'],
+      ['service_related_services','service_id','related services'],['service_related_services','related_service_id','related services'],
+      ['service_order_document_requirements','service_id','order documents'],['service_master_staging','service_id','Service Master staging'],
+      ['service_pricing_history','service_id','pricing history'],['service_sections','service_id','description sections'],
+      ['service_documents','service_id','document requirements'],['service_booking_form_versions','service_id','booking forms'],
+      ['service_enquiry_fields','service_id','enquiry fields']],
+    variants: [['service_orders','variant_id','orders'],['service_enquiries','variant_id','enquiries'],['service_cart_items','variant_id','cart items'],
+      ['service_bundle_items','variant_id','bundles'],['service_booking_drafts','variant_id','booking drafts'],['campaign_service_items','variant_id','campaigns'],
+      ['content_service_offers','variant_id','offers'],['content_effective_service_offers','variant_id','offers'],['service_home_section_items','variant_id','home screen items'],
+      ['service_order_document_requirements','variant_id','order documents'],['service_master_staging','variant_id','Service Master staging'],
+      ['service_pricing_history','variant_id','pricing history'],['service_variant_sections','variant_id','description sections']],
+  };
+  async function referencesTo(conn, kind, recordId) {
+    const found = [];
+    for (const [table, column, label] of DELETE_REFERENCES[kind]) {
+      try {
+        const [[row]] = await conn.execute(`SELECT COUNT(*) AS total FROM ${table} WHERE ${column}=?`, [recordId]);
+        if (Number(row.total)) found.push(`${row.total} ${label}`);
+      } catch (error) {
+        // A module whose table is not migrated cannot reference the record.
+        if (error.code !== 'ER_NO_SUCH_TABLE' && error.code !== 'ER_BAD_FIELD_ERROR') throw error;
       }
-      const keys=Object.keys(data);
-      await conn.execute(`UPDATE service_variants SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
-      const after={...before,...data};
-      await audit(conn,actor,'variants',recordId,mode,reason,before,after);
-      return after;
+    }
+    return [...new Set(found)];
+  }
+  async function remove(kind, recordId, body, actor) {
+    const e = ENTITIES[kind]; if (!e) throw P.invalid('Unknown catalogue type.');
+    const reason = P.text(body?.reason, 'Change reason', 500);
+    const singular = kind === 'categories' ? 'category' : kind === 'services' ? 'service' : 'variant';
+    return transaction(async conn => {
+      const before = await record(conn, kind, recordId);
+      if (body?.version && String(body.version) !== JSON.stringify(before)) throw P.invalid('This record changed. Refresh before deleting.', 409);
+      if (kind === 'services' && before.publication_status === 'published') throw P.invalid('This service is published. Deactivate it before deleting.', 409);
+      const used = await referencesTo(conn, kind, recordId);
+      if (used.length) throw P.invalid(`This ${singular} cannot be deleted because it is used by ${used.join(', ')}. Deactivate it instead to keep that history.`, 409);
+      await conn.execute(`DELETE FROM ${e.table} WHERE id=?`, [recordId]);
+      await audit(conn, actor, kind, recordId, 'deleted', reason, before, null);
+      return { id: recordId, deleted: true };
     });
+  }
+  async function commercial(recordId, body, actor, mode, role) {
+    const reason = P.text(body.reason, 'Change reason', 500);
+    if (mode === 'pricing') {
+      const update = {
+        price: body.price, original_price: body.original_price, approved_mrp: body.approved_mrp,
+        mrp_approval_confirmed: body.mrp_approval_confirmed, price_includes_gst: body.price_includes_gst,
+        confirm_live_change: body.confirm_live_change, version: body.version, reason,
+      };
+      return serviceMaster.updateVariantPricing(recordId, Object.fromEntries(Object.entries(update).filter(([, value]) => value !== undefined)), actor, role);
+    }
+    if (mode !== 'rewards') throw P.invalid('Unknown commercial change type.');
+    return serviceMaster.updateVariantPricing(recordId, {
+      rewards: {
+        mode: body.mode, earn_reward_type: body.earn_reward_type, earn_reward_value: body.earn_reward_value,
+        max_earn_reward: body.max_earn_reward, redemption_type: body.redemption_type,
+        redemption_value: body.redemption_value, max_redemption_amount: body.max_redemption_amount,
+      },
+      reward_policy_acknowledged: body.policy_acknowledged === true,
+      confirm_live_change: body.confirm_live_change === true,
+      version: body.version, reason,
+    }, actor, role);
   }
   async function history(query) {
     const {page,limit}=P.page(query), args=[], where=["a.service_scope='in_house'"];
@@ -223,7 +310,7 @@ function createWorkspaceModel(db) {
       return {id:savedId,...data};
     });
   }
-  return {ready,list,save,commercial,history,summary,enquiryStatus,documents,saveDocument};
+  return {ready,list,save,remove,commercial,history,summary,enquiryStatus,documents,saveDocument};
 }
 // Bundle enquiries are in-house only when every bundle item is classified in-house.
 function enquiryScope(alias='e') { return `(EXISTS (SELECT 1 FROM services sm_s WHERE sm_s.id=${alias}.service_id AND sm_s.service_scope='in_house') OR

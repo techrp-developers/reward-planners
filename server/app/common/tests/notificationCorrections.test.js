@@ -135,7 +135,11 @@ test("no device -> inbox_only; accepted after a crash -> not pushed again", asyn
   assert.equal(inboxOnly.devices_accepted, 0);
 
   dbHandler = async (sql) => {
-    if (/INSERT INTO notifications/.test(sql)) return [{ insertId: 905, affectedRows: 2 }]; // duplicate key: row already exists
+    // Duplicate key: the row already exists (what MariaDB/MySQL really return).
+    if (/INSERT INTO notifications/.test(sql)) {
+      throw Object.assign(new Error("Duplicate entry 'campaign:7:1:42' for key 'uq_notifications_idempotency_key'"), { code: "ER_DUP_ENTRY" });
+    }
+    if (/WHERE idempotency_key = \?/.test(sql)) return [[{ notification_id: 905 }]];
     if (/notification_push_attempts/.test(sql)) return [[{ total: 1 }]];
     return [[]];
   };

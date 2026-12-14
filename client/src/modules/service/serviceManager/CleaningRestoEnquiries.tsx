@@ -3,7 +3,8 @@ import { Link, useParams, useSearchParams } from 'react-router-dom';
 import axios from 'axios';
 import { api } from '../../../common/api/api';
 import { dateLabel, workspaceError } from './shared/workspaceApi';
-import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination, StatusBadge } from './shared/WorkspaceUI';
+import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from './shared/WorkspaceUI';
+import { operationsInterval, useServiceRead } from './shared/serviceRefresh';
 
 const endpoint = '/admin/external-services/enquiries';
 const base = '/service/external-enquiries';
@@ -17,13 +18,17 @@ const errorMessage = (error: unknown) => axios.isAxiosError(error) && error.resp
 export function CleaningRestoEnquiryList() {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('page')) || 1), status = params.get('status') || '', search = params.get('search') || '', overdue = params.get('overdue') === 'true';
-  const [draft, setDraft] = useState(search), [data, setData] = useState<{ total: number; enquiries: Enquiry[] } | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
+  const [draft, setDraft] = useState(search);
+  const filters = { page, limit: 20, status: status || undefined, search: search || undefined, overdueFollowUp: overdue ? 'true' : undefined };
+  const query = useServiceRead('external', filters, async signal => (await api.get<{ data: { total: number; enquiries: Enquiry[] } }>(endpoint, { params: filters, signal })).data.data, { poll: operationsInterval, keepPrevious: true });
+  const data = query.data ?? null, loading = query.isPending;
+  const error = !query.data && query.error ? errorMessage(query.error) : '';
   const update = (values: Record<string, string>) => { const next = new URLSearchParams(params); Object.entries(values).forEach(([k, v]) => v ? next.set(k, v) : next.delete(k)); setParams(next); };
-  const load = useCallback(async () => { setLoading(true); setError(''); try { const r = await api.get(endpoint, { params: { page, limit: 20, status: status || undefined, search: search || undefined, overdueFollowUp: overdue ? 'true' : undefined } }); setData(r.data.data); } catch (e) { setError(errorMessage(e)); } finally { setLoading(false); } }, [page, status, search, overdue]);
-  useEffect(() => { void load(); }, [load]);
+  const load = () => query.refetch({ cancelRefetch: false });
   useEffect(() => { setDraft(search); }, [search]);
   return <div className="sm-workspace cr-workspace">
     <PageHeader eyebrow="Partner Services" title="Clean and Restoration" description="Review enquiries, contact customers and manage follow-ups." />
+    <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
     <section className="sm-panel cr-panel">
       <div className="cr-heading"><div><h2>Enquiries</h2><p>Search and manage cleaning and restoration requests.</p></div>{data && !loading && !error && <span>{data.total.toLocaleString('en-IN')} enquiries</span>}</div>
       <form className="cr-filters" onSubmit={e => { e.preventDefault(); update({ search: draft.trim(), page: '' }); }}>

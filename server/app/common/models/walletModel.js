@@ -59,6 +59,10 @@ class WalletModel {
       return true;
     } catch (err) {
       await conn.rollback();
+      // Two simultaneous first logins (e.g. OTP and SSO) both passed the check
+      // above; unique_wallet_customer let only one insert win. The reward was
+      // granted exactly once, so the loser reports "not awarded" instead of failing.
+      if (err?.code === "ER_DUP_ENTRY" && /unique_wallet_customer/.test(err.sqlMessage || "")) return false;
       throw err;
     } finally {
       conn.release();

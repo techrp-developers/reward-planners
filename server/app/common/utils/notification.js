@@ -18,6 +18,7 @@ const {
   getErrorCode,
   hashToken,
   maskToken,
+  partitionCompatibleTargets,
   selectDeliveryTokens,
   sendWithRetry,
 } = require("./pushDelivery");
@@ -97,7 +98,40 @@ async function recordPushAttempts(rows) {
 // the legacy project. Without the column every device tries the primary first.
 let tokenProjectColumn = true;
 
+// rejected_by_primary: the primary project answered SenderId mismatch for this
+// registration since the device last registered (last_seen_at), and never
+// accepted it since. Evidence from notification_push_attempts, not a guess.
+let attemptHistoryForTokens = true;
+
 async function selectDeviceRows(userId) {
+  if (tokenProjectColumn && attemptHistoryForTokens && firebaseStatus.projectId) {
+    try {
+      const [rows] = await db.query(
+        `SELECT upt.id, upt.fcm_token, upt.platform, upt.firebase_project_id,
+           (EXISTS (
+             SELECT 1 FROM notification_push_attempts a
+             WHERE a.push_token_id = upt.id AND a.firebase_project_id = ? AND a.status = 'failed'
+               AND a.error_code = 'messaging/mismatched-credential'
+               AND (LOWER(a.error_message) LIKE '%senderid mismatch%' OR LOWER(a.error_message) LIKE '%sender id mismatch%')
+               AND a.created_at >= COALESCE(upt.last_seen_at, upt.created_at)
+           ) AND NOT EXISTS (
+             SELECT 1 FROM notification_push_attempts ok
+             WHERE ok.push_token_id = upt.id AND ok.status = 'accepted'
+               AND ok.created_at >= COALESCE(upt.last_seen_at, upt.created_at)
+           )) AS rejected_by_primary
+         FROM user_push_tokens upt
+         WHERE upt.user_id = ? AND upt.is_active = 1 AND upt.fcm_token IS NOT NULL`,
+        [firebaseStatus.projectId, userId],
+      );
+      return rows;
+    } catch (error) {
+      if (error.code !== "ER_NO_SUCH_TABLE" && error.code !== "ER_BAD_FIELD_ERROR") throw error;
+      // Older schema: send as before, but say that devices on another
+      // Firebase project will be attempted (and fail) until it is migrated.
+      attemptHistoryForTokens = false;
+      console.warn(`[FCM Push] Old-project device guard disabled (${error.code}): run the notification_push_attempts / firebase_project_id migrations.`);
+    }
+  }
   if (tokenProjectColumn) {
     try {
       const [rows] = await db.query(
@@ -169,11 +203,24 @@ async function sendPushNotification(data, { notificationId = null } = {}) {
     return { success: false, skipped: true, reason: "firebase_disabled" };
   }
 
-  const targets = await getDeliveryTargets(userId);
+  const allTargets = await getDeliveryTargets(userId);
 
-  if (!targets.length) {
+  if (!allTargets.length) {
     console.log(`[FCM Push] User ${userId} has no active FCM token.`);
     return { success: false, skipped: true, reason: "missing_fcm_token" };
+  }
+
+  // Devices registered to a Firebase project this server cannot send to are
+  // not attempted (they would fail with SenderId mismatch every time).
+  const { send: targets, incompatible } = partitionCompatibleTargets(allTargets, {
+    primaryProjectId: firebaseStatus.projectId,
+    legacyProjectId: legacyFirebaseStatus.enabled ? legacyFirebaseStatus.projectId : null,
+  });
+  if (incompatible.length) {
+    console.warn(`[FCM Push] Skipped ${incompatible.length}/${allTargets.length} device(s) of User ${userId}: registered to another Firebase project (needs the updated app to re-register).`);
+  }
+  if (!targets.length) {
+    return { success: false, skipped: true, reason: "no_compatible_device", incompatible: incompatible.length };
   }
 
   const attemptRows = [];
@@ -223,7 +270,7 @@ async function sendPushNotification(data, { notificationId = null } = {}) {
   if (sent < targets.length) {
     console.warn(`[FCM Push] ${targets.length - sent}/${targets.length} device(s) failed for User ${userId}.`);
   }
-  return { success: sent > 0, sent, failed: targets.length - sent, results };
+  return { success: sent > 0, sent, failed: targets.length - sent, incompatible: incompatible.length, results };
 }
 
 async function createInAppNotification(data) {

@@ -8,6 +8,7 @@ const db = require('../../../../config/database');
 const P = require('../utils/managerPolicy');
 const { PRICING_COLUMNS, INFO_COLUMNS } = require('../utils/serviceMasterSheet');
 const { createServiceMasterModel } = require('../models/serviceMasterModel');
+const { rewardRuleCapability } = require('../utils/serviceReadinessSchema');
 
 const master = createServiceMasterModel(db);
 const booking = require('../models/serviceBookingModel').createServiceBookingModel(db);
@@ -26,15 +27,24 @@ const ok = (res, data, status = 200) => res.status(status).json({ success: true,
 
 router.get('/categories', handle(async (_req, res) => ok(res, await master.categoryRows())));
 router.get('/services', handle(async (req, res) => ok(res, await master.list(req.query))));
-router.get('/services/:id', handle(async (req, res) => ok(res, await master.detail(P.id(req.params.id)))));
+router.get('/services/:id', handle(async (req, res) => ok(res, await master.detail(P.id(req.params.id), { inHouseOnly: req.query.scope === 'in_house' }))));
+router.get('/reward-capabilities', handle(async (req, res) => ok(res, await rewardRuleCapability(db, req.user.role))));
 router.patch('/services/:id', handle(async (req, res) => ok(res, await master.updateService(P.id(req.params.id), req.body, req.user.user_id))));
-router.patch('/variants/:id/pricing', handle(async (req, res) => ok(res, await master.updateVariantPricing(P.id(req.params.id), req.body, req.user.user_id))));
+router.put('/services/:id/enquiry-form', handle(async (req, res) => ok(res, await master.saveEnquiryForm(P.id(req.params.id), req.body, req.user.user_id))));
+router.patch('/variants/:id/pricing', handle(async (req, res) => ok(res, await master.updateVariantPricing(P.id(req.params.id), req.body, req.user.user_id, req.user.role))));
 router.post('/pricing/preview', handle(async (req, res) => ok(res, await master.preview(req.body || {}))));
-router.post('/services/:id/publish', handle(async (req, res) => ok(res, await master.publish(P.id(req.params.id), req.body, req.user.user_id))));
+router.post('/services/:id/publish', handle(async (req, res) => ok(res, await master.publish(P.id(req.params.id), req.body, req.user.user_id, req.user.role))));
 router.post('/services/:id/unpublish', handle(async (req, res) => ok(res, await master.setPublication(P.id(req.params.id), 'draft', req.body, req.user.user_id))));
 router.post('/services/:id/archive', handle(async (req, res) => ok(res, await master.setPublication(P.id(req.params.id), 'archived', req.body, req.user.user_id))));
 router.post('/services/:id/discard-staged', handle(async (req, res) => ok(res, await master.discardStaging(P.id(req.params.id), req.body, req.user.user_id))));
 router.get('/pricing-history', handle(async (req, res) => ok(res, await master.pricingHistory(req.query))));
+
+// Service page content: common content once per service, inherited by every variant
+// unless the variant customises a section. :section = description|included|journey|important|faq.
+const content = require('../models/serviceContentModel').createServiceContentModel(db);
+router.get('/services/:id/content', handle(async (req, res) => ok(res, await content.get(P.id(req.params.id)))));
+router.put('/services/:id/content/:section(description|included|journey|important|faq)', handle(async (req, res) => ok(res, await content.save(P.id(req.params.id), req.params.section, req.body || {}, req.user.user_id))));
+router.post('/services/:id/content/:section(description|included|journey|important|faq)/reset', handle(async (req, res) => ok(res, await content.reset(P.id(req.params.id), req.params.section, req.body || {}, req.user.user_id))));
 
 // Booking Form Configuration (paid bookings; enquiry forms are separate). Draft -> publish.
 router.get('/services/:id/booking-form', handle(async (req, res) => ok(res, await booking.getFormConfig(P.id(req.params.id)))));

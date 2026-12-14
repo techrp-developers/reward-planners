@@ -2,6 +2,17 @@ const fs = require("fs");
 const ServiceVariantModel = require("../models/serviceVariantModel");
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
+const db = require("../../../../config/database");
+
+// In-House (and Service Master-imported) variants are priced only through Service Master,
+// which validates MRP/GST/rewards and records the version, history and audit. The legacy
+// endpoints keep working for other catalogues but cannot change these prices.
+async function serviceMasterManaged(serviceId, variantCode = null) {
+  if (variantCode) return true;
+  const [[row]] = await db.execute("SELECT service_scope FROM services WHERE id = ?", [serviceId]);
+  return row?.service_scope === "in_house";
+}
+const SERVICE_MASTER_ONLY = "In-House variant prices are managed in Service Master (Pricing Management / Reward Rules), which validates and audits every change.";
 
 class ServiceVariantController {
   // create variant
@@ -22,6 +33,11 @@ class ServiceVariantController {
           message:
             "service_id, variant_name,title,short description and price are required",
         });
+      }
+
+      if (await serviceMasterManaged(service_id)) {
+        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        return res.status(409).json({ success: false, message: SERVICE_MASTER_ONLY });
       }
 
       const id = await ServiceVariantModel.create({
@@ -91,11 +107,21 @@ class ServiceVariantController {
       // 1. Check if variant exists
       const existing = await ServiceVariantModel.findById(id);
 
-      if (!existing) {
+      if (!existing?.id) {
         return res.status(404).json({
           success: false,
           message: "Variant not found",
         });
+      }
+
+      // Checked before any upload so a refused change leaves no orphaned image.
+      const cents = value => Math.round(Number(value) * 100);
+      const priceChanged = price !== undefined && price !== "" && cents(price) !== cents(existing.price);
+      const moved = service_id !== undefined && service_id !== "" && Number(service_id) !== Number(existing.service_id);
+      if ((priceChanged || moved) && (await serviceMasterManaged(existing.service_id, existing.variant_code)
+        || (moved && await serviceMasterManaged(service_id)))) {
+        if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path);
+        return res.status(409).json({ success: false, message: SERVICE_MASTER_ONLY });
       }
 
       let imageUrl = existing.image_url;

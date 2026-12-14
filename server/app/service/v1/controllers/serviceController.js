@@ -67,59 +67,6 @@ async function publishedSectionItems(sectionKey) {
 const { uploadToR2 } = require("../../../../utils/r2upload");
 const { deleteFromR2 } = require("../../../../utils/r2delete");
 
-// =======================
-// HELPER FUNCTION
-// ====================
-function formatVariantSections(sections) {
-  const formatted = {
-    features: [],
-    details: [],
-    journey: [],
-    when_required: [],
-    trust_stats: [],
-    paragraphs: [],
-  };
-
-  sections.forEach((s) => {
-    switch (s.section_type) {
-      case "features":
-        formatted.features = s.content;
-        break;
-
-      case "details":
-        formatted.details = s.content;
-        break;
-
-      case "journey":
-        formatted.journey.push({
-          title: s.title,
-          content: s.content,
-        });
-        break;
-
-      case "when_required":
-        formatted.when_required.push({
-          title: s.title,
-          content: s.content,
-        });
-        break;
-
-      case "trust_stats":
-        // Unverified legacy statistics are never shown; enrichServiceDetail sets approved claims.
-        break;
-
-      case "paragraph":
-        formatted.paragraphs.push({
-          title: s.title,
-          content: s.content,
-        });
-        break;
-    }
-  });
-
-  return formatted;
-}
-
 function positiveInt(value, fallback, max = 100) {
   const parsed = Number.parseInt(value, 10);
   if (!Number.isFinite(parsed) || parsed < 1) return fallback;
@@ -129,6 +76,7 @@ function positiveInt(value, fallback, max = 100) {
 // Standardised customer pricing and detail enrichment (see docs/service-module-api-integration.md).
 const { attachCatalogPricing } = require("../utils/catalogPricing");
 const { enrichServiceDetail } = require("../utils/serviceDetailEnrichment");
+const { applyResolvedContent, publicServiceSections } = require("../utils/serviceContentResolver");
 
 class ServiceController {
   // Find all services
@@ -445,7 +393,6 @@ class ServiceController {
 
         if (hasVariants) {
           const offers = await getBestServiceOffers(variants.map((v) => v.id));
-          const sectionsByVariant = await ServiceVariantModel.getSectionsByVariants(variants.map(v => v.id));
           for (let v of variants) {
             const offer = offers.get(Number(v.id));
             v.regular_price = Number(v.price);
@@ -455,19 +402,9 @@ class ServiceController {
             v.rewards = serviceOfferRewards(v.price, v, Boolean(offer));
             if (offer) v.can_redeem_reward = 0;
 
-            const sections = sectionsByVariant.get(String(v.id)) || [];
-
-            const formatted = formatVariantSections(sections);
-
-            v.features = formatted.features;
-            v.details = formatted.details;
-            v.trust_stats = formatted.trust_stats;
-            v.paragraphs = formatted.paragraphs;
-            v.when_required = formatted.when_required;
-            v.journey = formatted.journey;
-
-            delete v.sections;
           }
+          // Common content + variant overrides, resolved (see utils/serviceContentResolver).
+          await applyResolvedContent(db, service, variants);
         }
 
         const documents = await ServiceDocumentModel.findActiveByServiceId(
@@ -478,9 +415,9 @@ class ServiceController {
           service.id,
         );
 
-        const serviceSections = await ServiceSectionModel.findByServiceId(
+        const serviceSections = publicServiceSections(await ServiceSectionModel.findByServiceId(
           service.id,
-        );
+        ));
 
         const extra = await enrichServiceDetail({ service, variants: hasVariants ? variants : [], serviceSections });
 
@@ -561,7 +498,6 @@ class ServiceController {
 
       const variants = await ServiceVariantModel.getVariantsByService(id);
       const offers = await getBestServiceOffers(variants.map((v) => v.id));
-      const sectionsByVariant = await ServiceVariantModel.getSectionsByVariants(variants.map(v => v.id));
 
       for (let v of variants) {
         const offer = offers.get(Number(v.id));
@@ -572,19 +508,9 @@ class ServiceController {
         if (offerPrice !== null) v.price = offerPrice;
         v.rewards = serviceOfferRewards(v.price, v, offerPrice !== null);
         if (offerPrice !== null) v.can_redeem_reward = 0;
-        const sections = sectionsByVariant.get(String(v.id)) || [];
-
-        const formatted = formatVariantSections(sections);
-
-        v.features = formatted.features;
-        v.details = formatted.details;
-        v.trust_stats = formatted.trust_stats;
-        v.paragraphs = formatted.paragraphs;
-        v.when_required = formatted.when_required;
-        v.journey = formatted.journey;
-
-        delete v.sections;
       }
+      // Common content + variant overrides, resolved (see utils/serviceContentResolver).
+      await applyResolvedContent(db, service, variants);
 
       const documents = await ServiceDocumentModel.findActiveByServiceId(
         service.id,
@@ -592,7 +518,7 @@ class ServiceController {
 
       const enquiryFields = await ServiceFormModel.findFormByServiceId(id);
 
-      const serviceSections = await ServiceSectionModel.findByServiceId(id);
+      const serviceSections = publicServiceSections(await ServiceSectionModel.findByServiceId(id));
 
       const extra = await enrichServiceDetail({ service, variants, serviceSections });
 

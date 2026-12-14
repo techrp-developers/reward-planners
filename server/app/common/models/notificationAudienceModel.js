@@ -1,4 +1,13 @@
 const db = require("../../../config/database");
+const { missingPreferencesMode } = require("../utils/notificationConsentConfig");
+
+// SQL for "consented to <column>". Opt-out model: no preference row counts as
+// on; NOTIFICATION_MISSING_PREFERENCES=blocked: only a stored 1 counts.
+function consentSql(column) {
+  return missingPreferencesMode() === "blocked"
+    ? `(np.user_id IS NOT NULL AND np.${column} = 1)`
+    : `(np.user_id IS NULL OR np.${column} = 1)`;
+}
 
 // Development/test recipients for "Send Test" and test-only campaigns. An
 // explicit allow-list keeps test sends from ever reaching real employees.
@@ -103,8 +112,8 @@ class NotificationAudienceModel {
         SUM(COALESCE(np.language, 'en') = 'en') AS lang_en,
         SUM(np.language = 'hi') AS lang_hi,
         SUM(np.language = 'mr') AS lang_mr,
-        SUM(np.user_id IS NULL OR np.marketing_enabled = 1) AS marketing_consented,
-        SUM(np.user_id IS NULL OR np.engagement_enabled = 1) AS engagement_consented,
+        SUM(${consentSql("marketing_enabled")}) AS marketing_consented,
+        SUM(${consentSql("engagement_enabled")}) AS engagement_consented,
         SUM(np.user_id IS NULL) AS no_preference_record,
         SUM(EXISTS (
           SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
@@ -133,12 +142,22 @@ class NotificationAudienceModel {
    * projects the server can send to; tokens of unknown project are reported
    * separately because they usually belong to an older app build.
    */
-  async deliveryReadiness(audienceType, filter, scope, category, projectIds = []) {
+  async deliveryReadiness(audienceType, filter, scope, category, projectIds = [], { dailyCap = null, sinceUtc = null } = {}) {
     const { sql, params } = this.audienceWhere(audienceType, filter, scope);
+    // The worker skips anyone who already received the daily limit for this
+    // category today (daily_cap_reached). Counted the same way here
+    // (notificationTemplateModel.countCategoryToday), so the preview does not
+    // promise recipients the worker will skip. Only when the caller asks.
+    const capped = dailyCap != null && sinceUtc
+      ? `(SELECT COUNT(*) FROM notifications n WHERE n.user_id = c.user_id
+           AND CONVERT_TZ(n.created_at, @@session.time_zone, '+00:00') >= ?
+           AND JSON_UNQUOTE(JSON_EXTRACT(n.metadata, '$.category')) IN (?)) >= ?`
+      : null;
+    const capCategories = category === "announcement" ? ["announcement"] : ["marketing", "engagement"];
+    const capParams = capped ? [sinceUtc, capCategories, dailyCap] : [];
     const needsConsent = category === "marketing" || category === "engagement";
     const consentColumn = category === "engagement" ? "engagement_enabled" : "marketing_enabled";
-    // Opt-out model: no preference row counts as on; only a stored 0 excludes.
-    const consented = needsConsent ? `(np.user_id IS NULL OR np.${consentColumn} = 1)` : "1 = 1";
+    const consented = needsConsent ? consentSql(consentColumn) : "1 = 1";
     const projects = projectIds.length ? projectIds : [""];
     const [[row]] = await db.query(
       `
@@ -157,12 +176,33 @@ class NotificationAudienceModel {
         )) AS reachable,
         SUM(${consented} AND EXISTS (
           SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1 AND upt.firebase_project_id IS NULL
-        )) AS unknown_project_devices
+        )) AS unknown_project_devices,
+        -- One FCM send per active current-project device of each eligible employee.
+        SUM(CASE WHEN ${consented} THEN (
+          SELECT COUNT(*) FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
+            AND upt.firebase_project_id IN (${projects.map(() => "?").join(",")})
+        ) ELSE 0 END) AS expected_device_attempts,
+        -- Eligible, but registered only on an older Firebase project: they
+        -- need the updated app; old-project tokens are never sent through the
+        -- current project.
+        SUM(${consented} AND NOT EXISTS (
+          SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
+            AND upt.firebase_project_id IN (${projects.map(() => "?").join(",")})
+        ) AND EXISTS (
+          SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
+            AND upt.firebase_project_id IS NOT NULL AND upt.firebase_project_id NOT IN (${projects.map(() => "?").join(",")})
+        )) AS other_project_only
+        ${capped ? `,
+        SUM(${consented} AND ${capped}) AS capped_today,
+        SUM(${consented} AND NOT ${capped} AND EXISTS (
+          SELECT 1 FROM user_push_tokens upt WHERE upt.user_id = c.user_id AND upt.is_active = 1
+            AND upt.firebase_project_id IN (${projects.map(() => "?").join(",")})
+        )) AS reachable_after_cap` : ""}
       FROM customer c
       LEFT JOIN notification_preferences np ON np.user_id = c.user_id
       WHERE ${sql}
       `,
-      [...projects, ...projects, ...params],
+      [...projects, ...projects, ...projects, ...projects, ...projects, ...(capped ? [...capParams, ...capParams, ...projects] : []), ...params],
     );
     const n = (value) => Number(value || 0);
     return {
@@ -173,6 +213,15 @@ class NotificationAudienceModel {
       optedOut: needsConsent ? n(row.opted_out) : 0,
       reachable: n(row.reachable),
       unknownProjectDevices: n(row.unknown_project_devices),
+      // Eligible employees with no current-project device (nothing can be sent).
+      unreachable: n(row.consented) - n(row.reachable),
+      expectedDeviceAttempts: n(row.expected_device_attempts),
+      otherProjectOnly: n(row.other_project_only),
+      // How employees without a saved choice are treated (opted_in | blocked).
+      missingPreferences: needsConsent ? missingPreferencesMode() : null,
+      // Eligible employees already at today's limit, and who is still reachable (null = not computed).
+      cappedToday: capped ? n(row.capped_today) : null,
+      reachableAfterCap: capped ? n(row.reachable_after_cap) : null,
     };
   }
 

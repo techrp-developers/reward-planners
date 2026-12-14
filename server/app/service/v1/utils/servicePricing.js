@@ -214,6 +214,7 @@ function catalogueFields(config, offerPrice = null) {
   if (config.pricing_mode === 'enquiry_only') {
     return { pricing_mode: 'enquiry_only', show_enquiry: 1, service_code: config.service_code, variant_code: config.variant_code,
       final_payable_amount: null, payable_without_redemption: null, payable_with_max_redemption: null,
+      max_redeem_coins: 0, reward_coins: 0,
       has_additional_fees: config.govt_fee_type !== 'none' || config.follow_up_fee_type !== 'none', pricing_version: config.pricing_version };
   }
   const q = quoteLine(config, { offerPrice });
@@ -222,7 +223,8 @@ function catalogueFields(config, offerPrice = null) {
     hsn_sac: q.hsn_sac, mrp_excl_gst: q.mrp_excl_gst, effective_professional_fee: q.effective_professional_fee,
     gst_rate: q.gst_rate, gst_amount: q.gst_amount, govt_fee_type: q.govt_fee_type, govt_fee: q.govt_fee,
     follow_up_fee_type: q.follow_up_fee_type, follow_up_fee: q.follow_up_fee,
-    max_reward_redemption: q.max_reward_redemption, reward_gain: q.reward_gain,
+    max_reward_redemption: q.max_reward_redemption, max_redeem_coins: q.rewards.max_redeem_coins,
+    reward_gain: q.reward_gain, reward_coins: q.reward_coins,
     payable_without_redemption: q.payable_without_redemption, payable_with_max_redemption: q.payable_with_max_redemption,
     final_payable_amount: q.payable_without_redemption, has_additional_fees: q.has_additional_fees,
     additional_fee_notice: q.additional_fee_notice, show_enquiry: 0,

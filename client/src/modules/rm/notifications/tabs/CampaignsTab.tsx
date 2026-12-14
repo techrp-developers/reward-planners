@@ -251,6 +251,33 @@ function CampaignDetail({ meta, nav, campaignId, onClose, onChanged }: { meta: M
                 <Metric label="Failed" value={summary?.failed ?? 0} tone="bg-red-600" />
                 <Metric label="Skipped" value={summary?.skipped ?? 0} hint={summary?.pendingRetry ? `${summary.pendingRetry} retrying` : "Consent, quiet hours, caps"} tone="bg-amber-500" />
               </div>
+              {summary && summary.recipients > 0 && (
+                <div className="rounded-xl border border-gray-100 p-4 text-xs" data-testid="delivery-breakdown">
+                  <p className="mb-2 font-extrabold uppercase tracking-wider text-gray-500">Delivery breakdown</p>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 sm:grid-cols-3">
+                    {([
+                      ["Targeted employees", summary.recipients],
+                      ["Eligible", summary.eligible],
+                      ["Skipped by policy", summary.policySkipped],
+                      ["No active device", summary.noActiveDevice],
+                      ["Device on old app build", summary.noCompatibleDevice],
+                      ["Push attempts (devices)", summary.push?.attempts],
+                      ["Accepted by Firebase", summary.push?.accepted],
+                      ["Rejected by Firebase", summary.push?.rejected],
+                    ] as const).map(([label, value]) => (
+                      <div key={label} className="flex justify-between gap-2"><dt className="text-gray-500">{label}</dt><dd className="font-bold text-gray-800">{value ?? "–"}</dd></div>
+                    ))}
+                  </dl>
+                  {(summary.push?.errors.length ?? 0) > 0 && (
+                    <ul className="mt-2 space-y-0.5" aria-label="Firebase errors">
+                      {summary.push!.errors.map((error) => (
+                        <li key={error.code ?? "unknown"} className="text-red-700"><span className="font-mono">{error.code || "unknown error"}</span>: {error.total}</li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-2 text-gray-500">Firebase acceptance is not proof the phone displayed it; only taps (Opened) are confirmed by the device.{summary.noCompatibleDevice ? " Old-build devices need the updated app to register again before they can receive pushes." : ""}</p>
+                </div>
+              )}
               <dl className="grid gap-2 rounded-xl bg-gray-50 p-4 text-xs sm:grid-cols-2">
                 <div><dt className="font-bold text-gray-500">Delivery</dt><dd className="text-gray-800">{campaign.delivery_mode === "now" ? "Immediately" : campaign.delivery_mode === "once" ? "Once" : `Repeats ${campaign.recurrence_type}`}</dd></div>
                 <div><dt className="font-bold text-gray-500">Scheduled ({campaign.timezone})</dt><dd className="text-gray-800">{formatInZone(campaign.scheduled_at, campaign.timezone)}</dd></div>

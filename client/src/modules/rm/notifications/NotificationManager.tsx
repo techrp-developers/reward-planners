@@ -75,14 +75,18 @@ export default function NotificationManager() {
     }), []);
   useEffect(() => { void loadMeta(); }, [loadMeta]);
 
-  // The server verifies Firebase credentials in the background after start-up;
-  // re-read its status until that check has an answer (the server times it out).
+  // The server verifies Firebase credentials in the background after start-up,
+  // and the worker reports its state on its next tick (once a minute). Keep
+  // re-reading while either is settling, so Send now turns on by itself
+  // instead of showing a stale "worker unavailable" until a manual reload.
   const credentialPending = meta?.firebase.credentialCheck === "pending";
+  const workerSettling = ["waiting_for_firebase", "starting"].includes(String(meta?.scheduler?.state || ""));
+  const settling = credentialPending || workerSettling;
   useEffect(() => {
-    if (!credentialPending) return undefined;
-    const timer = setInterval(() => { void loadMeta(); }, 5000);
+    if (!settling) return undefined;
+    const timer = setInterval(() => { void loadMeta(); }, credentialPending ? 5000 : 15000);
     return () => clearInterval(timer);
-  }, [credentialPending, loadMeta]);
+  }, [settling, credentialPending, loadMeta]);
 
   const nav: TabNavigation = {
     go: (next, extra = {}) => setParams({ tab: next, ...extra }),

@@ -13,6 +13,7 @@ const { runNonBlocking } = require("../../../../utils/nonBlocking");
 const { notifyNewEcommerceOrder } = require("../../../../services/whatsapp/adminNotificationService");
 const { notifyVendorsNewEcommerceOrder } = require("../../../../services/whatsapp/vendorOrderNotification");
 const { notifyUser } = require("../../../common/utils/notification");
+const { resolvePaymentReminder } = require("../../../../services/Todo/checkoutAbandonment");
 const RefundService = require("../controllers/paymentController");
 const {
   consumeWalletReservation,
@@ -966,6 +967,9 @@ async function processEvent(req) {
            AND shipping_status = 'awaiting_payment'`,
         [order_id],
       );
+
+      // A "payment incomplete" reminder for this order no longer needs action.
+      await resolvePaymentReminder(conn, "ecommerce", order_id, "paid");
 
       await conn.commit();
 

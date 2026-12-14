@@ -57,7 +57,19 @@ export interface TestDeviceUser {
   devices: { device_id: number; user_id: number; platform: string; token: string; last_seen_at: string | null }[];
 }
 
+export interface AnalyticsSummary {
+  campaigns: number; recipients: number; inInbox: number; excluded: number; queued: number;
+  firebaseAccepted: number; failed: number;
+  deviceAttempts: number; deviceAccepted: number; deviceRejected: number; invalidRegistrations: number;
+  /** App-reported taps; null when open tracking is unavailable. */
+  opened: number | null;
+  /** Percent of Firebase-accepted recipients who opened; null when not measurable. */
+  openRate: number | null;
+}
+
 export interface AnalyticsData {
+  summary?: AnalyticsSummary;
+  byCategory?: { category: string; campaigns: number; recipients: number; firebase_accepted: number; failed: number; excluded: number }[];
   byModule: { module: string; campaigns: number; recipients: number; sent: number; firebase_accepted: number; failed: number; skipped: number; read_in_inbox: number }[];
   byLanguage: { language: string; recipients: number; sent: number }[];
   skipReasons: { reason: string | null; status: string; total: number }[];

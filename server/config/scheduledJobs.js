@@ -11,6 +11,8 @@ const JOBS = [
   "../services/Todo/todoReminderCron",
   "../services/Todo/birthdayReminderCron",
   "../services/Ecommerce/cartRecoveryCron",
+  // Sends only with PAYMENT_ABANDONED_REMINDERS=on (default off; dry-run logs only).
+  "../services/Todo/checkoutAbandonmentCron",
   "../services/Todo/fitnessGoalHookCron",
   "../services/Todo/accountPurgeCron",
   CAMPAIGN_WORKER_JOB,

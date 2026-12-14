@@ -134,6 +134,9 @@ export interface CampaignSummary {
   recipients: number; queued: number; pendingRetry: number; attempted: number; sent: number;
   inboxCreated?: number; inboxOnly?: number; opened?: number | null;
   firebaseAccepted: number; failed: number; skipped: number; cancelled: number;
+  eligible?: number; policySkipped?: number; noActiveDevice?: number; noCompatibleDevice?: number;
+  /** Per-device Firebase results from notification_push_attempts (null if not logged). */
+  push?: { attempts: number; accepted: number; rejected: number; invalidRegistrations: number; errors: { code: string | null; total: number }[] } | null;
 }
 
 export interface Campaign {
@@ -216,6 +219,18 @@ export interface AudiencePreview {
   /** Eligible employees with a device on a Firebase project this server can send to. */
   reachable?: number;
   unknownProjectDevices?: number;
+  /** Eligible employees with no device on a sendable Firebase project. */
+  unreachable?: number;
+  /** One FCM send per active current-project device of each eligible employee. */
+  expectedDeviceAttempts?: number;
+  /** Eligible, but registered only on an older Firebase project (need the updated app). */
+  otherProjectOnly?: number;
+  /** How employees without a saved choice are treated: included (opted_in) or excluded (blocked). */
+  missingPreferences?: "opted_in" | "blocked" | null;
+  /** Daily limit for this category, eligible employees already at it today, and who Send now would still reach. */
+  dailyCap?: number;
+  cappedToday?: number | null;
+  reachableAfterCap?: number | null;
   category?: Category;
 }
 

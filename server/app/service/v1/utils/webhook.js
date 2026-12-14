@@ -183,6 +183,8 @@ async function processEvent(req) {
         reference_id: parentOrderId,
         action_url: `/service-orders/${parentOrderId}`,
         priority: "high",
+        // Razorpay redelivers webhooks: one notification per failed attempt.
+        ...(payment.id ? { idempotency_key: `service-payment-failed:${payment.id}` } : {}),
       },
       "service payment failed notification",
     );

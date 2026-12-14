@@ -5,6 +5,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { resolveConfig } = require('../utils/servicePricing');
 const { pricingFromConfig, startingPrice, discountPercent, alignLegacyListingFields, alignLegacyVariantFields } = require('../utils/catalogPricing');
+const { rewardRuleCapability } = require('../utils/serviceReadinessSchema');
 const { assertRazorpayMoneyMovementAllowed, razorpayMode } = require('../../../../utils/razorpayModeGuard');
 const { normalisePhone } = require('../models/serviceSupportTrustModel');
 const { dedupeList, dedupeSections } = require('../utils/serviceDetailEnrichment');
@@ -13,6 +14,39 @@ const on = { settlement_enabled: true, redemption_enabled: true, earning_enabled
 const off = { settlement_enabled: false, redemption_enabled: false, earning_enabled: false, unavailable_reason: 'Reward points are not available for services right now.' };
 const legacy = (price, extra = {}) => resolveConfig({ pricing_mode: 'legacy' }, { price, can_redeem_reward: 1, redemption_type: 'fixed', redemption_value: '50', can_earn_reward: 1, earn_reward_type: 'fixed', earn_reward_value: '25', ...extra });
 const fixed = (price, extra = {}) => resolveConfig({ pricing_mode: 'fixed_price', gst_rate: '18.00', hsn_sac: '998232' }, { price, can_redeem_reward: 0, can_earn_reward: 0, ...extra });
+
+test('reward-rule approval is separate from wallet settlement and requires role, policy and compatible schema', async () => {
+  const savedPolicy = process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED;
+  const savedSettlement = process.env.SERVICE_WALLET_SETTLEMENT_ENABLED;
+  const conn = { execute: async sql => sql.includes('COLUMN_TYPE')
+    ? [[{ COLUMN_TYPE: "enum('ORDER_REWARD','SERVICE_REWARD','SERVICE_REDEEM','SERVICE_REFUND')" }]]
+    : [[{ NON_UNIQUE: 0, columns_in_index: 'user_id,transaction_type,reason_code,reference_id' }]] };
+  try {
+    process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = 'true';
+    delete process.env.SERVICE_WALLET_SETTLEMENT_ENABLED;
+    const manager = await rewardRuleCapability(conn, 'service_manager');
+    assert.equal(manager.can_configure, true);
+    assert.equal(manager.wallet_settlement_enabled, false);
+    assert.equal(manager.operational_rewards_enabled, false);
+    assert.equal((await rewardRuleCapability(conn, 'customer')).can_configure, false);
+
+    process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = 'false';
+    assert.equal((await rewardRuleCapability(conn, 'admin')).can_configure, false);
+
+    process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = 'true';
+    const incompatible = { execute: async sql => sql.includes('COLUMN_TYPE')
+      ? [[{ COLUMN_TYPE: "enum('ORDER_REWARD')" }]]
+      : [[{ NON_UNIQUE: 1, columns_in_index: 'user_id,transaction_type,reason_code,reference_id' }]] };
+    const blocked = await rewardRuleCapability(incompatible, 'admin');
+    assert.equal(blocked.can_configure, false);
+    assert.equal(blocked.schema_compatible, false);
+  } finally {
+    if (savedPolicy === undefined) delete process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED;
+    else process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED = savedPolicy;
+    if (savedSettlement === undefined) delete process.env.SERVICE_WALLET_SETTLEMENT_ENABLED;
+    else process.env.SERVICE_WALLET_SETTLEMENT_ENABLED = savedSettlement;
+  }
+});
 
 test('customer pricing: legacy without offer has no strike-through and decimal-string amounts', () => {
   const p = pricingFromConfig(legacy('250.00'), null, off, { variantId: 14, serviceId: 1 });

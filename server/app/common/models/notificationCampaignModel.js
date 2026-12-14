@@ -1,6 +1,7 @@
 const crypto = require("node:crypto");
 const db = require("../../../config/database");
 const { fromSqlUtc, toSqlUtc } = require("../utils/campaignSchedule");
+const { INVALID_TOKEN_CODES } = require("../utils/pushDelivery");
 
 // created_at/updated_at columns default to NOW(), i.e. the MySQL session
 // timezone (IST on some servers). Scheduling columns are written in UTC
@@ -67,6 +68,10 @@ const RECIPIENT_COUNTS = `
     SUM(status = 'sent') AS sent,
     SUM(status = 'sent' AND devices_accepted > 0) AS firebase_accepted,
     SUM(status = 'inbox_only') AS inbox_only,
+    SUM(notification_id IS NOT NULL OR attempts > 0) AS eligible,
+    SUM(status = 'skipped' AND skip_reason IN ('daily_cap_reached','quiet_hours','opted_out','no_consent_record')) AS policy_skipped,
+    SUM(status = 'inbox_only' AND skip_reason = 'no_active_device') AS no_active_device,
+    SUM(status = 'inbox_only' AND skip_reason = 'no_compatible_device') AS no_compatible_device,
     SUM(status = 'failed') AS failed,
     SUM(status = 'skipped') AS skipped,
     SUM(status = 'skipped' AND skip_reason = 'campaign_expired') AS expired,
@@ -178,8 +183,8 @@ class NotificationCampaignModel {
     let opened = null;
     try {
       const [[openRow]] = await db.query(
-        `SELECT COUNT(*) AS total FROM notification_open_events oe
-         JOIN notification_campaign_recipients r ON r.notification_id = oe.notification_id
+        `SELECT COUNT(DISTINCT oe.notification_id) AS total FROM notification_open_events oe
+         JOIN notification_campaign_recipients r ON r.notification_id = oe.notification_id AND r.user_id = oe.user_id
          WHERE r.campaign_id = ?`,
         [campaignId],
       );
@@ -187,6 +192,7 @@ class NotificationCampaignModel {
     } catch (error) {
       if (error.code !== "ER_NO_SUCH_TABLE") throw error;
     }
+    const push = await this.pushAttemptSummary("r.campaign_id = ?", [campaignId]);
     const n = (value) => Number(value || 0);
     return {
       recipients: n(row?.recipients), queued: n(row?.queued), pendingRetry: n(row?.pending_retry),
@@ -194,7 +200,39 @@ class NotificationCampaignModel {
       firebaseAccepted: n(row?.firebase_accepted), inboxOnly: n(row?.inbox_only),
       failed: n(row?.failed), skipped: n(row?.skipped), expired: n(row?.expired), consentExcluded: n(row?.consent_excluded),
       cancelled: n(row?.cancelled), opened,
+      eligible: n(row?.eligible), policySkipped: n(row?.policy_skipped),
+      noActiveDevice: n(row?.no_active_device), noCompatibleDevice: n(row?.no_compatible_device), push,
     };
+  }
+
+  async pushAttemptSummary(where, params) {
+    try {
+      const [rows] = await db.query(
+        `SELECT a.status, a.error_code, COUNT(*) AS total
+         FROM notification_campaign_recipients r
+         JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
+         JOIN notification_push_attempts a ON a.notification_id = r.notification_id AND a.user_id = r.user_id
+         WHERE ${where} AND a.status IN ('accepted', 'failed')
+         GROUP BY a.status, a.error_code ORDER BY total DESC, a.error_code`,
+        params,
+      );
+      const summary = { attempts: 0, accepted: 0, rejected: 0, invalidRegistrations: 0, errors: [] };
+      for (const row of rows) {
+        const total = Number(row.total);
+        summary.attempts += total;
+        if (row.status === "accepted") {
+          summary.accepted += total;
+        } else {
+          summary.rejected += total;
+          summary.errors.push({ code: row.error_code, total });
+          if (INVALID_TOKEN_CODES.has(row.error_code)) summary.invalidRegistrations += total;
+        }
+      }
+      return summary;
+    } catch (error) {
+      if (error.code !== "ER_NO_SUCH_TABLE") throw error;
+      return null;
+    }
   }
 
   async listRecipients(campaignId, { status = null, page = 1, limit = 50 } = {}) {

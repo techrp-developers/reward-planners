@@ -13,6 +13,7 @@ const {
 } = require("./notificationTemplate");
 const { DEFAULT_TIMEZONE, isValidTimezone, localToUtc } = require("./campaignSchedule");
 const { validateDestination } = require("./notificationDestinations");
+const { MIN_DELIVERY_WINDOW_MIN } = require("./campaignDiagnostics");
 
 const CONTENT_TYPES = ["standard", "image", "catalog"];
 const MEDIA_SLOTS = ["default", "en", "hi", "mr"];
@@ -182,7 +183,7 @@ function parseApprovedLanguages(value) {
  * Normalise a create/update body. Returns { value, errors }. Unknown fields are
  * dropped; nothing here touches the database.
  */
-function validateCampaignInput(body = {}) {
+function validateCampaignInput(body = {}, { now = new Date() } = {}) {
   const errors = [];
   const value = {};
 
@@ -311,6 +312,17 @@ function validateCampaignInput(body = {}) {
   }
   if (value.scheduled_at && value.expires_at && value.expires_at <= value.scheduled_at) {
     errors.push("Expiry must be after the send time.");
+  } else if (value.expires_at && value.expires_at <= now) {
+    // A past expiry saved on a draft makes it expired at once: it could then
+    // no longer be edited, tested or sent (HTTP 409 CAMPAIGN_EXPIRED).
+    errors.push("The expiry time has already passed. Clear the expiry or choose a later time.");
+  } else if (value.expires_at) {
+    // Same margin as the worker (campaignDiagnostics.expiryTooClose): measured
+    // from the send time, or from now for Send immediately / no date yet.
+    const start = value.scheduled_at || now;
+    if (value.expires_at.getTime() - start.getTime() < MIN_DELIVERY_WINDOW_MIN * 60 * 1000) {
+      errors.push(`Expiry must be at least ${MIN_DELIVERY_WINDOW_MIN} minutes after the send time. Clear the expiry or choose a later time.`);
+    }
   }
 
   value.approved_languages = parseApprovedLanguages(body.approved_languages);

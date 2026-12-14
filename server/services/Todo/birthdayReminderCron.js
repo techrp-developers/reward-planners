@@ -2,6 +2,7 @@ const cron = require("node-cron");
 const db = require("../../config/database");
 const { notifyUserAndWait } = require("../../app/common/utils/notification");
 const { localJobsEnabled } = require("../../config/scheduledJobs");
+const { runExclusive } = require("../jobLock");
 const SCHEDULE_TIMEZONE = process.env.SCHEDULE_TIMEZONE || "Asia/Kolkata";
 
 // routes/waTestRoute.js also imports this file for sendBirthdayWishes, so
@@ -11,7 +12,7 @@ if (localJobsEnabled(process.env)) {
   // For testing purposes, you can change this to "* * * * *" to run every minute
   cron.schedule("0 9 * * *", async () => {
     console.log("[Cron] Checking for employee birthdays today...");
-    await sendBirthdayWishes();
+    await runExclusive("company-birthday-wishes", sendBirthdayWishes);
   }, { timezone: SCHEDULE_TIMEZONE, noOverlap: true, name: "company-birthday-wishes" });
 }
 
@@ -27,7 +28,7 @@ async function sendBirthdayWishes() {
       FROM company_users birthday_employee
       INNER JOIN customer birthday_customer
               ON birthday_customer.company_user_id = birthday_employee.id
-             AND birthday_customer.status = 1
+             AND birthday_customer.status = 1 AND birthday_customer.deleted_at IS NULL
       INNER JOIN companies company
               ON company.company_id = birthday_employee.company_id
              AND company.status = 1
@@ -37,7 +38,7 @@ async function sendBirthdayWishes() {
              AND coworker.id <> birthday_employee.id
       INNER JOIN customer coworker_customer
               ON coworker_customer.company_user_id = coworker.id
-             AND coworker_customer.status = 1
+             AND coworker_customer.status = 1 AND coworker_customer.deleted_at IS NULL
       WHERE birthday_employee.status = 1
         AND MONTH(birthday_employee.dob) = MONTH(CURDATE())
         AND DAY(birthday_employee.dob) = DAY(CURDATE())

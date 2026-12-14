@@ -76,7 +76,7 @@ export default function ServiceImportPage() {
       </table>{!rows.length && <EmptyState title="No rows in this filter" />}</div>
       {!s.file_errors.length && <form className="sm-form" onSubmit={event => void commit(event)}>
         {s.invalid > 0 && <label className="sm-checkbox"><input type="checkbox" name="skip_invalid" required />Import only the {s.total - s.invalid} valid rows and skip {s.invalid} rows with errors.</label>}
-        <label>Change reason<textarea name="reason" required maxLength={500} rows={2} placeholder="e.g. Service Master v2026-12 approved by finance" /></label>
+        <input type="hidden" name="reason" value="Service Master import committed from Service dashboard" />
         <footer><button type="button" className="sm-btn" onClick={() => setValidation(null)} disabled={committing}>Cancel</button><button className="sm-btn sm-primary" disabled={committing}>{committing ? 'Importing…' : 'Confirm import'}</button></footer>
       </form>}
     </section>}

@@ -1,4 +1,5 @@
 const db = require("../../../config/database");
+const { INBOX_CATEGORIES, inboxCategory, inboxCategorySql } = require("../utils/notificationInboxCategory");
 
 function toDbValue(value) {
   return value === undefined ? null : value;
@@ -73,19 +74,30 @@ class NotificationModel {
     ];
 
     if (idempotency_key) {
+      const key = String(idempotency_key).slice(0, 191);
       try {
+        // A plain INSERT: the unique key rejects a repeat with ER_DUP_ENTRY.
+        // (ON DUPLICATE KEY UPDATE cannot tell an insert from a repeat here:
+        // mysql2 connects with CLIENT_FOUND_ROWS, so both report
+        // affectedRows = 1 and a repeat would be pushed again.)
         const [result] = await db.execute(
           `
           INSERT INTO notifications
           (user_id, module, type, title, message, icon, reference_type,
            reference_id, action_url, metadata, priority, idempotency_key)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON DUPLICATE KEY UPDATE notification_id = LAST_INSERT_ID(notification_id)
           `,
-          [...values, String(idempotency_key).slice(0, 191)],
+          [...values, key],
         );
-        return { notificationId: result.insertId, created: result.affectedRows === 1 };
+        return { notificationId: result.insertId, created: true };
       } catch (error) {
+        if (error.code === "ER_DUP_ENTRY" && /idempotency/i.test(String(error.message))) {
+          const [[existing]] = await db.execute(
+            "SELECT notification_id FROM notifications WHERE idempotency_key = ? LIMIT 1",
+            [key],
+          );
+          return { notificationId: existing ? existing.notification_id : null, created: false };
+        }
         // Keep deployments backward-compatible while the additive migration is
         // being rolled out. Idempotency becomes active as soon as it is applied.
         if (error.code !== "ER_BAD_FIELD_ERROR") throw error;
@@ -114,6 +126,33 @@ class NotificationModel {
     );
 
     return { notificationId: result.insertId, created: true };
+  }
+
+  /* ================================
+     RESOLVE A REMINDER
+     Marks the inbox row with this idempotency key as read and records why it
+     no longer needs action (metadata.resolution / resolved_at). The row, its
+     text and its push history are kept. Only the first resolution is stored.
+     Never throws: a reminder must not break the business transaction.
+     Returns the number of rows changed (0 or 1).
+  ================================= */
+  async resolveByIdempotencyKey(idempotencyKey, resolution, conn = db) {
+    try {
+      const [result] = await conn.execute(
+        `UPDATE notifications
+         SET is_read = 1,
+             metadata = JSON_SET(COALESCE(metadata, '{}'),
+                                 '$.resolution', ?,
+                                 '$.resolved_at', DATE_FORMAT(UTC_TIMESTAMP(), '%Y-%m-%dT%H:%i:%sZ'))
+         WHERE idempotency_key = ?
+           AND JSON_EXTRACT(COALESCE(metadata, '{}'), '$.resolution') IS NULL`,
+        [String(resolution), String(idempotencyKey).slice(0, 191)],
+      );
+      return result.affectedRows ? 1 : 0;
+    } catch (error) {
+      console.error("[NOTIFICATION] Could not resolve reminder:", error.code || error.message);
+      return 0;
+    }
   }
 
   /* ================================
@@ -146,8 +185,15 @@ class NotificationModel {
   /* ================================
      FETCH USER NOTIFICATIONS
   ================================= */
-  /** Newest first; beforeId (a notification_id) loads the next older page. */
-  async getByUser(userId, limit = 50, beforeId = null) {
+  /**
+   * Newest first; beforeId (a notification_id) loads the next older page.
+   * category (offers | orders | rewards | activity) limits the page to one
+   * Notification Center tab; the same before_id paging works per tab.
+   */
+  async getByUser(userId, limit = 50, beforeId = null, category = null) {
+    const params = [userId];
+    if (beforeId) params.push(beforeId);
+    if (category) params.push(category);
     // MySQL 8 rejects a bound LIMIT in execute() (ER_WRONG_ARGUMENTS), so it is
     // inlined. normalizeLimit only ever returns an integer from 1 to 100.
     const [rows] = await db.execute(
@@ -167,17 +213,17 @@ class NotificationModel {
         is_read,
         created_at
       FROM notifications
-      WHERE user_id = ?${beforeId ? " AND notification_id < ?" : ""}
+      WHERE user_id = ?${beforeId ? " AND notification_id < ?" : ""}${category ? ` AND (${inboxCategorySql()}) = ?` : ""}
       ORDER BY notification_id DESC
       LIMIT ${normalizeLimit(limit)}
       `,
-      beforeId ? [userId, beforeId] : [userId],
+      params,
     );
 
-    return rows.map((row) => ({
-      ...row,
-      metadata: parseMetadata(row.metadata),
-    }));
+    return rows.map((row) => {
+      const metadata = parseMetadata(row.metadata);
+      return { ...row, metadata, inbox_category: inboxCategory({ ...row, metadata }) };
+    });
   }
 
   /** One of the user's own notifications (inbox detail view), or null. */
@@ -191,7 +237,9 @@ class NotificationModel {
       `,
       [notificationId, userId],
     );
-    return row ? { ...row, metadata: parseMetadata(row.metadata) } : null;
+    if (!row) return null;
+    const metadata = parseMetadata(row.metadata);
+    return { ...row, metadata, inbox_category: inboxCategory({ ...row, metadata }) };
   }
 
   /* ================================
@@ -243,6 +291,19 @@ class NotificationModel {
     );
 
     return row.total;
+  }
+
+  /** Unread rows per Notification Center tab: { offers, orders, rewards, activity }. */
+  async getUnreadCountByCategory(userId) {
+    const [rows] = await db.execute(
+      `SELECT ${inboxCategorySql()} AS inbox_category, COUNT(*) AS total
+       FROM notifications WHERE user_id = ? AND is_read = 0
+       GROUP BY inbox_category`,
+      [userId],
+    );
+    const counts = Object.fromEntries(INBOX_CATEGORIES.map((category) => [category, 0]));
+    for (const row of rows) counts[row.inbox_category] = Number(row.total);
+    return counts;
   }
 
   /* ================================

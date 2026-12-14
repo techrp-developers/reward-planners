@@ -9,14 +9,14 @@ export interface CatalogueRow {
   category_id?: number; service_id?: number; category_name?: string; service_name?: string;
   service_scope?: 'in_house' | 'partner' | null; status: number; price?: string; original_price?: string | null;
   price_from?: string | null; estimated_days?: number; sort_order?: number; is_featured?: number;
-  icon?: string | null; service_image?: string | null; image_url?: string | null; created_at?: string; updated_at?: string;
+  icon?: string | null; service_image?: string | null; image_url?: string | null; parent_service_image?: string | null; created_at?: string; updated_at?: string;
   service_count?: number; variant_count?: number; version: string;
   can_earn_reward?: number; earn_reward_type?: string; earn_reward_value?: string; max_earn_reward?: string | null;
   can_redeem_reward?: number; redemption_type?: string; redemption_value?: string; max_redemption_amount?: string | null;
 }
 export interface PageData<T> { rows: T[]; total: number; page: number; limit: number; }
-export const getCatalogue = async (kind: string, params: Record<string, string | number | undefined>) => {
-  const response = await api.get<{ success: boolean; data: PageData<CatalogueRow> }>(`${workspaceApi}/catalog/${kind}`, { params }); return response.data.data;
+export const getCatalogue = async (kind: string, params: Record<string, string | number | undefined>, signal?: AbortSignal) => {
+  const response = await api.get<{ success: boolean; data: PageData<CatalogueRow> }>(`${workspaceApi}/catalog/${kind}`, { params, signal }); return response.data.data;
 };
 export const assetUrl = (path?: string | null) => !path ? undefined : /^https:\/\//.test(path) ? path : `https://cdn.rewardplanners.com/${path}`;
 export async function catalogueOptions(kind: 'categories' | 'services' | 'variants', params: Record<string,string | number | undefined> = {}) {

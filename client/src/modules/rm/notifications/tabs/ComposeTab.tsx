@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { FiBriefcase, FiCalendar, FiSave, FiSend, FiUsers, FiX } from "react-icons/fi";
-import { notificationApi, type CampaignInput } from "../notificationApi";
+import { FiBriefcase, FiCalendar, FiCheckCircle, FiSave, FiSend, FiUsers, FiX, FiZap } from "react-icons/fi";
+import { notificationApi, type CampaignInput, type TestDeviceUser, type TestResult } from "../notificationApi";
 import type { AudiencePreview, AudienceType, Campaign, Category, ContentType, DeliveryMode, Language, ManagerMeta, MediaAsset, MediaMap, RecurrenceType, RenderedPreview, Template } from "../notificationTypes";
 import { Card, LanguageTabs, Modal, Notice, NotificationPreviews, Spinner, Tag, inputCls, labelCls, primaryBtn, secondaryBtn } from "../components";
 import MediaDestinationSection, { type MediaDestinationValue } from "./MediaDestinationSection";
-import { campaignPreviewNotes, campaignExpired, firebaseUnavailableText, sendNowBlockedReason, expiryTooSoon, zonedInputsToUtc, AUDIENCE_LABELS, LANGUAGE_LABELS, apiErrorMessage, campaignVariablesNeeded, newClientRequestId, toZonedInputs } from "../notificationUtils";
+import TestDevicePicker, { type TestTarget } from "./TestDevicePicker";
+import { campaignPreviewNotes, campaignExpired, defaultTestTarget, firebaseUnavailableText, SKIP_REASON_LABELS, sendNowBlockedReason, expiryProblem, EXPIRY_PROBLEM_TEXT, zonedInputsToUtc, contentProblems, destinationAllowedFor, zeroEligibleReason, AUDIENCE_LABELS, LANGUAGE_LABELS, apiErrorMessage, campaignVariablesNeeded, newClientRequestId, toZonedInputs } from "../notificationUtils";
 import type { TabNavigation } from "../NotificationManager";
 
 const TIMEZONES = ["Asia/Kolkata", "UTC", "Asia/Dubai", "Asia/Singapore", "Europe/London", "America/New_York"];
@@ -37,6 +38,13 @@ interface FormState {
   send_date: string; send_time: string; timezone: string;
   recurrence_type: RecurrenceType; end_date: string; max_occurrences: string;
   expiry_date: string; expiry_time: string;
+}
+
+/** The expiry problem for these form values (null = none or valid), checked
+ *  against the real send time: now for Send immediately or no date yet. */
+function formExpiryProblem(form: FormState, now = new Date()) {
+  const start = form.delivery_mode !== "now" && form.send_date ? zonedInputsToUtc(form.send_date, form.send_time, form.timezone) ?? now : now;
+  return expiryProblem({ date: form.expiry_date, time: form.expiry_time }, form.timezone, start, now);
 }
 
 const EMPTY: FormState = {
@@ -121,6 +129,21 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   const [busy, setBusy] = useState<string | null>(null);
   const [saveAsTemplate, setSaveAsTemplate] = useState(false);
   const sending = useRef(false);
+  // Send test: ONE allow-listed test employee's chosen device, confirmed first.
+  // The server refuses anything else (no audience, no retry, status unchanged).
+  const [testUsers, setTestUsers] = useState<TestDeviceUser[] | null>(null);
+  const [testTarget, setTestTarget] = useState<TestTarget>(null);
+  const [testDevicesError, setTestDevicesError] = useState("");
+  const [confirmTest, setConfirmTest] = useState(false);
+  const [testResults, setTestResults] = useState<TestResult[] | null>(null);
+  useEffect(() => {
+    if (!meta.testUsers.length) { setTestUsers([]); return undefined; }
+    let active = true;
+    notificationApi.testDevices()
+      .then((users) => { if (!active) return; setTestUsers(users); setTestTarget(defaultTestTarget(users)); setTestDevicesError(""); })
+      .catch((error) => { if (active) { setTestUsers([]); setTestDevicesError(apiErrorMessage(error)); } });
+    return () => { active = false; };
+  }, [meta.testUsers.length]);
   const [companies, setCompanies] = useState<{ company_id: number; company_name: string; active_employees: number }[]>([]);
   const [employeeSearch, setEmployeeSearch] = useState("");
   const [employeeResults, setEmployeeResults] = useState<{ user_id: number; name: string; company_id: number; company_name: string | null }[]>([]);
@@ -197,8 +220,18 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
       title_hi: template.title_hi || "", body_hi: template.body_hi || "",
       title_mr: template.title_mr || "", body_mr: template.body_mr || "",
       approved_languages: template.approved_languages,
+      ...staleDestinationCleared(current, template.module_option),
     }));
   };
+
+  // A destination the new module cannot open is cleared (it would be refused);
+  // a product catalog is kept and flagged, never silently converted.
+  const staleDestinationCleared = (current: FormState, moduleValue: string): Partial<FormState> => {
+    if (current.content_type === "catalog" || !current.destination_type) return {};
+    const backendModule = meta.modules.find((option) => option.value === moduleValue)?.module || "common";
+    return destinationAllowedFor(current.destination_type, backendModule, meta.destinations) ? {} : { destination_type: "", destination_id: "" };
+  };
+  const changeModule = (moduleValue: string) => setForm((current) => ({ ...current, module: moduleValue, ...staleDestinationCleared(current, moduleValue) }));
 
   useEffect(() => {
     if (!templateId || campaignId || !templates.length) return;
@@ -295,6 +328,20 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
 
   const save = async (overrides: Partial<FormState> = {}): Promise<Campaign | null> => {
     if (!requireMessage() || !requireAnnouncementType()) return null;
+    const conflicts = contentProblems({ ...form, ...overrides }, meta);
+    const conflict = conflicts.module || conflicts.category || conflicts.destination;
+    if (conflict) {
+      toast.error(conflict);
+      return null;
+    }
+    // Never store an expiry that is past or too close: the campaign would be
+    // expired at once and refuse edits, tests and sends (409 CAMPAIGN_EXPIRED).
+    const issue = formExpiryProblem({ ...form, ...overrides });
+    if (issue) {
+      toast.error(EXPIRY_PROBLEM_TEXT[issue]);
+      document.getElementById("campaign-expiry-date")?.focus();
+      return null;
+    }
     setBusy("save");
     try {
       const input = toInput({ ...form, ...overrides });
@@ -327,6 +374,38 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   };
 
   const saveDraft = async () => { if (await save()) toast.success("Draft saved. Nothing has been sent."); };
+
+  const sendTest = async () => {
+    if (!testTarget) { toast.error("Choose the test device first."); return; }
+    if (sending.current) return;
+    sending.current = true;
+    try {
+      // A campaign that left draft is tested as stored: saving would take it off
+      // its schedule, and a test must never change the campaign.
+      const saved = campaign && campaign.status !== "draft" ? campaign : await save();
+      if (!saved) return;
+      setBusy("test");
+      const results = await notificationApi.testCampaign(saved.campaign_id, {
+        user_id: testTarget.userId,
+        device_id: testTarget.deviceId,
+        ...(previewLang === "en" ? {} : { language: previewLang }),
+      });
+      setTestResults(results);
+      if (results.some((result) => result.firebase_accepted > 0)) toast.success("Test accepted by Firebase. Check the test phone.");
+    } catch (error) {
+      toast.error(apiErrorMessage(error));
+      const code = (error as { response?: { data?: { code?: string } } })?.response?.data?.code;
+      if (code === "CAMPAIGN_EXPIRED" && campaign) {
+        notificationApi.campaign(campaign.campaign_id).then((fresh) => { setCampaign(fresh); setForm(fromCampaign(meta, fresh)); }).catch(() => undefined);
+      }
+    } finally {
+      sending.current = false;
+      setConfirmTest(false);
+      setBusy(null);
+    }
+  };
+  const testUser = testTarget ? testUsers?.find((user) => user.user_id === testTarget.userId) : undefined;
+  const testDevice = testTarget ? testUser?.devices.find((device) => device.device_id === testTarget.deviceId) : undefined;
 
   // Send Now / Schedule: save, then one confirmation (not an approval).
   const startSend = async (mode: "now" | "schedule") => {
@@ -366,10 +445,32 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   if (loading) return <Spinner />;
   const realAudience = form.audience_type !== "test" && audience?.allowed;
   const audienceBlocked = !realAudience ? null
-    : audience.eligible === 0 ? (form.category === "announcement" ? "This audience has no active employees." : `Every employee in this audience has turned ${form.category} notifications off in the app, so nothing can be sent.`)
+    : audience.eligible === 0 ? zeroEligibleReason(audience, form.category)
       : audience.reachable === 0 ? "No eligible employee has a device registered on the current app build, so nothing can be sent."
-        : null;
+        // The worker skips anyone already at today's limit (daily_cap_reached).
+        : audience.reachableAfterCap === 0 && Number(audience.cappedToday || 0) > 0
+          ? `All ${audience.cappedToday} eligible employees have already received today's limit of ${audience.dailyCap ?? 2} ${form.category} notifications, so Send now would reach nobody. Schedule it for tomorrow or later.`
+          : null;
+  // Only the daily limit stands in the way: it resets at midnight in the
+  // employee time zone, so a schedule on a later day is not blocked by it.
+  const capOnlyBlock = Boolean(audienceBlocked) && audience?.eligible !== 0 && audience?.reachable !== 0;
+  const scheduleUtc = form.send_date ? zonedInputsToUtc(form.send_date, form.send_time, form.timezone) : null;
+  const scheduleAfterToday = Boolean(scheduleUtc)
+    && toZonedInputs(scheduleUtc!.toISOString(), "Asia/Kolkata").date > toZonedInputs(new Date().toISOString(), "Asia/Kolkata").date;
+  const scheduleBlocked = capOnlyBlock && scheduleAfterToday ? null : audienceBlocked;
   const sendNowBlocked = sendNowBlockedReason(meta) ?? audienceBlocked;
+  const expiryIssue = formExpiryProblem(form);
+  const problems = contentProblems(form, meta);
+  // Every reason Send now is off, first one wins, so a disabled button always
+  // says why. The server re-checks everything when it is pressed.
+  const sendNowReason: string | null = !tablesReady ? "Campaign tables are not installed on this server."
+    : expired ? "This campaign has expired."
+      : !editable ? "This campaign can no longer be edited or sent."
+        : form.audience_type === "test" ? "Choose a live audience (use Send test for one device)."
+          : sendNowBlocked
+            ?? (!audience ? "Checking the audience…" : !audience.allowed ? (audience.reason || "Choose who should receive it.") : null)
+            ?? (problems.module || problems.category || problems.destination || null)
+            ?? (expiryIssue ? EXPIRY_PROBLEM_TEXT[expiryIssue] : null);
   const workerRunning = Boolean(meta.scheduler?.running);
 
   const titleField = `title_${lang}` as const;
@@ -387,6 +488,22 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
   // A catalog campaign opens its single product, or a collection of them.
   const catalogCount = form.catalog_product_ids.length;
   const previewDestination = meta.destinations.find((item) => item.key === (form.content_type === "catalog" ? (catalogCount === 1 ? "product" : "product_collection") : form.destination_type)) || null;
+  // What the phone will show and open, for the sender to check before sending
+  // (a custom image may legitimately differ from the destination's own).
+  const previewImageAsset = previewMediaId ? assets[previewMediaId] : undefined;
+  const opensText = previewDestination
+    ? `${previewDestination.label}${form.content_type === "catalog" ? (catalogCount > 1 ? ` (${catalogCount} products)` : "") : destinationName ? `: ${destinationName}` : ""}`
+    : "The notification inbox";
+  const sendSummary = (
+    <>
+      <div className="sm:col-span-2"><dt className="text-xs font-bold text-gray-500">Tap opens</dt><dd data-testid="summary-destination">{opensText}</dd></div>
+      <div className="sm:col-span-2"><dt className="text-xs font-bold text-gray-500">Image</dt><dd data-testid="summary-image">
+        {form.content_type === "standard" ? "None (text only)" : previewImage
+          ? <span className="flex items-center gap-2"><img src={previewImage} alt="" className="h-10 w-20 rounded border border-gray-100 object-cover" /><span className="text-xs text-gray-600">{previewImageAsset?.label || `Image #${previewMediaId}`}. Re-checked before sending; if it cannot be fetched, the text is sent alone.</span></span>
+          : "Selected; checked again before sending"}
+      </dd></div>
+    </>
+  );
   const previewNotes = campaignPreviewNotes({
     title: shown?.title || form.title_en, message: shown?.message || form.body_en,
     contentType: form.content_type, hasImage: Boolean(previewImage), category: form.category,
@@ -442,17 +559,22 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
           <div className="grid gap-3 p-5 sm:grid-cols-2">
             <label className="sm:col-span-2"><span className={labelCls}>Campaign name *</span><input className={inputCls} disabled={!editable} maxLength={150} value={form.name} onChange={(event) => set("name", event.target.value)} /></label>
             <label><span className={labelCls}>Module *</span>
-              <select className={inputCls} disabled={!editable} value={form.module} onChange={(event) => set("module", event.target.value)}>
+              <select className={inputCls} disabled={!editable} value={form.module} onChange={(event) => changeModule(event.target.value)}
+                aria-invalid={problems.module ? true : undefined} aria-describedby={problems.module ? "campaign-module-error" : undefined}>
                 {meta.modules.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
               </select>
-              <span className="mt-1 block text-[11px] text-gray-400">Module is the notification category. It does not choose who receives it.</span>
+              {problems.module
+                ? <span id="campaign-module-error" role="alert" className="mt-1 block text-xs font-semibold text-red-600">{problems.module}</span>
+                : <span className="mt-1 block text-[11px] text-gray-400">Module is the notification category. It does not choose who receives it.</span>}
             </label>
             <label><span className={labelCls}>Category *</span>
-              <select className={inputCls} disabled={!editable || form.source === "template"} value={form.category} onChange={(event) => changeCategory(event.target.value as Category)}>
+              <select className={inputCls} disabled={!editable || form.source === "template"} value={form.category} onChange={(event) => changeCategory(event.target.value as Category)}
+                aria-invalid={problems.category ? true : undefined} aria-describedby={problems.category ? "campaign-category-error" : undefined}>
                 <option value="marketing">Marketing (employees can opt out)</option>
                 <option value="engagement">Engagement (employees can opt out)</option>
                 <option value="announcement">Announcement (company information, no offers)</option>
               </select>
+              {problems.category && <span id="campaign-category-error" role="alert" className="mt-1 block text-xs font-semibold text-red-600">{problems.category}</span>}
             </label>
             {form.category === "announcement" && (
               <label><span className={labelCls}>Announcement type *</span>
@@ -478,6 +600,9 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
           meta={meta}
           editable={editable}
           module={form.module}
+          contentError={problems.module || problems.category}
+          destinationError={problems.destination}
+          onUseEcommerceModule={problems.module ? () => changeModule("ecommerce") : undefined}
           value={mediaValue}
           onChange={(patch) => setForm((current) => ({ ...current, ...patch }))}
           assets={assets}
@@ -636,10 +761,16 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
                   <p><span className="text-2xl font-black text-gray-900">{audience.eligible?.toLocaleString()}</span> eligible of {audience.total?.toLocaleString()} active employees</p>
                   <p className="text-xs text-gray-500">
                     {audience.withDevice} with a registered device · EN {audience.languages?.en} · HI {audience.languages?.hi} · MR {audience.languages?.mr}
-                    {form.category !== "announcement" && ` · ${audience.noPreferenceRecord} with no saved choice (included)`}
+                    {form.category !== "announcement" && ` · ${audience.noPreferenceRecord} with no saved choice (${audience.missingPreferences === "blocked" ? "excluded" : "included"})`}
                     {form.category !== "announcement" && audience.optedOut ? ` · ${audience.optedOut} opted out (not sent)` : ""}
                     {audience.reachable !== undefined && ` · ${audience.reachable} eligible and reachable on the current app build`}
                   </p>
+                  {audience.reachable !== undefined && (
+                    <p className="mt-1 text-xs text-gray-700" data-testid="audience-breakdown">
+                      {`Selected ${audience.total ?? 0} · Eligible ${audience.eligible ?? 0} · Excluded by preference ${Math.max(0, (audience.total ?? 0) - (audience.eligible ?? 0))} · With a current device ${audience.reachable} · Without a reachable device ${audience.unreachable ?? 0}${audience.otherProjectOnly ? ` (${audience.otherProjectOnly} on an old app build)` : ""} · Expected device sends ${audience.expectedDeviceAttempts ?? 0}${audience.cappedToday ? ` · Already at today's limit of ${audience.dailyCap ?? 2}: ${audience.cappedToday} (skipped until tomorrow) · Reachable today ${audience.reachableAfterCap ?? 0}` : ""}`}
+                    </p>
+                  )}
+                  <p className="text-[11px] text-gray-400">Counts are recalculated on the server before sending. A send counts as accepted by Firebase, not as delivered to the phone.</p>
                 </div>
               )}
             </div>
@@ -678,13 +809,23 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
                 <label><span className={labelCls}>Max occurrences</span><input type="number" min={1} max={365} className={inputCls} disabled={!editable} value={form.max_occurrences} onChange={(event) => set("max_occurrences", event.target.value)} /></label>
               </div>
             )}
-            <div className="grid gap-3 sm:grid-cols-3">
-              <label><span className={labelCls}>Expires on (optional)</span><input type="date" className={inputCls} disabled={!editable} value={form.expiry_date} onChange={(event) => set("expiry_date", event.target.value)} /></label>
-              <label><span className={labelCls}>Expiry time</span><input type="time" className={inputCls} disabled={!editable || !form.expiry_date} value={form.expiry_time} onChange={(event) => set("expiry_time", event.target.value)} /></label>
+            <div className="grid items-end gap-3 sm:grid-cols-3">
+              <label><span className={labelCls}>Expires on (optional, {form.timezone})</span>
+                {/* Clearing the date clears the time too, so no stale time is reused later. */}
+                <input id="campaign-expiry-date" type="date" className={inputCls} disabled={!editable} value={form.expiry_date}
+                  aria-invalid={expiryIssue ? true : undefined} aria-describedby={expiryIssue ? "campaign-expiry-error" : undefined}
+                  onChange={(event) => setForm((current) => ({ ...current, expiry_date: event.target.value, expiry_time: event.target.value ? current.expiry_time : "" }))} /></label>
+              <label><span className={labelCls}>Expiry time</span>
+                <input type="time" className={inputCls} disabled={!editable || !form.expiry_date} value={form.expiry_time} placeholder="23:59"
+                  aria-invalid={expiryIssue ? true : undefined} aria-describedby={expiryIssue ? "campaign-expiry-error" : undefined}
+                  onChange={(event) => set("expiry_time", event.target.value)} /></label>
+              {(form.expiry_date || form.expiry_time) && editable && (
+                <button type="button" className={secondaryBtn} onClick={() => setForm((current) => ({ ...current, expiry_date: "", expiry_time: "" }))}><FiX /> No expiry</button>
+              )}
             </div>
-            {expiryTooSoon({ date: form.expiry_date, time: form.expiry_time }, form.timezone, form.delivery_mode !== "now" && form.send_date ? zonedInputsToUtc(form.send_date, form.send_time, form.timezone) ?? new Date() : new Date()) && (
-              <p role="alert" className="text-xs font-semibold text-red-600">This expiry is less than 10 minutes after the send time, so the campaign would expire before it is sent. Clear the expiry or choose a later time.</p>
-            )}
+            {expiryIssue
+              ? <p id="campaign-expiry-error" role="alert" className="text-xs font-semibold text-red-600">{EXPIRY_PROBLEM_TEXT[expiryIssue]}</p>
+              : form.expiry_date && !form.expiry_time && <p className="text-xs text-gray-500">No time chosen: it expires at 23:59 ({form.timezone}).</p>}
             <p className="text-xs text-gray-500">Times are entered in the selected timezone and stored in UTC. The server worker sends the campaign; your browser does not need to stay open.</p>
           </div>
         </Card>
@@ -714,13 +855,20 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
             <label className="flex items-center gap-2 text-sm text-gray-700">
               <input type="checkbox" disabled={!editable} checked={saveAsTemplate} onChange={(event) => setSaveAsTemplate(event.target.checked)} /> Also save as a reusable template
             </label>
+            {meta.testUsers.length > 0 && <TestDevicePicker users={testUsers} value={testTarget} onChange={setTestTarget} disabled={busy !== null} error={testDevicesError} />}
+            {campaign && campaign.status !== "draft" && !expired && <p className="text-[11px] text-gray-500">Send test uses the saved campaign and does not change its status.</p>}
             <div className="grid gap-2">
+              <button type="button" className={secondaryBtn} disabled={!tablesReady || busy !== null || !meta.firebase.enabled || !meta.testUsers.length || !testTarget || expired || (campaign !== null && (!campaign.can_manage || ["cancelled", "expired"].includes(campaign.status)))}
+                onClick={() => setConfirmTest(true)}
+                title={expired ? "This campaign has expired" : !meta.firebase.enabled ? firebaseUnavailableText(meta.firebase) : !meta.testUsers.length ? "No test users are configured" : !testTarget ? "Choose the test device" : "Sends one test to the chosen device only"}>
+                <FiZap /> {busy === "test" ? "Sending test…" : `Send test${previewLang !== "en" ? ` (${LANGUAGE_LABELS[previewLang]})` : ""}`}
+              </button>
               <button type="button" className={secondaryBtn} disabled={!tablesReady || !editable || busy !== null} onClick={saveDraft}><FiSave /> {busy === "save" ? "Saving…" : "Save draft"}</button>
               {meta.permissions.send && (
                 <>
-                  <button type="button" className={primaryBtn} disabled={!tablesReady || !editable || busy !== null || form.audience_type === "test" || !audience?.allowed || sendNowBlocked !== null}
+                  <button type="button" className={primaryBtn} disabled={busy !== null || sendNowReason !== null}
                     onClick={() => startSend("now")}
-                    title={sendNowBlocked ?? (form.audience_type === "test" ? "Choose a live audience" : undefined)}>
+                    title={sendNowReason ?? undefined} aria-describedby={sendNowReason ? "send-now-reason" : undefined}>
                     <FiSend /> Send now
                   </button>
                   <button type="button" className={secondaryBtn} disabled={!tablesReady || !editable || busy !== null || form.audience_type === "test" || !audience?.allowed || form.delivery_mode === "now"}
@@ -732,8 +880,8 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
               )}
             </div>
             {!meta.firebase.enabled && !meta.permissions.send && <p role="status" className="text-xs font-semibold text-amber-700">{firebaseUnavailableText(meta.firebase)}</p>}
-            {sendNowBlocked && meta.permissions.send && (
-              <p role="status" className="text-xs font-semibold text-amber-700">{sendNowBlocked}</p>
+            {sendNowReason && meta.permissions.send && (
+              <p id="send-now-reason" role="status" className="text-xs font-semibold text-amber-700">Send now is off: {sendNowReason}</p>
             )}
             {campaign && <button type="button" className="w-full text-center text-xs font-bold text-[#852BAF] hover:underline" onClick={() => nav.go("compose")}>Start a new notification</button>}
           </div>
@@ -750,10 +898,10 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
               <div><dt className="text-xs font-bold text-gray-500">Recipients</dt><dd><span className="text-lg font-black">{audience?.eligible ?? "—"}</span> eligible of {audience?.total ?? "—"} active employees</dd></div>
               <div><dt className="text-xs font-bold text-gray-500">Delivery</dt><dd>{confirmSend.mode === "now" ? "Immediately" : `${form.send_date} ${form.send_time} (${form.timezone})${form.delivery_mode === "recurring" ? `, repeats ${form.recurrence_type}` : ""}`}</dd></div>
               <div><dt className="text-xs font-bold text-gray-500">Languages</dt><dd>English{confirmSend.campaign.approved_languages.map((code) => `, ${LANGUAGE_LABELS[code]}`).join("")}{confirmSend.campaign.approved_languages.length < 2 ? " (others receive English)" : ""}</dd></div>
-              <div><dt className="text-xs font-bold text-gray-500">Image</dt><dd>{confirmSend.campaign.content_type === "standard" ? "None (text only)" : previewImage ? "Yes" : "Selected; checked again before sending"}</dd></div>
+              {sendSummary}
             </dl>
             {!workerRunning && <Notice tone="red">Campaign worker unavailable. {meta.scheduler?.reason || "It is not running on this server."} This saves the schedule, but nothing is sent until a worker runs, and it is never sent if it expires first.</Notice>}
-            {confirmSend.mode === "schedule" && audienceBlocked && <Notice>{audienceBlocked} Unless that changes before the send time, this schedule reaches nobody.</Notice>}
+            {confirmSend.mode === "schedule" && scheduleBlocked && <Notice>{scheduleBlocked} Unless that changes before the send time, this schedule reaches nobody.</Notice>}
             {form.category !== "announcement" && <Notice tone="blue">Employees who turned {form.category} notifications off in the app do not receive it; quiet hours and daily limits are applied.</Notice>}
             {audience?.total && audience.total > meta.limits.largeSendThreshold ? <Notice>This is a large send ({audience.total} employees). Confirming sends it to this exact audience.</Notice> : null}
             <p className="text-xs text-gray-500">This confirms your own send; no admin approval is involved. Your name is recorded in the campaign audit log.</p>
@@ -767,7 +915,53 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
         </Modal>
       )}
 
+      {confirmTest && testTarget && (
+        <Modal title="Send one test push?" onClose={() => (busy ? undefined : setConfirmTest(false))}>
+          <div className="space-y-4" data-testid="test-confirm">
+            <dl className="grid gap-3 text-sm sm:grid-cols-2">
+              <div><dt className="text-xs font-bold text-gray-500">Test employee</dt><dd>{testUser?.name ?? "—"} (#{testTarget.userId})</dd></div>
+              <div><dt className="text-xs font-bold text-gray-500">Device</dt><dd>#{testTarget.deviceId} · {testDevice?.platform ?? "—"} · {testDevice?.token ?? ""}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs font-bold text-gray-500">Title ({LANGUAGE_LABELS[previewLang]})</dt><dd className="font-semibold text-gray-900">{shown?.title || form.title_en}</dd></div>
+              <div className="sm:col-span-2"><dt className="text-xs font-bold text-gray-500">Message</dt><dd>{shown?.message || form.body_en}</dd></div>
+              {sendSummary}
+              <div><dt className="text-xs font-bold text-gray-500">Target count</dt><dd><span className="text-lg font-black">1</span> device</dd></div>
+              <div><dt className="text-xs font-bold text-gray-500">Delivery</dt><dd>Real push now, sent once (never retried)</dd></div>
+            </dl>
+            <Notice tone="blue">Only this device receives it. The campaign audience is not used and the campaign status does not change.</Notice>
+            <div className="flex justify-end gap-2">
+              <button type="button" className={secondaryBtn} disabled={busy !== null} onClick={() => setConfirmTest(false)}>Back</button>
+              <button type="button" className={primaryBtn} disabled={busy !== null} onClick={sendTest}>{busy === "test" ? "Sending…" : "Send 1 test"}</button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
+      {testResults && (
+        <Modal title="Test send results" onClose={() => setTestResults(null)}>
+          <div className="space-y-3">
+            <Notice tone="blue">“Accepted by Firebase” means FCM took the message. Check the test phone to confirm it was shown.</Notice>
+            {testResults.map((result) => (
+              <div key={result.user_id} className="flex items-start justify-between gap-3 rounded-xl border border-gray-100 p-3">
+                <div>
+                  <p className="font-bold text-gray-900">{result.name}</p>
+                  <p className="text-xs text-gray-500">{LANGUAGE_LABELS[result.language as Language] || result.language} · inbox {result.inbox_saved ? "saved" : "not saved"}</p>
+                  {result.skipped_reason && <p className="text-xs text-amber-700">{SKIP_REASON_LABELS[result.skipped_reason] || result.skipped_reason.replace(/_/g, " ")}</p>}
+                  <p className="text-xs text-gray-500">
+                    {result.image_sent ? "Sent with image" : result.image_fallback ? "Image unavailable: sent as text only" : "Text only"}
+                    {result.destination ? ` · opens ${result.destination}` : ""}
+                    {result.destination_blocked ? " · destination unavailable (real sends would skip)" : ""}
+                  </p>
+                  {result.device && <p className="text-xs text-gray-500">Device #{result.device.id} · {result.device.platform} · {result.device.token}</p>}
+                  {result.errors.length > 0 && <p className="text-xs text-red-600">{result.errors.join(", ")} (not retried)</p>}
+                </div>
+                {result.firebase_accepted > 0
+                  ? <Tag tone="green"><FiCheckCircle /> Accepted by Firebase</Tag>
+                  : <Tag tone={result.devices_attempted ? "red" : "amber"}>{result.devices_attempted ? "Not accepted" : "No device"}</Tag>}
+              </div>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

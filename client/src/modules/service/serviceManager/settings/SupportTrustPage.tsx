@@ -7,8 +7,8 @@ import { supportTrust, type SupportContact, type SupportList, type TrustClaim } 
 type Scope = 'default' | 'category' | 'service';
 interface SupportForm { scope: Scope; scope_id: string; heading: string; message: string; call_number: string; whatsapp_number: string; email: string; working_hours: string; is_active: boolean; reason: string; }
 interface ClaimForm { id: number | null; scope: Scope; scope_id: string; label: string; value: string; evidence: string; expires_at: string; sort_order: string; reason: string; }
-const blankSupport: SupportForm = { scope: 'default', scope_id: '', heading: 'Need help with this service?', message: '', call_number: '', whatsapp_number: '', email: '', working_hours: '', is_active: true, reason: '' };
-const blankClaim: ClaimForm = { id: null, scope: 'default', scope_id: '', label: '', value: '', evidence: '', expires_at: '', sort_order: '0', reason: '' };
+const blankSupport: SupportForm = { scope: 'default', scope_id: '', heading: 'Need help with this service?', message: '', call_number: '', whatsapp_number: '', email: '', working_hours: '', is_active: true, reason: 'Updated from Service dashboard' };
+const blankClaim: ClaimForm = { id: null, scope: 'default', scope_id: '', label: '', value: '', evidence: '', expires_at: '', sort_order: '0', reason: 'Updated from Service dashboard' };
 
 function ScopePicker({ scope, scopeId, onChange, categories, services }: { scope: Scope; scopeId: string; onChange: (scope: Scope, scopeId: string) => void; categories: CatalogueRow[]; services: CatalogueRow[] }) {
   const options = scope === 'category' ? categories : scope === 'service' ? services : [];
@@ -28,8 +28,8 @@ export default function SupportTrustPage() {
   useEffect(() => { void load(); void catalogueOptions('categories', { scope: 'in_house' }).then(setCategories).catch(() => {}); void catalogueOptions('services', { scope: 'in_house' }).then(setServices).catch(() => {}); }, [load]);
 
   const act = async (work: () => Promise<unknown>, message: string) => { setBusy(true); setFormError(''); try { await work(); setNotice(message); setSupportForm(null); setClaimForm(null); await load(); } catch (err) { setFormError(workspaceError(err)); } finally { setBusy(false); } };
-  const editSupport = (row: SupportContact) => setSupportForm({ scope: row.scope, scope_id: row.scope_id ? String(row.scope_id) : '', heading: row.heading, message: row.message || '', call_number: row.call_number || '', whatsapp_number: row.whatsapp_number || '', email: row.email || '', working_hours: row.working_hours || '', is_active: Boolean(Number(row.is_active)), reason: '' });
-  const editClaim = (row: TrustClaim) => setClaimForm({ id: row.id, scope: row.scope, scope_id: row.scope_id ? String(row.scope_id) : '', label: row.label, value: row.value, evidence: row.evidence, expires_at: row.expires_at ? String(row.expires_at).slice(0, 10) : '', sort_order: String(row.sort_order ?? 0), reason: '' });
+  const editSupport = (row: SupportContact) => setSupportForm({ scope: row.scope, scope_id: row.scope_id ? String(row.scope_id) : '', heading: row.heading, message: row.message || '', call_number: row.call_number || '', whatsapp_number: row.whatsapp_number || '', email: row.email || '', working_hours: row.working_hours || '', is_active: Boolean(Number(row.is_active)), reason: 'Updated from Service dashboard' });
+  const editClaim = (row: TrustClaim) => setClaimForm({ id: row.id, scope: row.scope, scope_id: row.scope_id ? String(row.scope_id) : '', label: row.label, value: row.value, evidence: row.evidence, expires_at: row.expires_at ? String(row.expires_at).slice(0, 10) : '', sort_order: String(row.sort_order ?? 0), reason: 'Updated from Service dashboard' });
   const ask = (text: string) => window.prompt(text)?.trim() || '';
 
   if (error) return <div className="sm-workspace"><ErrorState message={error} retry={() => void load()} /></div>;
@@ -57,7 +57,6 @@ export default function SupportTrustPage() {
         <label>E-mail<input type="email" value={supportForm.email} onChange={event => setSupportForm({ ...supportForm, email: event.target.value })} /></label>
         <label>Working hours (e.g. Mon–Sat, 10 AM – 7 PM)<input maxLength={150} value={supportForm.working_hours} onChange={event => setSupportForm({ ...supportForm, working_hours: event.target.value })} /></label>
         <label className="sm-checkbox"><input type="checkbox" checked={supportForm.is_active} onChange={event => setSupportForm({ ...supportForm, is_active: event.target.checked })} />Active</label>
-        <label>Change reason<textarea rows={2} maxLength={500} value={supportForm.reason} onChange={event => setSupportForm({ ...supportForm, reason: event.target.value })} /></label>
         {formError && <p className="sm-error" role="alert">{formError}</p>}
         <div className="sm-actions"><button className="sm-btn" onClick={() => setSupportForm(null)}>Cancel</button><button className="sm-btn sm-primary" disabled={busy} onClick={() => void act(() => supportTrust.saveSupport({ ...supportForm, scope_id: supportForm.scope_id || null }), 'Saved as draft. It needs approval before customers see it.')}>Save draft</button></div>
       </div>}
@@ -80,7 +79,6 @@ export default function SupportTrustPage() {
         <label>Evidence<textarea rows={2} maxLength={500} value={claimForm.evidence} onChange={event => setClaimForm({ ...claimForm, evidence: event.target.value })} /></label>
         <label>Expires on (optional)<input type="date" value={claimForm.expires_at} onChange={event => setClaimForm({ ...claimForm, expires_at: event.target.value })} /></label>
         <label>Order<input type="number" value={claimForm.sort_order} onChange={event => setClaimForm({ ...claimForm, sort_order: event.target.value })} /></label>
-        <label>Change reason<textarea rows={2} maxLength={500} value={claimForm.reason} onChange={event => setClaimForm({ ...claimForm, reason: event.target.value })} /></label>
         {formError && <p className="sm-error" role="alert">{formError}</p>}
         <div className="sm-actions"><button className="sm-btn" onClick={() => setClaimForm(null)}>Cancel</button><button className="sm-btn sm-primary" disabled={busy} onClick={() => void act(() => supportTrust.saveClaim(claimForm.id, { ...claimForm, scope_id: claimForm.scope_id || null, expires_at: claimForm.expires_at || null, sort_order: Number(claimForm.sort_order) || 0 }), 'Saved as draft. It needs approval before customers see it.')}>Save draft</button></div>
       </div>}

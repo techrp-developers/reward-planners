@@ -1,0 +1,17 @@
+--- a/ios/RewardsPlanners/AppDelegate.swift
++++ b/ios/RewardsPlanners/AppDelegate.swift
+@@
+ import UIKit
+ import React
+ import React_RCTAppDelegate
+ import ReactAppDependencyProvider
++import FirebaseCore
+@@
+   func application(
+     _ application: UIApplication,
+     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+   ) -> Bool {
++    // Must run before React Native starts so @react-native-firebase/messaging can register.
++    FirebaseApp.configure()
++
+     let delegate = ReactNativeDelegate()

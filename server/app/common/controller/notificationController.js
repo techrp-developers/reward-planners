@@ -1,6 +1,8 @@
 const NotificationModel = require("../models/notificationModel");
 const NotificationTemplateModel = require("../models/notificationTemplateModel");
 const { normalizePreferenceUpdate } = require("../utils/notificationTemplate");
+const { defaultQuietHours, missingPreferencesMode } = require("../utils/notificationConsentConfig");
+const { INBOX_CATEGORIES } = require("../utils/notificationInboxCategory");
 const { normalizeNotificationDestination } = require("../utils/notificationDestinations");
 
 function requireUserId(req, res) {
@@ -10,6 +12,11 @@ function requireUserId(req, res) {
     return null;
   }
   return userId;
+}
+
+function consentState(prefs, field) {
+  if (prefs.missing) return "not_configured";
+  return Number(prefs[field]) === 1 ? "on" : "off";
 }
 
 class NotificationController {
@@ -27,15 +34,29 @@ class NotificationController {
       if (!prefs) {
         return res.status(503).json({ success: false, message: "Notification preferences are unavailable" });
       }
+      // The values that actually apply: an unset consent switch is reported as
+      // its unset value (OFF when NOTIFICATION_MISSING_PREFERENCES=blocked), and
+      // without stored quiet hours the server default window, if configured,
+      // is shown, flagged quiet_hours_default.
+      const ownQuietHours = Boolean(prefs.quiet_hours_start && prefs.quiet_hours_end);
+      const fallback = ownQuietHours ? null : defaultQuietHours();
+      const quietStart = ownQuietHours ? prefs.quiet_hours_start : fallback?.start;
+      const quietEnd = ownQuietHours ? prefs.quiet_hours_end : fallback?.end;
       return res.json({
         success: true,
         data: {
           language: prefs.language || "en",
           marketing_enabled: Number(prefs.marketing_enabled) === 1,
           engagement_enabled: Number(prefs.engagement_enabled) === 1,
-          quiet_hours_start: prefs.quiet_hours_start ? String(prefs.quiet_hours_start).slice(0, 5) : null,
-          quiet_hours_end: prefs.quiet_hours_end ? String(prefs.quiet_hours_end).slice(0, 5) : null,
+          quiet_hours_start: quietStart ? String(quietStart).slice(0, 5) : null,
+          quiet_hours_end: quietEnd ? String(quietEnd).slice(0, 5) : null,
+          quiet_hours_default: Boolean(fallback),
           stored: !prefs.missing,
+          // on | off | not_configured. not_configured = no saved choice; the
+          // boolean above is what currently applies to it (missing_preferences).
+          marketing_state: consentState(prefs, "marketing_enabled"),
+          engagement_state: consentState(prefs, "engagement_enabled"),
+          missing_preferences: missingPreferencesMode(),
         },
       });
     } catch (error) {
@@ -52,7 +73,14 @@ class NotificationController {
       const { update, errors } = normalizePreferenceUpdate(req.body || {});
       if (errors.length) return res.status(400).json({ success: false, message: errors[0], errors });
 
-      await NotificationTemplateModel.savePreferences(userId, update);
+      // Version of the consent wording the app showed next to the switch
+      // (stored in the consent audit). Optional; older builds do not send it.
+      const disclosure = req.body?.consent_disclosure_version;
+      if (disclosure !== undefined && disclosure !== null && !/^[A-Za-z0-9._-]{1,30}$/.test(String(disclosure))) {
+        return res.status(400).json({ success: false, message: "consent_disclosure_version is invalid" });
+      }
+
+      await NotificationTemplateModel.savePreferences(userId, update, { disclosureVersion: disclosure ?? null });
       return this.getPreferences(req, res);
     } catch (error) {
       if (error.code === "ER_NO_SUCH_TABLE") {
@@ -111,8 +139,14 @@ class NotificationController {
         return res.status(400).json({ success: false, message: "limit must be a positive whole number" });
       }
 
+      // Optional Notification Center tab: ?category=offers|orders|rewards|activity.
+      const category = req.query.category === undefined || req.query.category === "all" ? null : String(req.query.category);
+      if (category && !INBOX_CATEGORIES.includes(category)) {
+        return res.status(400).json({ success: false, message: `category must be one of all, ${INBOX_CATEGORIES.join(", ")}` });
+      }
+
       const notifications =
-        await NotificationModel.getByUser(userId, req.query.limit, beforeId);
+        await NotificationModel.getByUser(userId, req.query.limit, beforeId, category);
 
       // destination: what tapping the row opens, in the same shape for new
       // and legacy rows, so the app never guesses from action_url itself.
@@ -222,10 +256,16 @@ class NotificationController {
 
       const count =
         await NotificationModel.getUnreadCount(userId);
+      // Per-tab unread counts only when asked (Notification Center), so the
+      // dashboard bell stays a single COUNT.
+      const byCategory = req.query.by_category === "1"
+        ? await NotificationModel.getUnreadCountByCategory(userId)
+        : undefined;
 
       return res.json({
         success: true,
         count,
+        ...(byCategory ? { by_category: byCategory } : {}),
       });
     } catch (error) {
       console.error("Notification Badge Error:", error);

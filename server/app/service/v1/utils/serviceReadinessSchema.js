@@ -34,6 +34,34 @@ async function walletCapability(conn) {
   }
 }
 
+async function rewardRuleCapability(conn, role) {
+  const { assertServiceWalletSchemaReady } = require('../../../../services/rewards/serviceLedger');
+  const roleAllowed = ['service_manager', 'admin'].includes(String(role || '').toLowerCase());
+  const policyApproved = process.env.SERVICE_REWARD_RULE_CONFIGURATION_ENABLED === 'true';
+  let schemaCompatible = true;
+  let schemaReason = null;
+  try {
+    await assertServiceWalletSchemaReady(conn);
+  } catch (error) {
+    if (!['SERVICE_WALLET_SCHEMA_REQUIRED', 'SERVICE_WALLET_INDEX_REQUIRED'].includes(error.code)) throw error;
+    schemaCompatible = false;
+    schemaReason = error.message;
+  }
+  const wallet = await walletCapability(conn);
+  const reason = !roleAllowed ? 'Your account is not authorised to configure In-House reward rules.'
+    : !policyApproved ? 'Reward-rule changes are pending financial-policy approval.'
+      : !schemaCompatible ? schemaReason : null;
+  return {
+    can_configure: roleAllowed && policyApproved && schemaCompatible,
+    reason,
+    policy_approved: policyApproved,
+    schema_compatible: schemaCompatible,
+    wallet_settlement_enabled: wallet.settlement_enabled,
+    operational_rewards_enabled: wallet.earning_enabled && wallet.redemption_enabled,
+    wallet_reason: wallet.unavailable_reason,
+  };
+}
+
 /** Zero-payable settlement needs its own approval switch in addition to wallet settlement. */
 const zeroPayableEnabled = () => process.env.SERVICE_ZERO_PAYABLE_ENABLED === 'true';
 
@@ -55,4 +83,4 @@ async function pricingPresentationReady(conn) {
 }
 function resetPricingPresentationCache() { presentationCached = null; presentationAt = 0; }
 
-module.exports = { readinessSchemaReady, resetReadinessSchemaCache, walletCapability, zeroPayableEnabled, activeDocumentsSql, pricingPresentationReady, resetPricingPresentationCache };
+module.exports = { readinessSchemaReady, resetReadinessSchemaCache, walletCapability, rewardRuleCapability, zeroPayableEnabled, activeDocumentsSql, pricingPresentationReady, resetPricingPresentationCache };

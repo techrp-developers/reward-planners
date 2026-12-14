@@ -22,6 +22,7 @@ async function execute(sql, params = []) {
   if (sql.includes('FROM vendor_addresses')) return [[{ pincode: '560001' }]];
   if (sql.includes('FROM customer_addresses')) return [[{ zipcode: '560002' }]];
   if (sql.includes('SELECT quantity FROM cart_items')) return [[]];
+  if (sql.includes("COLUMN_NAME = 'price_at_add'")) return [[{ ok: 1 }]]; // cart price snapshot installed
   if (sql.includes('FROM campaign_items ci') && sql.includes('remaining_qty')) return [mode === 'flash' ? [{ variant_id: 2, campaign_id: 6, offer_price: 150, remaining_qty: 10 }] : []];
   if (sql.includes('FROM content_effective_product_offers o')) return [mode === 'content' ? [{ variant_id: 2, content_id: 7, offer_price: 150 }] : []];
   if (sql.includes('FROM cart_items') || sql.includes('FROM product_variants')) return [[row()]];
@@ -80,6 +81,8 @@ for (const rewardScope of ['product', 'category', 'subcategory']) {
       await cart.addToCart({ userId: 8, productId: 1, variantId: 2, quantity: 2, campaignId: 6, contentId: 7 });
       const cartWrite = writes.find(write => write.sql?.includes('INSERT INTO cart_items'));
       assert.deepEqual(cartWrite.params.slice(0, 4), [8, 1, 2, 2]);
+      // price-drop baseline: the variant's own sale price, never an offer price
+      assert.equal(cartWrite.params[4], 200);
       assert.equal((await cart.getUserCart(8)).items[0].sale_price, price);
       const summary = await cart.getCartSummary(8, true);
       assert.equal(summary.cartTotal, price * 2);

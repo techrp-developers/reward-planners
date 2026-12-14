@@ -9,7 +9,7 @@ const Sheet = require('../utils/serviceMasterSheet');
 const Map_ = require('../utils/serviceMasterMapping');
 const { resolveConfig, quoteLine, catalogueFields, MODES, FEE_TYPES, rateBp } = require('../utils/servicePricing');
 const { masterSchemaReady } = require('../utils/serviceMasterSchema');
-const { pricingPresentationReady, walletCapability } = require('../utils/serviceReadinessSchema');
+const { pricingPresentationReady, walletCapability, rewardRuleCapability } = require('../utils/serviceReadinessSchema');
 const { pricingFromConfig, validApprovedMrp } = require('../utils/catalogPricing');
 
 const PRICING_FIELDS = ['price', 'original_price', 'pricing_mode', 'gst_rate', 'govt_fee', 'govt_fee_type', 'govt_fee_gst_applicable',
@@ -18,9 +18,26 @@ const PRICING_FIELDS = ['price', 'original_price', 'pricing_mode', 'gst_rate', '
   'mps_listed_price_reference', 'mps_professional_fee_reference', 'mps_govt_fee_reference', 'pricing_input_status', 'sheet_payable_reference',
   'approved_mrp', 'price_includes_gst'];
 const SERVICE_MASTER_FIELDS = ['service_code', 'sub_category', 'hsn_sac', 'gst_rate', 'customer_segment', 'fee_basis', 'tat_text', 'provider_type', 'provider_name'];
+const MASTER_LIST_FIELDS = new Set(['service_name', 'category_id', 'category_name', 'provider_name', 'provider_type', 'service_pricing_mode',
+  'service_pricing_version', 'service_gst_rate', 'hsn_sac', 'service_code', 'publication_status', 'service_status', 'service_scope', 'updated_epoch', 'staged_changes']);
 const json = value => (value == null ? null : JSON.stringify(value));
 const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
 const pick = (row, keys) => Object.fromEntries(keys.filter(key => row && key in row).map(key => [key, row[key]]));
+const REWARD_FIELDS = ['can_earn_reward', 'earn_reward_type', 'earn_reward_value', 'max_earn_reward', 'can_redeem_reward', 'redemption_type', 'redemption_value', 'max_redemption_amount'];
+
+/** Customer-facing reward terms of a variant: earn and redeem, each null when switched off. */
+function rewardTerms(row) {
+  const amount = value => (value === null || value === undefined || value === '' ? null : Number(value));
+  return {
+    earn: Number(row?.can_earn_reward) === 1 ? [row.earn_reward_type || 'fixed', amount(row.earn_reward_value), amount(row.max_earn_reward)] : null,
+    redeem: Number(row?.can_redeem_reward) === 1 ? [row.redemption_type || 'fixed', amount(row.redemption_value), amount(row.max_redemption_amount)] : null,
+  };
+}
+/** True when next shows a reward that was not live (switched on, or different terms). Switching off never needs approval. */
+function rewardTermsChanged(baseline, next) {
+  const before = rewardTerms(baseline), after = rewardTerms(next);
+  return ['earn', 'redeem'].some(kind => after[kind] !== null && JSON.stringify(after[kind]) !== JSON.stringify(before[kind]));
+}
 
 function createServiceMasterModel(db) {
   async function ready() {
@@ -59,10 +76,13 @@ function createServiceMasterModel(db) {
   // --------------------------------------------------------------- list / detail
   async function list(query) {
     await ready();
+    if (query.view === 'services') return listServices(query);
     const { page, limit } = P.page(query);
+    const mrpSupported = await pricingPresentationReady(db);
     const where = ["(s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL)))"], args = [];
     if (query.search) { where.push('(s.name LIKE ? OR v.title LIKE ? OR v.variant_code=? OR s.service_code=?)'); const q = P.text(query.search, 'Search', 100); args.push(`%${q}%`, `%${q}%`, q.toUpperCase(), q.toUpperCase()); }
     if (query.category_id) { where.push('s.category_id=?'); args.push(P.id(query.category_id)); }
+    if (query.service_id) { where.push('s.id=?'); args.push(P.id(query.service_id)); }
     if (query.pricing_mode) { if (!MODES.includes(query.pricing_mode)) throw P.invalid('Unknown pricing type.'); where.push('COALESCE(v.pricing_mode,s.pricing_mode)=?'); args.push(query.pricing_mode); }
     if (query.publication_status) { if (!['draft', 'published', 'archived'].includes(query.publication_status)) throw P.invalid('Unknown publication status.'); where.push('s.publication_status=?'); args.push(query.publication_status); }
     if (query.staged === '1') where.push("EXISTS (SELECT 1 FROM service_master_staging st WHERE st.variant_id=v.id AND st.status='pending')");
@@ -76,7 +96,7 @@ function createServiceMasterModel(db) {
         (SELECT COUNT(*) FROM service_master_staging st WHERE st.variant_id=v.id AND st.status='pending') AS staged_changes
       ${from} ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}`, args);
     return {
-      page, limit, total: Number(count.total),
+      page, limit, total: Number(count.total), mrp_supported: mrpSupported,
       rows: rows.map(row => {
         const service = { pricing_mode: row.service_pricing_mode, pricing_version: row.service_pricing_version, gst_rate: row.service_gst_rate, hsn_sac: row.hsn_sac, service_code: row.service_code };
         return {
@@ -84,15 +104,72 @@ function createServiceMasterModel(db) {
           variant_name: row.variant_name, category_id: row.category_id, category_name: row.category_name, provider: row.provider_name || row.provider_type,
           publication_status: row.publication_status, service_status: row.service_status, needs_classification: row.service_scope !== 'in_house', variant_status: row.status,
           staged_changes: Number(row.staged_changes), updated_at: row.updated_epoch ? new Date(Number(row.updated_epoch) * 1000).toISOString() : null,
-          raw_price: row.price, ...quoteSummary(service, row),
+          version: rowVersion(Object.fromEntries(Object.entries(row).filter(([key]) => !MASTER_LIST_FIELDS.has(key)))),
+          raw_price: row.price, original_price: row.original_price, approved_mrp: row.approved_mrp ?? null,
+          price_includes_gst: Number(row.price_includes_gst || 0),
+          can_earn_reward: Number(row.can_earn_reward || 0), earn_reward_type: row.earn_reward_type, earn_reward_value: row.earn_reward_value,
+          max_earn_reward: row.max_earn_reward, can_redeem_reward: Number(row.can_redeem_reward || 0),
+          redemption_type: row.redemption_type, redemption_value: row.redemption_value, max_redemption_amount: row.max_redemption_amount,
+          ...quoteSummary(service, row),
         };
       }),
     };
   }
 
-  async function detail(serviceId) {
+  async function listServices(query) {
+    const { page, limit } = P.page(query);
+    const where = ["s.service_scope='in_house'"], args = [];
+    const pricingMode = 'COALESCE(v.pricing_mode,s.pricing_mode)';
+    const modeCount = `(SELECT COUNT(DISTINCT ${pricingMode}) FROM service_variants v WHERE v.service_id=s.id)`;
+    if (query.search) {
+      const search = P.text(query.search, 'Search', 100);
+      where.push('(s.name LIKE ? OR s.service_code=? OR EXISTS (SELECT 1 FROM service_variants v WHERE v.service_id=s.id AND (v.title LIKE ? OR v.variant_code=?)))');
+      args.push(`%${search}%`, search.toUpperCase(), `%${search}%`, search.toUpperCase());
+    }
+    if (query.category_id) { where.push('s.category_id=?'); args.push(P.id(query.category_id)); }
+    if (query.publication_status) {
+      if (!['draft', 'published', 'archived'].includes(query.publication_status)) throw P.invalid('Unknown publication status.');
+      where.push('s.publication_status=?'); args.push(query.publication_status);
+    }
+    if (query.pricing_mode === 'mixed') where.push(`${modeCount}>1`);
+    else if (query.pricing_mode) {
+      if (!MODES.includes(query.pricing_mode)) throw P.invalid('Unknown pricing type.');
+      where.push(`${modeCount}<=1 AND COALESCE((SELECT ${pricingMode} FROM service_variants v WHERE v.service_id=s.id LIMIT 1),s.pricing_mode)=?`);
+      args.push(query.pricing_mode);
+    }
+    const scope = `FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE ${where.join(' AND ')}`;
+    const order = { code: 's.service_code IS NULL, s.service_code, s.id', updated: 's.updated_at DESC, s.id DESC' }[query.sort] || 's.name, s.id';
+    const [[count]] = await db.query(`SELECT COUNT(*) AS total ${scope}`, args);
+    const [services] = await db.query(`SELECT s.id,s.name,s.service_code,s.service_image,s.pricing_mode,s.pricing_version,s.gst_rate,s.hsn_sac,
+      s.publication_status,c.name AS category_name,
+      CASE WHEN NULLIF(TRIM(s.description),'') IS NULL THEN 0 ELSE 1 END AS has_description,
+      EXISTS(SELECT 1 FROM service_master_staging st WHERE st.service_id=s.id AND st.status='pending') AS has_staging ${scope}
+      ORDER BY ${order} LIMIT ${limit} OFFSET ${(page - 1) * limit}`, args);
+    if (!services.length) return { rows: [], total: Number(count.total), page, limit };
+    const [variants] = await db.query('SELECT * FROM service_variants WHERE service_id IN (?)', [services.map(service => service.id)]);
+    const byService = variants.reduce((groups, variant) => {
+      const group = groups.get(variant.service_id) || [];
+      group.push(variant);
+      groups.set(variant.service_id, group);
+      return groups;
+    }, new Map());
+    const rows = services.map(service => {
+      const options = byService.get(service.id) || [];
+      const modes = new Set(options.map(variant => variant.pricing_mode || service.pricing_mode));
+      const prices = options
+        .filter(variant => service.publication_status === 'draft' || Number(variant.status) === 1)
+        .map(variant => quoteSummary(service, variant).payable_without_redemption)
+        .filter(price => price != null && M.paise(price) > 0n);
+      return { ...service, variant_count: options.length, pricing_mode: modes.size > 1 ? 'mixed' : modes.values().next().value || service.pricing_mode,
+        price_from: prices.reduce((lowest, price) => lowest == null || M.paise(price) < M.paise(lowest) ? price : lowest, null),
+        rewards_configured: options.some(variant => Number(variant.can_earn_reward) === 1 || Number(variant.can_redeem_reward) === 1) };
+    });
+    return { rows, total: Number(count.total), page, limit };
+  }
+
+  async function detail(serviceId, { inHouseOnly = false } = {}) {
     await ready();
-    const [[service]] = await db.query(`SELECT s.*, c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.id=? AND (s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL)))`, [serviceId]);
+    const [[service]] = await db.query(`SELECT s.*, c.name AS category_name FROM services s LEFT JOIN service_categories c ON c.id=s.category_id WHERE s.id=? AND (s.service_scope='in_house' OR (?=0 AND s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL)))`, [serviceId, Number(inHouseOnly)]);
     if (!service) throw P.invalid('In-House service not found.', 404);
     const { category_name: _category, ...plainService } = service;
     const [variants] = await db.query('SELECT * FROM service_variants WHERE service_id=? ORDER BY id', [serviceId]);
@@ -110,10 +187,55 @@ function createServiceMasterModel(db) {
         sections: variantSections.filter(row => Number(row.variant_id) === Number(variant.id)).map(row => ({ ...row, content: parse(row.content) })),
       })),
       sections: sections.map(row => ({ ...row, content: parse(row.content) })),
-      documents, enquiry_fields: fields, order_count: Number(orders.total),
+      documents, enquiry_fields: fields, enquiry_version: rowVersion(fields), order_count: Number(orders.total),
     };
   }
   const rowVersion = row => crypto.createHash('sha1').update(JSON.stringify(row, (_key, value) => (value instanceof Date ? value.toISOString() : value))).digest('hex');
+
+  async function saveEnquiryForm(serviceId, body, actor) {
+    await ready();
+    if (!Array.isArray(body.fields) || body.fields.length > 50) throw P.invalid('Use up to 50 enquiry fields.');
+    return transaction(async conn => {
+      const [[service]] = await conn.query("SELECT id FROM services WHERE id=? AND service_scope='in_house' FOR UPDATE", [serviceId]);
+      if (!service) throw P.invalid('In-House service not found.', 404);
+      const [before] = await conn.query('SELECT * FROM service_enquiry_fields WHERE service_id=? ORDER BY sort_order,id FOR UPDATE', [serviceId]);
+      if (rowVersion(before) !== body.version) throw P.invalid('The enquiry form changed. Refresh before saving.', 409);
+      const ids = new Set();
+      const names = new Set();
+      for (const [index, field] of body.fields.entries()) {
+        const id = field.id == null ? null : P.id(field.id);
+        const label = P.text(field.label, 'Field label', 255);
+        const name = P.text(field.field_name, 'Field key', 255);
+        const type = field.field_type;
+        if (!/^[a-z][a-z0-9_]*$/i.test(name) || names.has(name.toLowerCase())) throw P.invalid('Use unique field keys that start with a letter and contain only letters, numbers and underscores.');
+        if (!['text','number','select','textarea'].includes(type)) throw P.invalid('Choose a supported enquiry field type.');
+        names.add(name.toLowerCase());
+        let options = null;
+        if (type === 'select') {
+          const existing = before.find(row => row.id === id);
+          if (existing?.field_type === 'select' && field.options_text === existing.options) options = existing.options;
+          else {
+            const choices = P.text(field.options_text, 'Dropdown choices', 4000).split(/\r?\n/).map(choice => choice.trim()).filter(Boolean);
+            if (new Set(choices).size !== choices.length) throw P.invalid('Dropdown choices must be unique.');
+            options = JSON.stringify(choices);
+          }
+        }
+        const values = [label, name, type, options, P.status(field.is_required), index];
+        if (id === null) {
+          await conn.query('INSERT INTO service_enquiry_fields (label,field_name,field_type,options,is_required,sort_order,service_id) VALUES (?,?,?,?,?,?,?)', [...values, serviceId]);
+        } else {
+          if (ids.has(id) || !before.some(row => row.id === id)) throw P.invalid('Choose enquiry fields from this service.');
+          ids.add(id);
+          await conn.query('UPDATE service_enquiry_fields SET label=?,field_name=?,field_type=?,options=?,is_required=?,sort_order=? WHERE service_id=? AND id=?', [...values, serviceId, id]);
+        }
+      }
+      const removed = before.filter(row => !ids.has(row.id));
+      if (removed.length) await conn.query('DELETE FROM service_enquiry_fields WHERE service_id=? AND id IN (?)', [serviceId, removed.map(row => row.id)]);
+      const [after] = await conn.query('SELECT * FROM service_enquiry_fields WHERE service_id=? ORDER BY sort_order,id', [serviceId]);
+      await audit(conn, actor, 'services', serviceId, 'enquiry_form_update', 'Updated the enquiry form in Service Master', before, after);
+      return { fields: after, version: rowVersion(after) };
+    });
+  }
 
   // -------------------------------------------------------------- manual editing
   function validatePricing(body, current = {}) {
@@ -141,13 +263,7 @@ function createServiceMasterModel(db) {
     return out;
   }
 
-  async function updateService(serviceId, body, actor) {
-    await ready();
-    const reason = P.text(body.reason, 'Change reason', 500);
-    return transaction(async conn => {
-      const [[before]] = await conn.query(`SELECT * FROM services s WHERE s.id=? AND (s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL))) FOR UPDATE`, [serviceId]);
-      if (!before) throw P.invalid('In-House service not found.', 404);
-      if (body.version !== rowVersion(before)) throw P.invalid('This service changed. Refresh before saving.', 409);
+  async function serviceFields(conn, body, before = {}) {
       const data = {};
       if ('name' in body) data.name = P.text(body.name, 'Service name');
       if ('description' in body) data.description = P.text(body.description ?? '', 'Description', 20000, false);
@@ -168,15 +284,30 @@ function createServiceMasterModel(db) {
       for (const key of ['is_featured', 'is_popular', 'is_recommended', 'show_enquiry']) if (key in body) data[key] = P.status(body[key]);
       if ('pricing_mode' in body) {
         if (!MODES.includes(body.pricing_mode)) throw P.invalid('Unknown pricing type.');
-        if (before.publication_status === 'published' && body.pricing_mode !== before.pricing_mode && body.confirm_live_change !== true) {
+        if (before.publication_status === 'published' && body.pricing_mode !== before.pricing_mode && ![true, 'true'].includes(body.confirm_live_change)) {
           throw P.invalid('This service is live. Confirm the pricing-type change; it changes what customers pay immediately.', 409);
         }
         data.pricing_mode = body.pricing_mode;
         if (body.pricing_mode === 'enquiry_only') data.show_enquiry = 1;
       }
+      return data;
+  }
+
+  async function updateService(serviceId, body, actor, imagePath) {
+    await ready();
+    const reason = P.text(body.reason, 'Change reason', 500);
+    return transaction(async conn => {
+      const [[before]] = await conn.query(`SELECT * FROM services s WHERE s.id=? AND (s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL))) FOR UPDATE`, [serviceId]);
+      if (!before) throw P.invalid('In-House service not found.', 404);
+      if (body.version !== rowVersion(before)) throw P.invalid('This service changed. Refresh before saving.', 409);
+      const data = await serviceFields(conn, body, before);
+      if (imagePath) data.service_image = imagePath;
       const keys = Object.keys(data);
       if (!keys.length) throw P.invalid('Nothing to update.');
       const pricingChanged = ['gst_rate', 'pricing_mode'].some(key => key in data && String(data[key]) !== String(before[key]));
+      if (pricingChanged && before.publication_status === 'published' && ![true, 'true'].includes(body.confirm_live_change)) {
+        throw P.invalid('Confirm the live pricing change before saving.', 409);
+      }
       if (pricingChanged) data.pricing_version = Number(before.pricing_version) + 1;
       const allKeys = Object.keys(data);
       await conn.query(`UPDATE services SET ${allKeys.map(key => `${key}=?`).join(',')} WHERE id=?`, [...allKeys.map(key => data[key]), serviceId]);
@@ -187,17 +318,21 @@ function createServiceMasterModel(db) {
     });
   }
 
-  async function updateVariantPricing(variantId, body, actor) {
+  async function updateVariantPricing(variantId, body, actor, role) {
     await ready();
     const reason = P.text(body.reason, 'Change reason', 500);
     return transaction(async conn => {
       const [[before]] = await conn.query(`SELECT v.* FROM service_variants v JOIN services s ON s.id=v.service_id WHERE v.id=? AND (s.service_scope='in_house' OR (s.service_scope IS NULL AND EXISTS (SELECT 1 FROM service_variants cv WHERE cv.service_id=s.id AND cv.variant_code IS NOT NULL))) FOR UPDATE`, [variantId]);
       if (!before) throw P.invalid('In-House variant not found.', 404);
-      if (body.version !== rowVersion(before)) throw P.invalid('This variant changed. Refresh before saving.', 409);
+      if (body.version !== rowVersion(before) && body.version !== JSON.stringify(before)) throw P.invalid('This variant changed. Refresh before saving.', 409);
       const [[service]] = await conn.query('SELECT * FROM services WHERE id=? FOR UPDATE', [before.service_id]);
       const data = validatePricing(body, before);
-      if (body.rewards && (Number(data.can_earn_reward) > Number(before.can_earn_reward) || Number(data.can_redeem_reward) > Number(before.can_redeem_reward)) && body.reward_policy_acknowledged !== true) {
-        throw P.invalid('Confirm you are authorised to activate rewards for this variant.', 409);
+      const activeAfter = Number(data.can_earn_reward ?? before.can_earn_reward) === 1 || Number(data.can_redeem_reward ?? before.can_redeem_reward) === 1;
+      const rewardConfigurationChanged = REWARD_FIELDS.some(key => key in data && String(data[key] ?? '') !== String(before[key] ?? ''));
+      if (body.rewards && rewardConfigurationChanged && activeAfter) {
+        const capability = await rewardRuleCapability(conn, role);
+        if (!capability.can_configure) throw P.invalid(capability.reason || 'Reward-rule changes are not authorised.', 409);
+        if (body.reward_policy_acknowledged !== true) throw P.invalid('Confirm that you are authorised to apply the approved reward configuration.', 409);
       }
       const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(before.status) === 1;
       if (live && body.confirm_live_change !== true) throw P.invalid('This variant is live. Confirm that customers will see the new price immediately.', 409);
@@ -254,8 +389,11 @@ function createServiceMasterModel(db) {
     const base = quoteLine(config, { offerPrice });
     const wallet = body.wallet_balance === undefined || body.wallet_balance === '' ? null : P.integer(body.wallet_balance);
     const maxCoins = base.rewards.max_redeem_coins;
-    const applied = wallet === null ? maxCoins : Math.min(maxCoins, wallet);
+    const eligibleCoins = wallet === null ? maxCoins : Math.min(maxCoins, wallet);
+    const requested = body.requested_coins === undefined || body.requested_coins === '' || body.requested_coins === null ? null : P.integer(body.requested_coins);
+    const applied = requested === null ? eligibleCoins : Math.min(eligibleCoins, requested);
     const withRedemption = quoteLine(config, { offerPrice, redeemCoins: applied });
+    const maximumRedemption = quoteLine(config, { offerPrice, redeemCoins: eligibleCoins });
     const regular = offerPrice ? quoteLine(config) : base;
     const ids = { variantId: variant.id ? Number(variant.id) : null, serviceId: variant.service_id ? Number(variant.service_id) : null };
     const offer = offerPrice ? { price: offerPrice } : null;
@@ -282,17 +420,20 @@ function createServiceMasterModel(db) {
         regular_payable: regular.payable_without_redemption,
         offer_payable: offerPrice ? base.payable_without_redemption : null,
         service_price: base.payable_without_redemption,
+        requested_coins: requested, wallet_balance: wallet, actual_eligible_coins: applied,
+        max_redeemable_coins: maxCoins, max_eligible_coins: eligibleCoins,
         rp_coins: applied, coin_value: base.coin_value, rp_benefit: benefit,
         gst_inclusive: Boolean(base.tax_inclusive), gst_rate: withRedemption.gst_rate, taxable_amount: withRedemption.taxable_amount, gst_amount: withRedemption.gst_amount,
         govt_fee_type: withRedemption.govt_fee_type, govt_fee: withRedemption.govt_fee, follow_up_fee_type: withRedemption.follow_up_fee_type, follow_up_fee: withRedemption.follow_up_fee,
         additional_fee_notice: withRedemption.additional_fee_notice,
         rp_price: withRedemption.final_payable_amount,
+        max_rp_price: maximumRedemption.final_payable_amount,
         earn_coins: base.reward_coins, reward_fraction_pending: Boolean(base.reward_fraction_pending),
         redemption_tax_treatment: base.redemption_tax_treatment || null,
       },
       customer_display: customerDisplay, configured_display: configuredDisplay, wallet_capabilities: capability,
       warnings,
-      note: wallet === null ? 'With-redemption figures assume the customer has enough coins for the maximum redemption.' : 'Redemption limited by the example wallet balance.',
+      note: !capability.redemption_enabled ? capability.unavailable_reason : wallet === null ? 'Example assumes enough wallet balance; this is a configured-price preview, not checkout eligibility.' : 'Preview redemption is limited by the example wallet balance; checkout revalidates the actual wallet and offers.',
     };
   }
 
@@ -326,7 +467,31 @@ function createServiceMasterModel(db) {
     if (problems.length) throw Object.assign(P.invalid(`This service cannot be published yet: ${problems.join(' ')}`, 422), { problems });
   }
 
-  async function publish(serviceId, body, actor) {
+  /**
+   * Reward terms each variant had live for customers. Published service: its active variants now.
+   * Unpublished/archived service: the variant rows at the moment it last left 'published'
+   * (from the audit trail: the first later variant audit row holds the row as it was then).
+   * Map<variantId, row|null>; null = rewards were not live for that variant.
+   */
+  async function liveRewardBaseline(conn, service, variants) {
+    const out = new Map(variants.map(variant => [Number(variant.id), null]));
+    if (service.publication_status === 'published' && Number(service.status) === 1) {
+      for (const variant of variants) if (Number(variant.status) === 1) out.set(Number(variant.id), variant);
+      return out;
+    }
+    const [[left]] = await conn.query(`SELECT id, before_json FROM service_manager_audit_logs
+      WHERE entity_type='services' AND entity_id=? AND action IN ('archive','unpublish') ORDER BY id DESC LIMIT 1`, [service.id]);
+    const was = parse(left?.before_json);
+    if (!left || was?.publication_status !== 'published' || Number(was?.status) !== 1) return out;
+    for (const variant of variants) {
+      const [[later]] = await conn.query("SELECT before_json FROM service_manager_audit_logs WHERE entity_type='variants' AND entity_id=? AND id>? ORDER BY id LIMIT 1", [variant.id, left.id]);
+      const then = parse(later?.before_json) || variant;
+      if (Number(then.status) === 1) out.set(Number(variant.id), then);
+    }
+    return out;
+  }
+
+  async function publish(serviceId, body, actor, role) {
     await ready();
     const reason = P.text(body.reason, 'Change reason', 500);
     return transaction(async conn => {
@@ -344,12 +509,29 @@ function createServiceMasterModel(db) {
         const target = nextVariants.find(variant => Number(variant.id) === Number(row.variant_id));
         if (target) Object.assign(target, payload.variant || {}, payload.activate ? { status: 1 } : {});
       }
+      if (body.activate_variant_ids !== undefined) {
+        if (!Array.isArray(body.activate_variant_ids) || body.activate_variant_ids.length > nextVariants.length) throw P.invalid('Choose variants from this service.');
+        for (const id of new Set(body.activate_variant_ids.map(P.id))) {
+          const variant = nextVariants.find(item => Number(item.id) === id);
+          if (!variant) throw P.invalid('Choose variants from this service.');
+          if (Number(variant.status) !== 1 && resolveConfig(nextService, variant).pricing_mode !== 'enquiry_only' && M.paise(variant.price) <= 0n) {
+            throw P.invalid(`${variant.title}: save a selling price greater than zero before publishing.`, 409);
+          }
+          variant.status = 1;
+        }
+      }
       assertPublishable(nextService, nextVariants);
-      const activatesRewards = nextVariants.some(variant => {
-        const old = variants.find(item => item.id === variant.id) || {};
-        return Number(variant.status) === 1 && (Number(variant.can_earn_reward) > Number(old.can_earn_reward || 0) || Number(variant.can_redeem_reward) > Number(old.can_redeem_reward || 0) || (service.publication_status !== 'published' && (Number(variant.can_earn_reward) || Number(variant.can_redeem_reward))));
-      });
-      if (activatesRewards && body.reward_policy_acknowledged !== true) throw P.invalid('Publishing activates reward earning/redemption. Confirm you are authorised to apply the approved reward values.', 409);
+      // Approval is needed only when publishing makes customers see reward terms that were not
+      // live before: a reward newly switched on, or a changed type/value/cap. Republishing an
+      // archived/unpublished service with the reward terms it had when it was last live, or a
+      // content-only change, is not a new activation.
+      const baseline = await liveRewardBaseline(conn, service, variants);
+      const activatesRewards = nextVariants.some(variant => Number(variant.status) === 1 && rewardTermsChanged(baseline.get(Number(variant.id)) || null, variant));
+      if (activatesRewards) {
+        const capability = await rewardRuleCapability(conn, role);
+        if (!capability.can_configure) throw P.invalid(capability.reason || 'Reward-rule activation is not authorised.', 409);
+        if (body.reward_policy_acknowledged !== true) throw P.invalid('Publishing activates reward earning/redemption. Confirm you are authorised to apply the approved reward values.', 409);
+      }
 
       const serviceKeys = Object.keys(nextService).filter(key => ['pricing_mode', 'gst_rate', 'hsn_sac', 'show_enquiry', ...SERVICE_MASTER_FIELDS].includes(key) && String(nextService[key]) !== String(service[key]));
       const pricingVersion = Number(service.pricing_version) + (serviceKeys.some(key => ['pricing_mode', 'gst_rate'].includes(key)) ? 1 : 0);
@@ -711,7 +893,7 @@ function createServiceMasterModel(db) {
     return { page, limit, total: Number(count.total), rows: rows.map(row => ({ ...row, summary: parse(row.summary_json), summary_json: undefined })) };
   }
 
-  return { ready, list, detail, updateService, updateVariantPricing, preview, publish, setPublication, discardStaging, pricingHistory, validateImport, commitImport, errorReport, batches, categoryRows, assertPublishable, plan };
+  return { ready, list, detail, serviceFields, rowVersion, updateService, updateVariantPricing, saveEnquiryForm, preview, publish, setPublication, discardStaging, pricingHistory, validateImport, commitImport, errorReport, batches, categoryRows, assertPublishable, plan };
 }
 
-module.exports = { createServiceMasterModel, PRICING_FIELDS };
+module.exports = { createServiceMasterModel, PRICING_FIELDS, rewardTermsChanged };

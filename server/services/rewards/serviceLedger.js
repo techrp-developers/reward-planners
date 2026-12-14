@@ -1,11 +1,14 @@
 const M=require('../../app/service/v1/utils/serviceMoney');
 const SERVICE_REASONS=['SERVICE_REWARD','SERVICE_REDEEM','SERVICE_REFUND'];
-async function assertServiceSettlementReady(conn) {
-  if(process.env.SERVICE_WALLET_SETTLEMENT_ENABLED!=='true')throw M.failure('Service wallet settlement is disabled pending compatibility approval.','SERVICE_SETTLEMENT_DISABLED',503);
+async function assertServiceWalletSchemaReady(conn) {
   const [[column]]=await conn.execute("SELECT COLUMN_TYPE FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wallet_transactions' AND COLUMN_NAME='reason_code'");
   if(!SERVICE_REASONS.every(reason=>column?.COLUMN_TYPE.includes(`'${reason}'`)))throw M.failure('Service wallet reason migration is required.','SERVICE_WALLET_SCHEMA_REQUIRED',503);
   const [indexes]=await conn.execute("SELECT INDEX_NAME,NON_UNIQUE,GROUP_CONCAT(COLUMN_NAME ORDER BY SEQ_IN_INDEX) AS columns_in_index FROM information_schema.STATISTICS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='wallet_transactions' GROUP BY INDEX_NAME,NON_UNIQUE");
   if(!indexes.some(index=>Number(index.NON_UNIQUE)===0&&index.columns_in_index==='user_id,transaction_type,reason_code,reference_id'))throw M.failure('The existing unique wallet-operation index is required.','SERVICE_WALLET_INDEX_REQUIRED',503);
+}
+async function assertServiceSettlementReady(conn) {
+  if(process.env.SERVICE_WALLET_SETTLEMENT_ENABLED!=='true')throw M.failure('Service wallet settlement is disabled pending compatibility approval.','SERVICE_SETTLEMENT_DISABLED',503);
+  await assertServiceWalletSchemaReady(conn);
 }
 function changed(result,label){if(result.affectedRows!==1||Number(result.warningStatus||result.warningCount||0)>0)throw M.failure(`${label} did not complete exactly once.`,'SERVICE_LEDGER_WRITE_FAILED');}
 async function insertServiceLedger(conn,{userId,referenceId,transactionType,reasonCode,amount,balanceAfter,title}) {
@@ -39,4 +42,4 @@ async function creditServiceCoins(conn,{userId,referenceId,amount,reasonCode='SE
   if(!inserted)return false;
   const [result]=await conn.execute('UPDATE customer_wallet SET balance=? WHERE user_id=? AND balance=?',[after,user,before]);changed(result,'Wallet credit');return true;
 }
-module.exports={assertServiceSettlementReady,insertServiceLedger,creditServiceCoins,changed};
+module.exports={assertServiceWalletSchemaReady,assertServiceSettlementReady,insertServiceLedger,creditServiceCoins,changed};

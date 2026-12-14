@@ -34,9 +34,12 @@ const {
   listPlaceholders,
   resolveModule,
 } = require("../utils/notificationTemplate");
-const { DEFAULT_TIMEZONE, EMPLOYEE_TIMEZONE, dayRangeUtc, sessionToUtcSql, toSqlUtc, utcOffsetString } = require("../utils/campaignSchedule");
+const { DEFAULT_TIMEZONE, EMPLOYEE_TIMEZONE, dayRangeUtc, sessionToUtcSql, startOfDayUtc, toSqlUtc, utcOffsetString } = require("../utils/campaignSchedule");
 const { buildCampaignPayload, buildDeliveryContext, getWorkerHeartbeat, runCampaignWorkerExclusive } = require("../../../services/Notifications/campaignWorker");
 const MediaModel = require("../models/notificationMediaModel");
+const { INVALID_TOKEN_CODES } = require("../utils/pushDelivery");
+
+// FCM errors that prove a device registration is dead (analytics only).
 const { ANNOUNCEMENT_TYPES, CONTENT_TYPES, canSendNotifications, canManagePushNotifications, canManageRmCompanyAssignments, mediaIdForLanguage, mediaLanguageWarnings, notificationPermissionsFor } = require("../utils/campaignRules");
 const { DESTINATIONS, getDestination } = require("../utils/notificationDestinations");
 const {
@@ -74,6 +77,7 @@ const campaignWorkerState = () => describeWorkerState({
   runtime: campaignWorkerRuntime(),
   heartbeat: getWorkerHeartbeat(),
   configured: campaignWorkerEnabled(process.env),
+  firebase: firebaseStatus,
 });
 // Firebase projects this server can deliver to right now.
 const sendableProjectIds = () => [
@@ -743,7 +747,7 @@ class RmNotificationController {
         CampaignModel.recipientSummary(campaign.campaign_id),
         permission.allowed
           ? AudienceModel.deliveryReadiness(campaign.audience_type, campaign.audience_filter || {}, scope, campaign.category, sendableProjectIds())
-          : { candidates: 0, withDevice: 0, consented: 0, noPreferenceRecord: 0, optedOut: 0, reachable: 0, unknownProjectDevices: 0 },
+          : { candidates: 0, withDevice: 0, consented: 0, noPreferenceRecord: 0, optedOut: 0, reachable: 0, unknownProjectDevices: 0, unreachable: 0, expectedDeviceAttempts: 0, otherProjectOnly: 0, missingPreferences: null },
         db.query(`SELECT ${sessionToUtcSql("MAX(updated_at)")} AS at FROM notification_campaign_recipients WHERE campaign_id = ?`, [campaign.campaign_id]),
       ]);
       const worker = campaignWorkerState();
@@ -1179,13 +1183,23 @@ class RmNotificationController {
       const eligible = value.category === "marketing" ? preview.marketingConsented
         : value.category === "engagement" ? preview.engagementConsented
           : preview.total;
-      const readiness = await AudienceModel.deliveryReadiness(value.audience_type, value.audience_filter, scope, value.category, sendableProjectIds());
+      const dailyCap = value.category === "announcement"
+        ? Number(process.env.NOTIFICATION_ANNOUNCEMENT_DAILY_CAP || 2)
+        : Number(process.env.NOTIFICATION_PROMO_DAILY_CAP || 2);
+      const readiness = await AudienceModel.deliveryReadiness(value.audience_type, value.audience_filter, scope, value.category, sendableProjectIds(), {
+        dailyCap, sinceUtc: toSqlUtc(startOfDayUtc(new Date(), EMPLOYEE_TIMEZONE)),
+      });
       return res.json({
         success: true,
         data: {
           allowed: true, ...preview, eligible, category: value.category,
           // Why employees drop out, and who is reachable on the current app build.
           optedOut: readiness.optedOut, reachable: readiness.reachable, unknownProjectDevices: readiness.unknownProjectDevices,
+          // Recomputed on every preview call (and again by the send guard).
+          unreachable: readiness.unreachable, expectedDeviceAttempts: readiness.expectedDeviceAttempts,
+          otherProjectOnly: readiness.otherProjectOnly, missingPreferences: readiness.missingPreferences,
+          // Send now today reaches only reachableAfterCap: the rest already had their daily limit.
+          dailyCap, cappedToday: readiness.cappedToday, reachableAfterCap: readiness.reachableAfterCap,
         },
       });
     } catch (error) {
@@ -1289,10 +1303,14 @@ class RmNotificationController {
                   COUNT(DISTINCT nc.campaign_id) AS campaigns, COUNT(r.recipient_id) AS recipients,
                   SUM(r.devices_accepted > 0) AS firebase_accepted, SUM(r.status = 'failed') AS failed,
                   SUM(r.attempts > 1) AS retried, SUM(r.image_fallback = 1) AS image_fallbacks,
-                  SUM(oe.outcome = 'opened_target') AS opened_target, SUM(oe.outcome = 'fallback') AS opened_fallback
+                  SUM(oe.opened_target) AS opened_target, SUM(oe.opened_fallback) AS opened_fallback
            FROM notification_campaign_recipients r
            JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
-           LEFT JOIN notification_open_events oe ON oe.notification_id = r.notification_id
+           LEFT JOIN (
+             SELECT notification_id, user_id, MAX(outcome = 'opened_target') AS opened_target,
+                    MAX(outcome = 'fallback') AS opened_fallback
+             FROM notification_open_events GROUP BY notification_id, user_id
+           ) oe ON oe.notification_id = r.notification_id AND oe.user_id = r.user_id
            WHERE ${where.join(" AND ")}
            GROUP BY nc.content_type, COALESCE(nc.destination_type, 'module_default')
            ORDER BY recipients DESC`,
@@ -1303,10 +1321,75 @@ class RmNotificationController {
         if (!["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"].includes(error.code)) throw error;
       }
 
+      // Headline totals and per-category figures, campaigns only (automatic
+      // operational notifications are never mixed in). Device-level counts
+      // come from the push attempt log; opens only from app-reported taps.
+      const [[totals]] = await db.query(
+        `SELECT COUNT(DISTINCT nc.campaign_id) AS campaigns, COUNT(r.recipient_id) AS recipients,
+                COUNT(n.notification_id) AS in_inbox, SUM(r.status = 'skipped') AS excluded,
+                SUM(r.notification_id IS NOT NULL OR r.attempts > 0) AS eligible,
+                SUM(r.status = 'skipped' AND r.skip_reason IN ('daily_cap_reached','quiet_hours','opted_out','no_consent_record')) AS policy_skipped,
+                SUM(r.status = 'inbox_only' AND r.skip_reason = 'no_active_device') AS no_active_device,
+                SUM(r.status = 'inbox_only' AND r.skip_reason = 'no_compatible_device') AS no_compatible_device,
+                SUM(r.status IN ('pending', 'processing')) AS queued,
+                SUM(r.devices_accepted > 0) AS firebase_accepted, SUM(r.status = 'failed') AS failed
+         FROM notification_campaign_recipients r JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
+         LEFT JOIN notifications n ON n.notification_id = r.notification_id AND n.user_id = r.user_id
+         WHERE ${where.join(" AND ")}`,
+        params,
+      );
+      const [byCategory] = await db.query(
+        `SELECT nc.category, COUNT(DISTINCT nc.campaign_id) AS campaigns, COUNT(r.recipient_id) AS recipients,
+                SUM(r.devices_accepted > 0) AS firebase_accepted, SUM(r.status = 'failed') AS failed,
+                SUM(r.status = 'skipped') AS excluded
+         FROM notification_campaign_recipients r JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
+         WHERE ${where.join(" AND ")} GROUP BY nc.category ORDER BY recipients DESC`,
+        params,
+      );
+      const push = await CampaignModel.pushAttemptSummary(where.join(" AND "), params);
+      let opened = null;
+      let openedWithAcceptedPush = null;
+      if (opensAvailable) {
+        const [[row]] = await db.query(
+          `SELECT COUNT(DISTINCT oe.notification_id) AS opened,
+                  COUNT(DISTINCT CASE WHEN r.devices_accepted > 0 THEN oe.notification_id END) AS opened_with_accepted_push
+           FROM notification_campaign_recipients r JOIN notification_campaigns nc ON nc.campaign_id = r.campaign_id
+           JOIN notification_open_events oe ON oe.notification_id = r.notification_id AND oe.user_id = r.user_id
+           WHERE ${where.join(" AND ")}`,
+          params,
+        );
+        opened = Number(row.opened || 0);
+        openedWithAcceptedPush = Number(row.opened_with_accepted_push || 0);
+      }
+      const accepted = Number(totals.firebase_accepted || 0);
+      const summary = {
+        campaigns: Number(totals.campaigns || 0),
+        recipients: Number(totals.recipients || 0),
+        eligible: Number(totals.eligible || 0),
+        policySkipped: Number(totals.policy_skipped || 0),
+        noActiveDevice: Number(totals.no_active_device || 0),
+        noCompatibleDevice: Number(totals.no_compatible_device || 0),
+        inInbox: Number(totals.in_inbox || 0),
+        excluded: Number(totals.excluded || 0),
+        queued: Number(totals.queued || 0),
+        firebaseAccepted: accepted,
+        failed: Number(totals.failed || 0),
+        deviceAttempts: push?.attempts ?? null,
+        deviceAccepted: push?.accepted ?? null,
+        deviceRejected: push?.rejected ?? null,
+        invalidRegistrations: push?.invalidRegistrations ?? null,
+        // Taps reported by the app; null when open tracking is unavailable.
+        opened,
+        // Opens per employee whose push Firebase accepted. A lower bound:
+        // taps on old app builds are not reported. Device delivery is not
+        // measurable (FCM acceptance is not proof of display).
+        openRate: openedWithAcceptedPush === null || !accepted ? null : Math.round((openedWithAcceptedPush / accepted) * 1000) / 10,
+      };
+
       const n = (rows) => rows.map((row) => Object.fromEntries(Object.entries(row).map(([key, value]) => [key, typeof value === "string" && /^\d+$/.test(value) && key !== "day" ? Number(value) : value])));
       return res.json({
         success: true,
-        data: { byModule: n(byModule), byLanguage: n(byLanguage), skipReasons: n(skipReasons), byDay: n(byDay), byContent: n(byContent), opensAvailable },
+        data: { summary, firebaseErrors: push?.errors ?? null, byCategory: n(byCategory), byModule: n(byModule), byLanguage: n(byLanguage), skipReasons: n(skipReasons), byDay: n(byDay), byContent: n(byContent), opensAvailable },
       });
     } catch (error) {
       return handleError(res, error, "analytics");

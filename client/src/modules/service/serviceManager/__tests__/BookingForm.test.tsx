@@ -29,22 +29,35 @@ it('adds a field to a draft and shows every server validation error without publ
   fireEvent.click(screen.getByRole('button', { name: /Add field/ }));
   expect(screen.getByText(/unsaved changes/)).toBeTruthy();
   fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  expect(await screen.findByText('Enter the question customers will see.')).toBeTruthy();
+  expect(mocks.save).not.toHaveBeenCalled();
+  fireEvent.change(screen.getAllByLabelText(/Question/)[1], { target: { value: 'Preferred application type' } });
+  fireEvent.change(screen.getAllByLabelText(/Answer type/)[1], { target: { value: 'dropdown' } });
+  fireEvent.click(screen.getAllByRole('radio', { name: 'Optional' })[1]);
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  expect(await screen.findByText('Add at least two options, one per line.')).toBeTruthy();
+  expect(mocks.save).not.toHaveBeenCalled();
+  fireEvent.change(screen.getAllByLabelText(/Options, one per line/)[1], { target: { value: 'Salary\nSalary' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
+  expect(await screen.findByText('Each option must be different.')).toBeTruthy();
+  fireEvent.change(screen.getAllByLabelText(/Options, one per line/)[1], { target: { value: 'Salary\nBusiness' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save draft' }));
   expect(await screen.findByText('Field 2: the field key must start with a letter.')).toBeTruthy();
   expect(mocks.save.mock.calls[0][0]).toBe(13);
   expect(mocks.save.mock.calls[0][1].definition.fields).toHaveLength(2);
   expect(mocks.action).not.toHaveBeenCalled();
 });
 
-it('publishes the draft only with a change reason and the current concurrency token', async () => {
+it('publishes the draft with an automatic audit reason and the current concurrency token', async () => {
   const draft = { ...config().published, id: 6, version_no: null, state: 'draft', token: 'draft-token' };
   mocks.get.mockResolvedValue(config({ draft }));
   mocks.action.mockResolvedValue({ version_no: 2, warnings: [] });
   render(<BookingFormTab serviceId={13} />);
   const publish = await screen.findByRole('button', { name: 'Publish booking form' }) as HTMLButtonElement;
-  expect(publish.disabled).toBe(true);
-  fireEvent.change(screen.getByLabelText(/Change reason \(required to publish\)/), { target: { value: 'Add income source' } });
+  expect(publish.disabled).toBe(false);
+  expect(screen.queryByLabelText(/Change reason/)).toBeNull();
   fireEvent.click(publish);
-  await vi.waitFor(() => expect(mocks.action).toHaveBeenCalledWith(13, 'publish', { reason: 'Add income source', token: 'draft-token' }));
+  await vi.waitFor(() => expect(mocks.action).toHaveBeenCalledWith(13, 'publish', { reason: 'Booking form updated from Service dashboard', token: 'draft-token' }));
   expect(await screen.findByText(/Version 2 published/)).toBeTruthy();
 });
 
