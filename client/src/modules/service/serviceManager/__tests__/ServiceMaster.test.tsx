@@ -2,8 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-const mocks = vi.hoisted(() => ({ list: vi.fn(), categories: vi.fn(), detail: vi.fn(), post: vi.fn(), patch: vi.fn() }));
-vi.mock('../../../../common/api/api', () => ({ api: { post: mocks.post, patch: mocks.patch } }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), categories: vi.fn(), detail: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }));
+vi.mock('../../../../common/api/api', () => ({ api: { post: mocks.post, patch: mocks.patch, put: mocks.put } }));
 vi.mock('../master/masterApi', async importOriginal => ({
   ...await importOriginal<typeof import('../master/masterApi')>(),
   listMasterServices: mocks.list, masterCategories: mocks.categories, getMasterService: mocks.detail,
@@ -19,10 +19,12 @@ const category = { id: 1, name: 'Tax Filing', service_scope: 'in_house' };
 
 it('lists each in-house service once, using server prices and no zero price for enquiries', async () => {
   mocks.categories.mockResolvedValue([category]);
-  mocks.list.mockResolvedValue({ page: 1, limit: 25, total: 2, rows: [
-    { id: 1, service_code: 'IT002', name: 'Income Tax Return Filing', category_name: category.name, variant_count: 2, publication_status: 'published', has_staging: 1, pricing_mode: 'mixed', price_from: '1062.00', rewards_configured: true },
-    { id: 2, service_code: 'JP021', name: 'Succession Certificate', category_name: category.name, variant_count: 1, publication_status: 'draft', has_staging: 0, pricing_mode: 'enquiry_only', price_from: null, rewards_configured: false },
-  ] });
+  mocks.list.mockResolvedValue({
+    page: 1, limit: 25, total: 2, rows: [
+      { id: 1, service_code: 'IT002', name: 'Income Tax Return Filing', category_name: category.name, variant_count: 2, publication_status: 'published', has_staging: 1, pricing_mode: 'mixed', price_from: '1062.00', rewards_configured: true },
+      { id: 2, service_code: 'JP021', name: 'Succession Certificate', category_name: category.name, variant_count: 1, publication_status: 'draft', has_staging: 0, pricing_mode: 'enquiry_only', price_from: null, rewards_configured: false },
+    ]
+  });
   render(<MemoryRouter initialEntries={['/service/master?category_id=1']}><ServiceMasterPage /></MemoryRouter>);
   const itr = (await screen.findByText('IT002')).closest('tr')!;
   expect(within(itr).getByText(/1,062/)).toBeTruthy();
@@ -76,4 +78,17 @@ it('shows an enquiry-only variant without purchase inputs and opens its enquiry 
   await user.click(screen.getByRole('button', { name: 'Customer form' }));
   expect(await screen.findByRole('heading', { name: 'Enquiry form' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Add field' })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Add field' }));
+  await user.type(screen.getByLabelText(/Question/), 'Application type');
+  await user.selectOptions(screen.getByLabelText(/Answer type/), 'select');
+  await user.click(screen.getByRole('button', { name: 'Save enquiry form' }));
+  expect(await screen.findByText('Add the dropdown choices, one per line.')).toBeTruthy();
+  expect(mocks.put).not.toHaveBeenCalled();
+  await user.type(screen.getByLabelText(/Dropdown choices/), 'Individual\nCompany');
+  mocks.put.mockResolvedValue({ data: { success: true } });
+  await user.click(screen.getByRole('button', { name: 'Save enquiry form' }));
+  expect(await screen.findByText('Enquiry form saved.')).toBeTruthy();
+  expect(mocks.put.mock.calls[0][1].fields[0]).toMatchObject({
+    label: 'Application type', field_name: 'application_type', field_type: 'select', options_text: 'Individual\nCompany',
+  });
 });

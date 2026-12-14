@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { dateLabel, workspaceError } from '../shared/workspaceApi';
-import { ConflictNotice, EmptyState, ErrorState, LoadingState, StatusBadge } from '../shared/WorkspaceUI';
+import { ConflictNotice, EmptyState, ErrorState, FormField, LoadingState, StatusBadge, errorProps } from '../shared/WorkspaceUI';
 import { useServiceRead } from '../shared/serviceRefresh';
 import {
   bookingFormAction, getBookingForm, bookingFormVersions, restoreBookingForm, saveBookingFormDraft,
-  type BookingDefinition, type BookingField, type BookingFormConfig, type BookingRule,
+  type BookingDefinition, type BookingField, type BookingFormConfig, type BookingInputType, type BookingRule,
 } from './masterApi';
+import { CHOICE_TYPES, INPUT_TYPE_LABELS, fieldIndexOf, hasErrors, keyFromLabel, validateBookingFields, type FieldErrors } from './formFieldRules';
 
 const blankField = (index: number): BookingField => ({ key: '', label: '', input_type: 'text', placeholder: null, help_text: null, options: null, is_required: false, visible_when: null, required_when: null, validation: {}, prefill: null, variant_ids: null, sort_order: index, is_active: true });
-const OPTION_TYPES = ['dropdown', 'radio', 'checkbox'];
 const optionsText = (field: BookingField) => (field.options || []).map(option => option.value === option.label ? option.value : `${option.value}|${option.label}`).join('\n');
 const parseOptions = (text: string) => text.split('\n').map(line => line.trim()).filter(Boolean).map(line => { const [value, label] = line.split('|'); return { value: value.trim(), label: (label ?? value).trim() }; });
 
@@ -21,14 +21,14 @@ const parseOptions = (text: string) => text.split('\n').map(line => line.trim())
 export default function BookingFormTab({ serviceId, onDirty }: { serviceId: number; onDirty?: (dirty: boolean) => void }) {
   const query = useServiceRead('booking', 'config', signal => getBookingForm(serviceId, signal), { serviceId });
   const [config, setConfig] = useState<BookingFormConfig | null>(null);
-  const [working, setWorking] = useState<BookingDefinition | null>(null), [dirty, setDirty] = useState(false);
+  const [working, setWorking] = useState<BookingDefinition | null>(null), [dirty, setDirty] = useState(false), [submitted, setSubmitted] = useState(false);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false), [reason] = useState('Booking form updated from Service dashboard'), [versions, setVersions] = useState<Awaited<ReturnType<typeof bookingFormVersions>> | null>(null);
 
   // Adopt refreshed server data only while nothing is being edited; a dirty form is never replaced.
   const latest = query.data;
   const apply = (data: BookingFormConfig) => {
-    setConfig(data); setWorking(structuredClone((data.draft || data.published)?.definition || { fields: [], settings: { address_requirement: 'billing', allow_someone_else: true } })); setDirty(false);
+    setConfig(data); setWorking(structuredClone((data.draft || data.published)?.definition || { fields: [], settings: { address_requirement: 'billing', allow_someone_else: true } })); setDirty(false); setSubmitted(false); setMessages({ errors: [], warnings: [] });
   };
   if (latest && latest !== config && !dirty) apply(latest);
   const changedElsewhere = dirty && Boolean(latest && config) && (latest!.draft?.token !== config!.draft?.token || latest!.published?.version_no !== config!.published?.version_no);
@@ -39,7 +39,7 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
   if (!config || !working) return <section className="sm-panel"><LoadingState /></section>;
 
   const variantName = (id: number) => { const v = config.variants.find(item => Number(item.id) === Number(id)); return v ? v.variant_code || v.title : `#${id}`; };
-  const update = (next: BookingDefinition) => { setWorking(next); setDirty(true); setNotice(''); };
+  const update = (next: BookingDefinition) => { setWorking(next); setDirty(true); setNotice(''); setMessages(current => ({ ...current, errors: [] })); };
   const setField = (index: number, patch: Partial<BookingField>) => update({ ...working, fields: working.fields.map((field, i) => i === index ? { ...field, ...patch } : field) });
   const move = (index: number, delta: number) => { const fields = [...working.fields]; const [item] = fields.splice(index, 1); fields.splice(index + delta, 0, item); update({ ...working, fields: fields.map((field, i) => ({ ...field, sort_order: i })) }); };
   const fail = (err: unknown) => {
@@ -48,16 +48,23 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
   };
   const run = async (work: () => Promise<string>) => { setBusy(true); setMessages({ errors: [], warnings: [] }); try { const message = await work(); setNotice(message); } catch (err) { fail(err); } finally { setBusy(false); } };
 
-  const saveDraft = () => run(async () => {
+  const localErrors = validateBookingFields(working.fields);
+  const validate = () => {
+    setSubmitted(true);
+    if (!hasErrors(localErrors)) return true;
+    window.requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+    return false;
+  };
+  const saveDraft = () => { if (!validate()) return; return run(async () => {
     const result = await saveBookingFormDraft(serviceId, { definition: working, token: config.draft?.token });
     setMessages({ errors: [], warnings: result.warnings }); setDirty(false); await load(); return 'Draft saved. Customers still see the published form until you publish.';
-  });
-  const publish = () => run(async () => {
+  }); };
+  const publish = () => { if (!validate()) return; return run(async () => {
     if (dirty) await saveBookingFormDraft(serviceId, { definition: working, token: config.draft?.token });
     const fresh = await getBookingForm(serviceId);
     const result = await bookingFormAction(serviceId, 'publish', { reason, token: fresh.draft?.token });
     setDirty(false); await load(); return `Version ${result.version_no} published. New bookings use it; existing orders keep the version they were booked with.`;
-  });
+  }); };
   const discard = () => run(async () => { await bookingFormAction(serviceId, 'discard', { reason: reason || 'Draft discarded' }); await load(); return 'Draft discarded.'; });
 
   return <>
@@ -80,7 +87,7 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
         </div>
       </div>
       {notice && <p role="status" className="sm-notice">{notice}</p>}
-      {messages.errors.length > 0 && <div role="alert" className="sm-error-text"><strong>Fix before saving:</strong><ul>{messages.errors.map(item => <li key={item}>{item}</li>)}</ul></div>}
+      {messages.errors.some(message => fieldIndexOf(message) === null) && <div role="alert" className="sm-error-text"><strong>Fix before saving:</strong><ul>{messages.errors.filter(message => fieldIndexOf(message) === null).map(item => <li key={item}>{item}</li>)}</ul></div>}
       {messages.warnings.length > 0 && <div className="sm-notice"><strong>Review:</strong><ul>{messages.warnings.map(item => <li key={item}>{item}</li>)}</ul></div>}
 
       <fieldset className="sm-form"><legend>Booking settings</legend>
@@ -91,6 +98,8 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
       </fieldset>
 
       {working.fields.map((field, index) => <FieldEditor key={index} index={index} field={field} config={config} allKeys={working.fields.map(item => item.key).filter(Boolean)}
+        errors={submitted ? localErrors[index] : {}} serverErrors={messages.errors.filter(message => fieldIndexOf(message) === index)}
+        keyLocked={Boolean(field.key && config.published?.definition.fields.some(publishedField => publishedField.key === field.key))}
         onChange={patch => setField(index, patch)} onMove={delta => move(index, delta)} last={index === working.fields.length - 1}
         onRemove={() => update({ ...working, fields: working.fields.filter((_, i) => i !== index) })} variantName={variantName} />)}
       {!working.fields.length && <EmptyState title="No additional booking fields" description="Only applicant details are collected. Add fields for the service-specific information your team needs." />}
@@ -122,6 +131,10 @@ function FieldEditor({ field, index, config, allKeys, errors, serverErrors, keyL
   const others = allKeys.filter(key => key !== field.key);
   const v = field.validation || {};
   const id = (name: string) => `bf-${index}-${name}`;
+  const labelServerError = serverErrors.find(message => /label|question/i.test(message));
+  const keyServerError = serverErrors.find(message => /key|field name/i.test(message));
+  const optionsServerError = serverErrors.find(message => /option|choice/i.test(message));
+  const otherServerErrors = serverErrors.filter(message => ![labelServerError, keyServerError, optionsServerError].includes(message));
   const [optionText, setOptionText] = useState(() => optionsText(field));
   const setValidation = (name: string, value: string) => { const next: Record<string, string | number> = { ...v }; if (value === '') delete next[name]; else next[name] = ['format', 'min_date', 'max_date'].includes(name) ? value : Number(value); onChange({ validation: next }); };
   const advancedCount = [field.placeholder, field.help_text, field.prefill, field.visible_when, field.required_when, field.variant_ids, Object.keys(v).length ? 1 : null, field.is_active ? null : 1].filter(Boolean).length;
@@ -136,8 +149,12 @@ function FieldEditor({ field, index, config, allKeys, errors, serverErrors, keyL
       </div>
     </div>
     <div className="sm-bf-basic">
-      <FormField label="Question" id={id('label')} error={errors.label} required>
-        <input id={id('label')} value={field.label} maxLength={120} placeholder="e.g. Preferred date" onChange={event => onChange({ label: event.target.value })} {...errorProps(id('label'), errors.label)} />
+      <FormField label="Question" id={id('label')} error={errors.label || labelServerError} required>
+        <input id={id('label')} value={field.label} maxLength={120} placeholder="e.g. Preferred date" onChange={event => {
+          const label = event.target.value;
+          const key = !keyLocked && (!field.key || field.key === keyFromLabel(field.label)) ? keyFromLabel(label) : field.key;
+          onChange({ label, key });
+        }} {...errorProps(id('label'), errors.label || labelServerError)} />
       </FormField>
       <FormField label="Answer type" id={id('type')} required>
         <select id={id('type')} value={field.input_type} onChange={event => onChange({ input_type: event.target.value as BookingInputType })}>
@@ -151,16 +168,16 @@ function FieldEditor({ field, index, config, allKeys, errors, serverErrors, keyL
           <label><input type="radio" name={id('required')} checked={!field.is_required} onChange={() => onChange({ is_required: false })} />Optional</label>
         </div>
       </div>
-      {CHOICE_TYPES.includes(field.input_type) && <div className="sm-span"><FormField label={field.input_type === 'checkbox' ? 'Options (leave empty for a single tick box)' : 'Options, one per line'} id={id('options')} error={errors.options} required={field.input_type !== 'checkbox'}>
-        <textarea id={id('options')} rows={3} value={optionText} placeholder={'Option 1\nOption 2'} onChange={event => { setOptionText(event.target.value); onChange({ options: parseOptions(event.target.value) }); }} {...errorProps(id('options'), errors.options)} />
+      {CHOICE_TYPES.includes(field.input_type) && <div className="sm-span"><FormField label={field.input_type === 'checkbox' ? 'Options (leave empty for a single tick box)' : 'Options, one per line'} id={id('options')} error={errors.options || optionsServerError} required={field.input_type !== 'checkbox'}>
+        <textarea id={id('options')} rows={3} value={optionText} placeholder={'Option 1\nOption 2'} onChange={event => { setOptionText(event.target.value); onChange({ options: parseOptions(event.target.value) }); }} {...errorProps(id('options'), errors.options || optionsServerError)} />
       </FormField></div>}
-      {serverErrors.map(message => <p key={message} className="sm-field-error sm-span" role="alert">{message}</p>)}
+      {otherServerErrors.map(message => <p key={message} className="sm-field-error sm-span" role="alert">{message}</p>)}
     </div>
-    <details className="sm-collapsible" open={Boolean(errors.key)}>
+    <details className="sm-collapsible" open={Boolean(errors.key || keyServerError)}>
       <summary>More options <small>{advancedCount ? `${advancedCount} set` : 'Key, hint, conditions, variants'}</small></summary>
       <div className="sm-form sm-bf-advanced">
-        <FormField label="Field key" id={id('key')} error={errors.key} required hint={keyLocked ? 'Published key: answers are stored under it, so it cannot be renamed.' : 'Created from the question. Answers are stored under it.'}>
-          <input id={id('key')} value={field.key} maxLength={50} readOnly={keyLocked} onChange={event => onChange({ key: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} {...errorProps(id('key'), errors.key)} />
+        <FormField label="Field key" id={id('key')} error={errors.key || keyServerError} required hint={keyLocked ? 'Published key: answers are stored under it, so it cannot be renamed.' : 'Created from the question. Answers are stored under it.'}>
+          <input id={id('key')} value={field.key} maxLength={50} readOnly={keyLocked} onChange={event => onChange({ key: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} {...errorProps(id('key'), errors.key || keyServerError)} />
         </FormField>
         <FormField label="Placeholder" id={id('placeholder')}><input id={id('placeholder')} value={field.placeholder || ''} maxLength={120} onChange={event => onChange({ placeholder: event.target.value || null })} /></FormField>
         <FormField label="Help text" id={id('help')}><input id={id('help')} value={field.help_text || ''} maxLength={300} onChange={event => onChange({ help_text: event.target.value || null })} /></FormField>

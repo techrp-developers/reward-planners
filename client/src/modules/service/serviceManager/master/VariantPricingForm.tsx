@@ -27,7 +27,7 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
   const [touched, setTouched] = useState<Set<PricingField>>(() => new Set());
   const [submitted, setSubmitted] = useState(false), [saving, setSaving] = useState(false);
   const [serverErrors, setServerErrors] = useState<PricingErrors>({});
-  const [preview, setPreview] = useState<PreviewResult | null>(null), [previewing, setPreviewing] = useState(false), [previewError, setPreviewError] = useState('');
+  const [previewState, setPreviewState] = useState<{ body: string; result: PreviewResult } | null>(null), [previewing, setPreviewing] = useState(false), [previewError, setPreviewError] = useState('');
   const request = useRef<AbortController | null>(null);
   const form = useRef<HTMLFormElement>(null);
 
@@ -37,12 +37,7 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
   const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
   const canConfigure = Boolean(rewardCapability?.can_configure);
   const context = { mode, serviceGstRate: service.gst_rate, live, mrpSupported, capability: rewardCapability, initial };
-  const regularPayable = preview?.steps?.regular_payable ?? null;
-  const errors = validatePricing(values, { ...context, regularPayable });
   const inputErrors = validatePricing(values, context);
-  const id = (name: string) => `pf-${variant.id}-${name}`;
-  const errorFor = (field: PricingField) => serverErrors[field] ?? (submitted || touched.has(field) ? errors[field] : undefined);
-  const invalid = (field: PricingField) => ({ 'aria-invalid': Boolean(errorFor(field)) || undefined, 'aria-describedby': errorFor(field) ? id(`${field}-error`) : undefined });
 
   const set = <K extends keyof PricingValues>(field: K, value: PricingValues[K]) => {
     setValues(current => ({ ...current, [field]: value }));
@@ -55,14 +50,22 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
   // Debounced server preview for the current valid inputs; stale requests are aborted.
   const previewBody = enquiryOnly || blocksPreview(inputErrors) ? null
     : JSON.stringify({ ...pricingBody({ ...values, mrp_ack: false, reward_ack: false, confirm_live: false }, { ...context, pricingMode, version: variant.version }), variant_id: variant.id, service_gst_rate: service.gst_rate, service_pricing_mode: service.pricing_mode });
+  const preview = previewBody && previewState?.body === previewBody ? previewState.result : null;
+  const previewBusy = previewing || Boolean(previewBody && previewState?.body !== previewBody);
+  const regularPayable = preview?.steps?.regular_payable ?? null;
+  const errors = validatePricing(values, { ...context, regularPayable });
+  const id = (name: string) => `pf-${variant.id}-${name}`;
+  const errorFor = (field: PricingField) => serverErrors[field] ?? (submitted || touched.has(field) ? errors[field] : undefined);
+  const invalid = (field: PricingField) => ({ 'aria-invalid': Boolean(errorFor(field)) || undefined, 'aria-describedby': errorFor(field) ? id(`${field}-error`) : undefined });
   useEffect(() => {
     request.current?.abort();
+    setPreviewError('');
     if (!previewBody) { request.current = null; setPreviewing(false); return; }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       request.current = controller; setPreviewing(true);
       previewPricing(JSON.parse(previewBody) as Record<string, unknown>, controller.signal)
-        .then(result => { if (request.current === controller) { setPreview(result); setPreviewError(''); } })
+        .then(result => { if (request.current === controller) setPreviewState({ body: previewBody, result }); })
         .catch(err => { if (request.current === controller && !axios.isCancel(err)) setPreviewError(workspaceError(err)); })
         .finally(() => { if (request.current === controller) { request.current = null; setPreviewing(false); } });
     }, PREVIEW_DELAY);
@@ -105,10 +108,10 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
     </div> : <div className="sm-pricing-layout"><div className="sm-pricing-config">
       <Section title="Service Pricing">
         {mrpSupported && <FormField label="MRP (₹)" hint="Optional. The approved comparison price, including GST and fixed fees." id={id('approved_mrp')} error={errorFor('approved_mrp')}>
-          <input id={id('approved_mrp')} inputMode="decimal" value={values.approved_mrp} onChange={event => set('approved_mrp', event.target.value)} {...invalid('approved_mrp')} />
+          <input id={id('approved_mrp')} type="number" min="0" step="0.01" inputMode="decimal" value={values.approved_mrp} onChange={event => set('approved_mrp', event.target.value)} {...invalid('approved_mrp')} />
         </FormField>}
         <FormField label={priceLabel(mode, values.gst_type)} id={id('price')} error={errorFor('price')} required>
-          <input id={id('price')} inputMode="decimal" value={values.price} onChange={event => set('price', event.target.value)} {...invalid('price')} />
+          <input id={id('price')} type="number" min="0" step="0.01" inputMode="decimal" value={values.price} onChange={event => set('price', event.target.value)} {...invalid('price')} />
         </FormField>
         {mrpSupported && mrpChanged(values, initial) && values.approved_mrp.trim() !== '' && <div className="sm-span">
           <label className="sm-checkbox"><input type="checkbox" checked={values.mrp_ack} onChange={event => set('mrp_ack', event.target.checked)} {...invalid('mrp_ack')} />This MRP is the approved regular comparison price.</label>
@@ -127,7 +130,7 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
           </div>
           {values.gst_type !== 'not_applicable' ? <FormField label="GST rate (%)" id={id('gst_rate')} error={errorFor('gst_rate')} required={!(Number(service.gst_rate) > 0)}
             hint={Number(service.gst_rate) > 0 ? `Blank uses the service default ${Number(service.gst_rate)}%.` : undefined}>
-            <input id={id('gst_rate')} inputMode="decimal" placeholder={Number(service.gst_rate) > 0 ? String(Number(service.gst_rate)) : ''} value={values.gst_rate} onChange={event => set('gst_rate', event.target.value)} {...invalid('gst_rate')} />
+            <input id={id('gst_rate')} type="number" min="0" max="100" step="0.01" inputMode="decimal" placeholder={Number(service.gst_rate) > 0 ? String(Number(service.gst_rate)) : ''} value={values.gst_rate} onChange={event => set('gst_rate', event.target.value)} {...invalid('gst_rate')} />
           </FormField> : <p className="sm-help sm-span">No GST is charged on this variant (0%). Use this only where finance has confirmed GST does not apply.<FieldError id={id('gst_rate-error')} message={errorFor('gst_rate')} /></p>}
         </>}
       </Section>
@@ -150,7 +153,7 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
     </div>
 
     <aside className="sm-pricing-preview" aria-label="Pricing preview">
-      <PricingPreview preview={preview} values={values} mode={mode} busy={previewing} error={previewError} blocked={!previewBody} />
+      <PricingPreview preview={preview} values={values} mode={mode} busy={previewBusy} error={previewError} blocked={!previewBody} />
     </aside></div>}
 
     {live && <div>
@@ -186,10 +189,10 @@ function RewardRule({ label, on, type, value, cap, showCap, canEnable, editable,
       <div className="sm-field"><label htmlFor={`${id}-type`}>{prefix === 'earn' ? 'Earn type' : 'Redeem type'}</label>
         <select id={`${id}-type`} value={type} disabled={!editable} onChange={event => onType(event.target.value as RewardType)}><option value="fixed">Fixed Coins</option><option value="percentage">Percentage</option></select></div>
       <div className="sm-field"><label htmlFor={`${id}-value`}>{prefix === 'earn' ? 'Earn value' : 'Redeem value'} {type === 'fixed' ? '(RP Coins)' : '(%)'}</label>
-        <input id={`${id}-value`} inputMode="decimal" value={value} disabled={!editable} onChange={event => onValue(event.target.value)} {...invalid(`${prefix}_value`)} />
+        <input id={`${id}-value`} type="number" min="0" step={type === 'fixed' ? '1' : '0.01'} inputMode="decimal" value={value} disabled={!editable} onChange={event => onValue(event.target.value)} {...invalid(`${prefix}_value`)} />
         <FieldError id={`${id}_value-error`} message={errors.value} /></div>
       {showCap && <div className="sm-field"><label htmlFor={`${id}-cap`}>Maximum coins <span className="sm-optional">(optional)</span></label>
-        <input id={`${id}-cap`} inputMode="numeric" value={cap} disabled={!editable} onChange={event => onCap(event.target.value)} {...invalid(`${prefix}_cap`)} />
+        <input id={`${id}-cap`} type="number" min="0" step="1" inputMode="numeric" value={cap} disabled={!editable} onChange={event => onCap(event.target.value)} {...invalid(`${prefix}_cap`)} />
         <FieldError id={`${id}_cap-error`} message={errors.cap} /></div>}
     </div>}
   </div>;

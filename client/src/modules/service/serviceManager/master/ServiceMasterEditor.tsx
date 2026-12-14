@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { api } from '../../../../common/api/api';
 import { assetUrl, inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
-import { ConflictNotice, Drawer, EmptyState, ErrorState, LoadingState, PageHeader, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
+import { ConflictNotice, Drawer, EmptyState, ErrorState, FieldError, FormField, LoadingState, PageHeader, RefreshStatus, StatusBadge, errorProps } from '../shared/WorkspaceUI';
 import { useServiceRead, useServiceSnapshot } from '../shared/serviceRefresh';
 import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
@@ -11,6 +11,7 @@ import DocumentsTab from './DocumentsTab';
 import ServiceContentTab from './ServiceContentTab';
 import VariantPricingForm from './VariantPricingForm';
 import { PRICING_MODES, pricingModeHelp, getMasterService, getRewardRuleCapability, getServiceContent, masterApi, masterCategories, modeLabel, previewPricing, type EnquiryField, type MasterRow, type PricingMode, type PreviewResult, type RewardRuleCapability, type ServiceContent, type ServiceDetail, type Variant } from './masterApi';
+import { fieldIndexOf, hasErrors, keyFromLabel, validateEnquiryFields, type EnquiryFieldDraft } from './formFieldRules';
 
 const sections = ['basic', 'variants', 'pricing', 'information', 'documents', 'booking', 'preview'] as const;
 type Section = typeof sections[number];
@@ -294,14 +295,32 @@ function enquiryChoices(options: string | null) {
 function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceDetail; onSaved: (message: string) => void; onDirty: (dirty: boolean) => void; onOpenContent: () => void }) {
   const [fields, setFields] = useState<EditableEnquiryField[]>(() => data.enquiry_fields.map(({ options, ...field }) => ({ ...field, key: String(field.id), originalOptions: options, optionsText: enquiryChoices(options) })));
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
-  const edit = (key: string, patch: Partial<EditableEnquiryField>) => { setFields(current => current.map(field => field.key === key ? { ...field, ...patch } : field)); onDirty(true); };
+  const [submitted, setSubmitted] = useState(false), [serverFieldErrors, setServerFieldErrors] = useState<{ index: number; message: string }[]>([]);
+  const drafts: EnquiryFieldDraft[] = fields.map(({ label, field_name, field_type, optionsText, originalOptions }) => ({ label, field_name, field_type, optionsText, originalOptions }));
+  const validationErrors = validateEnquiryFields(drafts);
+  const edit = (key: string, patch: Partial<EditableEnquiryField>) => {
+    setFields(current => current.map(field => {
+      if (field.key !== key) return field;
+      if (patch.label === undefined) return { ...field, ...patch };
+      const field_name = !field.id && (!field.field_name || field.field_name.startsWith('question_') || field.field_name === keyFromLabel(field.label))
+        ? keyFromLabel(patch.label) : field.field_name;
+      return { ...field, ...patch, field_name };
+    }));
+    setError(''); setServerFieldErrors([]); onDirty(true);
+  };
   const addField = () => {
     const key = crypto.randomUUID();
-    setFields(current => [...current, { key, label: '', field_name: `question_${key.replaceAll('-', '')}`, field_type: 'text', optionsText: '', is_required: 0 }]);
+    setFields(current => [...current, { key, label: '', field_name: '', field_type: 'text', optionsText: '', is_required: 0 }]);
+    setSubmitted(false); setError(''); setServerFieldErrors([]);
     onDirty(true);
   };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); setSaving(true); setError('');
+    event.preventDefault(); setSubmitted(true); setError(''); setServerFieldErrors([]);
+    if (hasErrors(validationErrors)) {
+      window.requestAnimationFrame(() => document.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus());
+      return;
+    }
+    setSaving(true);
     try {
       await api.put(`${masterApi}/services/${data.service.id}/enquiry-form`, { version: data.enquiry_version,
         fields: fields.map(({ id, label, field_name, field_type, is_required, optionsText, originalOptions }) => ({
@@ -309,19 +328,49 @@ function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceD
           options_text: originalOptions && optionsText === enquiryChoices(originalOptions) ? originalOptions : optionsText,
         })) });
       onSaved('Enquiry form saved.');
-    } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
+    } catch (err) {
+      const responseErrors = (err as { response?: { data?: { errors?: unknown } } }).response?.data?.errors;
+      const messages = Array.isArray(responseErrors) && responseErrors.every(message => typeof message === 'string') ? responseErrors as string[] : [workspaceError(err)];
+      const indexed = messages.flatMap(message => { const index = fieldIndexOf(message); return index === null ? [] : [{ index, message }]; });
+      setServerFieldErrors(indexed); setError(messages.filter(message => fieldIndexOf(message) === null).join(' · '));
+    } finally { setSaving(false); }
   };
-  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void submit(event)}>
+  return <section className="sm-panel"><form className="sm-form" noValidate onSubmit={event => void submit(event)}>
     <h2>Enquiry form</h2><p className="sm-help">These additional fields apply to the whole service. Customer name, mobile, email and city are collected automatically.</p>
     <button type="button" className="sm-text-btn" onClick={onOpenContent}>Edit customer instructions in Service page content</button>
-    {fields.map((field, index) => <fieldset key={field.key}><legend>Field {index + 1}</legend>
-      <label>Label<input required maxLength={255} value={field.label} onChange={event => edit(field.key, { label: event.target.value })} /></label>
-      <details><summary>Field key</summary><label>Field key<input required maxLength={255} pattern="[A-Za-z][A-Za-z0-9_]*" value={field.field_name} onChange={event => edit(field.key, { field_name: event.target.value })} /></label></details>
-      <label>Type<select value={field.field_type} onChange={event => edit(field.key, { field_type: event.target.value })}><option value="text">Short text</option><option value="number">Number</option><option value="textarea">Long text</option><option value="select">Dropdown</option></select></label>
-      {field.field_type === 'select' && <label>Dropdown choices, one per line<textarea required={!field.originalOptions} value={field.optionsText} onChange={event => edit(field.key, { optionsText: event.target.value })} /></label>}
-      <label className="sm-checkbox"><input type="checkbox" checked={Boolean(field.is_required)} onChange={event => edit(field.key, { is_required: Number(event.target.checked) })} />Required</label>
-      <button type="button" className="sm-btn" onClick={() => { setFields(current => current.filter(item => item.key !== field.key)); onDirty(true); }}>Remove field</button>
-    </fieldset>)}
+    {fields.map((field, index) => {
+      const errors = submitted ? validationErrors[index] : {};
+      const serverErrors = serverFieldErrors.filter(item => item.index === index).map(item => item.message);
+      const id = (name: string) => `ef-${field.key}-${name}`;
+      const labelError = errors.label || serverErrors.find(message => /label|question/i.test(message));
+      const keyError = errors.key || serverErrors.find(message => /key|field name/i.test(message));
+      const optionsError = errors.options || serverErrors.find(message => /option|choice/i.test(message));
+      return <fieldset key={field.key}><legend>Field {index + 1}</legend>
+        <FormField label="Question" id={id('label')} error={labelError} required>
+          <input id={id('label')} value={field.label} maxLength={255} onChange={event => edit(field.key, { label: event.target.value })} {...errorProps(id('label'), labelError)} />
+        </FormField>
+        <details open={Boolean(keyError)}><summary>Field key <small>Created from the question; change only if needed.</small></summary>
+          <FormField label="Field key" id={id('key')} error={keyError} required>
+            <input id={id('key')} value={field.field_name} maxLength={255} pattern="[A-Za-z][A-Za-z0-9_]*" onChange={event => edit(field.key, { field_name: event.target.value })} {...errorProps(id('key'), keyError)} />
+          </FormField>
+        </details>
+        <FormField label="Answer type" id={id('type')} required>
+          <select id={id('type')} value={field.field_type} onChange={event => edit(field.key, { field_type: event.target.value })}><option value="text">Short text</option><option value="number">Number</option><option value="textarea">Long text</option><option value="select">Dropdown</option></select>
+        </FormField>
+        {field.field_type === 'select' && <FormField label="Dropdown choices, one per line" id={id('options')} error={optionsError} required>
+          <textarea id={id('options')} rows={3} value={field.optionsText} onChange={event => edit(field.key, { optionsText: event.target.value })} {...errorProps(id('options'), optionsError)} />
+        </FormField>}
+        <div className="sm-field">
+          <span className="sm-field-label" id={id('required-label')}>Answer is</span>
+          <div className="sm-segmented" role="radiogroup" aria-labelledby={id('required-label')}>
+            <label><input type="radio" name={id('required')} checked={Boolean(field.is_required)} onChange={() => edit(field.key, { is_required: 1 })} />Mandatory</label>
+            <label><input type="radio" name={id('required')} checked={!field.is_required} onChange={() => edit(field.key, { is_required: 0 })} />Optional</label>
+          </div>
+        </div>
+        {serverErrors.filter(message => !/label|question|key|field name|option|choice/i.test(message)).map(message => <FieldError key={message} id={id('server-error')} message={message} />)}
+        <button type="button" className="sm-btn" onClick={() => { setFields(current => current.filter(item => item.key !== field.key)); setError(''); setServerFieldErrors([]); onDirty(true); }}>Remove field</button>
+      </fieldset>;
+    })}
     {error && <ErrorState title="Enquiry form could not be saved" message={error} />}
     <footer><button type="button" className="sm-btn" disabled={fields.length >= 50} onClick={addField}>Add field</button><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save enquiry form'}</button></footer>
   </form></section>;
