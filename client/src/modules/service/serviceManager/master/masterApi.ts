@@ -29,8 +29,8 @@ export interface MasterServiceRow {
   variant_count: number; pricing_mode: PricingMode | 'mixed'; price_from: string | null;
   rewards_configured: boolean; publication_status: Publication; has_staging: number; has_description: number;
 }
-export const listMasterServices = async (params: Record<string, string | number | undefined>) =>
-  (await api.get<{ data: PageData<MasterServiceRow> }>(`${masterApi}/services`, { params: { ...params, view: 'services' } })).data.data;
+export const listMasterServices = async (params: Record<string, string | number | undefined>, signal?: AbortSignal) =>
+  (await api.get<{ data: PageData<MasterServiceRow> }>(`${masterApi}/services`, { params: { ...params, view: 'services' }, signal })).data.data;
 export interface Quote extends PricingFields {
   professional_fee: string; promo_discount: string; applied_reward_redemption: string; reward_coins_used: number;
   taxable_amount: string | null; order_price: string; reward_coins: number; reward_fraction_pending: boolean; redemption_tax_treatment?: string;
@@ -100,9 +100,9 @@ export interface RewardRuleCapability {
 }
 export interface MasterList extends PageData<MasterRow> { mrp_supported: boolean; }
 export const listMaster = async (params: Record<string, string | number | undefined>) => (await api.get<{ data: MasterList }>(`${masterApi}/services`, { params })).data.data;
-export const getMasterService = async (id: number | string) => (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${id}`, { params: { scope: 'in_house' } })).data.data;
-export const masterCategories = async () => (await api.get<{ data: { id: number; name: string; service_scope: string | null; status: number }[] }>(`${masterApi}/categories`)).data.data;
-export const previewPricing = async (body: Record<string, unknown>) => (await api.post<{ data: PreviewResult }>(`${masterApi}/pricing/preview`, body)).data.data;
+export const getMasterService = async (id: number | string, signal?: AbortSignal) => (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${id}`, { params: { scope: 'in_house' }, signal })).data.data;
+export const masterCategories = async (signal?: AbortSignal) => (await api.get<{ data: { id: number; name: string; service_scope: string | null; status: number }[] }>(`${masterApi}/categories`, { signal })).data.data;
+export const previewPricing = async (body: Record<string, unknown>, signal?: AbortSignal) => (await api.post<{ data: PreviewResult }>(`${masterApi}/pricing/preview`, body, { signal })).data.data;
 export const getRewardRuleCapability = async () => (await api.get<{ data: RewardRuleCapability }>(`${workspaceApi}/reward-rules/capabilities`)).data.data;
 export const publicationAction = async (id: number, action: 'publish' | 'unpublish' | 'archive' | 'discard-staged', body: Record<string, unknown>) => (await api.post(`${masterApi}/services/${id}/${action}`, body)).data.data;
 export async function downloadFile(path: string, fileName: string) {
@@ -135,7 +135,7 @@ export interface BookingFormConfig {
   published: BookingFormVersion | null; draft: BookingFormVersion | null; documents: BookingDocument[]; orders_with_snapshot: number; enquiry_only: boolean;
 }
 const bookingForm = (id: number) => `${masterApi}/services/${id}/booking-form`;
-export const getBookingForm = async (id: number) => (await api.get<{ data: BookingFormConfig }>(bookingForm(id))).data.data;
+export const getBookingForm = async (id: number, signal?: AbortSignal) => (await api.get<{ data: BookingFormConfig }>(bookingForm(id), { signal })).data.data;
 export const saveBookingFormDraft = async (id: number, body: { definition: BookingDefinition; token?: string }) => (await api.put<{ data: { draft: BookingFormVersion; warnings: string[] } }>(`${bookingForm(id)}/draft`, body)).data.data;
 export const bookingFormAction = async (id: number, action: 'publish' | 'discard', body: { reason?: string; token?: string }) => (await api.post<{ data: { version_no?: number; warnings?: string[]; discarded?: boolean } }>(`${bookingForm(id)}/${action}`, body)).data.data;
 export const bookingFormVersions = async (id: number) => (await api.get<{ data: { id: number; version_no: number; state: string; note: string | null; published_at: string | null; updated_at: string; published_by_name: string | null }[] }>(`${bookingForm(id)}/versions`)).data.data;
@@ -168,7 +168,7 @@ export interface DocumentPreview {
   excluded: { document_key: string; document_name: string; reason: string }[];
 }
 const documentsPath = (id: number) => `${masterApi}/services/${id}/documents`;
-export const getDocumentConfig = async (id: number) => (await api.get<{ data: DocumentConfig }>(documentsPath(id))).data.data;
+export const getDocumentConfig = async (id: number, signal?: AbortSignal) => (await api.get<{ data: DocumentConfig }>(documentsPath(id), { signal })).data.data;
 export const saveDocumentDraft = async (id: number, body: { definition: { documents: DocumentDefinitionItem[] }; token?: string }) => (await api.put<{ data: { draft: DocumentVersion; warnings: string[] } }>(`${documentsPath(id)}/draft`, body)).data.data;
 export const documentAction = async (id: number, action: 'submit' | 'approve' | 'send-back' | 'publish' | 'discard', body: { token?: string; note?: string; reason?: string }) => (await api.post<{ data: Record<string, unknown> }>(`${documentsPath(id)}/${action}`, body)).data.data;
 export const previewDocuments = async (id: number, body: { source: 'draft' | 'live'; variant_id: number | null; answers: Record<string, unknown> }) => (await api.post<{ data: DocumentPreview }>(`${documentsPath(id)}/preview`, body)).data.data;
@@ -206,7 +206,7 @@ export interface ServiceContent {
   common: { value: ContentValues; configured: Record<ContentSection, boolean> };
   by_variant: Record<string, VariantContent>;
 }
-export const getServiceContent = async (id: number) => (await api.get<{ data: ServiceContent }>(`${masterApi}/services/${id}/content`)).data.data;
+export const getServiceContent = async (id: number, signal?: AbortSignal) => (await api.get<{ data: ServiceContent }>(`${masterApi}/services/${id}/content`, { signal })).data.data;
 /** scope 'common' saves the service-level content; a variant id saves that variant's custom content. */
 export const saveServiceContent = async <K extends ContentSection>(id: number, section: K, body: { scope: 'common' | number; value: ContentValues[K]; reason?: string }) => (await api.put(`${masterApi}/services/${id}/content/${section}`, body)).data.data;
 /** Removes the variant's custom content for the section so it inherits common content again. */

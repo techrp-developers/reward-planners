@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { dateLabel, workspaceError } from '../shared/workspaceApi';
-import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../shared/WorkspaceUI';
+import { ConflictNotice, EmptyState, ErrorState, LoadingState, StatusBadge } from '../shared/WorkspaceUI';
+import { useServiceRead } from '../shared/serviceRefresh';
 import {
   bookingFormAction, getBookingForm, bookingFormVersions, restoreBookingForm, saveBookingFormDraft,
   type BookingDefinition, type BookingField, type BookingFormConfig, type BookingRule,
@@ -18,23 +19,24 @@ const parseOptions = (text: string) => text.split('\n').map(line => line.trim())
  * draft and reach customers only when published; orders keep the version they were booked with.
  */
 export default function BookingFormTab({ serviceId, onDirty }: { serviceId: number; onDirty?: (dirty: boolean) => void }) {
-  const [config, setConfig] = useState<BookingFormConfig | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
+  const query = useServiceRead('booking', 'config', signal => getBookingForm(serviceId, signal), { serviceId });
+  const [config, setConfig] = useState<BookingFormConfig | null>(null);
   const [working, setWorking] = useState<BookingDefinition | null>(null), [dirty, setDirty] = useState(false);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false), [reason] = useState('Booking form updated from Service dashboard'), [versions, setVersions] = useState<Awaited<ReturnType<typeof bookingFormVersions>> | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const data = await getBookingForm(serviceId);
-      setConfig(data); setWorking(structuredClone((data.draft || data.published)?.definition || { fields: [], settings: { address_requirement: 'billing', allow_someone_else: true } })); setDirty(false);
-    } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); }
-  }, [serviceId]);
-  useEffect(() => { void load(); }, [load]);
+  // Adopt refreshed server data only while nothing is being edited; a dirty form is never replaced.
+  const latest = query.data;
+  const apply = (data: BookingFormConfig) => {
+    setConfig(data); setWorking(structuredClone((data.draft || data.published)?.definition || { fields: [], settings: { address_requirement: 'billing', allow_someone_else: true } })); setDirty(false);
+  };
+  if (latest && latest !== config && !dirty) apply(latest);
+  const changedElsewhere = dirty && Boolean(latest && config) && (latest!.draft?.token !== config!.draft?.token || latest!.published?.version_no !== config!.published?.version_no);
+  const load = async () => { await query.refetch({ cancelRefetch: false }); };
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
 
-  if (error) return <section className="sm-panel"><ErrorState message={error} retry={() => void load()} /></section>;
-  if (loading || !config || !working) return <section className="sm-panel"><LoadingState /></section>;
+  if (!config && query.error) return <section className="sm-panel"><ErrorState message={workspaceError(query.error)} retry={() => void load()} /></section>;
+  if (!config || !working) return <section className="sm-panel"><LoadingState /></section>;
 
   const variantName = (id: number) => { const v = config.variants.find(item => Number(item.id) === Number(id)); return v ? v.variant_code || v.title : `#${id}`; };
   const update = (next: BookingDefinition) => { setWorking(next); setDirty(true); setNotice(''); };
@@ -48,17 +50,19 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
 
   const saveDraft = () => run(async () => {
     const result = await saveBookingFormDraft(serviceId, { definition: working, token: config.draft?.token });
-    setMessages({ errors: [], warnings: result.warnings }); await load(); return 'Draft saved. Customers still see the published form until you publish.';
+    setMessages({ errors: [], warnings: result.warnings }); setDirty(false); await load(); return 'Draft saved. Customers still see the published form until you publish.';
   });
   const publish = () => run(async () => {
     if (dirty) await saveBookingFormDraft(serviceId, { definition: working, token: config.draft?.token });
     const fresh = await getBookingForm(serviceId);
     const result = await bookingFormAction(serviceId, 'publish', { reason, token: fresh.draft?.token });
-    await load(); return `Version ${result.version_no} published. New bookings use it; existing orders keep the version they were booked with.`;
+    setDirty(false); await load(); return `Version ${result.version_no} published. New bookings use it; existing orders keep the version they were booked with.`;
   });
   const discard = () => run(async () => { await bookingFormAction(serviceId, 'discard', { reason: reason || 'Draft discarded' }); await load(); return 'Draft discarded.'; });
 
   return <>
+    {changedElsewhere && <ConflictNotice message="This booking form has been updated elsewhere. Review the latest version before saving."
+      onReview={() => { if (window.confirm('Discard your unsaved booking form changes and load the latest version?')) apply(latest!); }} />}
     <section className="sm-panel">
       <div className="sm-notice">
         {config.enquiry_only ? <strong>This service is enquiry-only, so customers use the Enquiry form and this booking form is not shown. You can still prepare it for when the service becomes bookable. </strong> : null}
@@ -104,7 +108,7 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
     {versions && <section className="sm-panel"><div className="sm-toolbar"><strong>Version history</strong><button className="sm-btn" onClick={() => setVersions(null)}>Close</button></div>
       <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Version</th><th>State</th><th>Published</th><th>By</th><th>Reason</th><th /></tr></thead><tbody>
         {versions.map(row => <tr key={row.id}><td>{row.version_no}</td><td><StatusBadge status={row.state} /></td><td>{dateLabel(row.published_at || undefined)}</td><td>{row.published_by_name || '—'}</td><td>{row.note || '—'}</td>
-          <td><button className="sm-btn" disabled={busy} onClick={() => void run(async () => { await restoreBookingForm(serviceId, row.id, reason); setVersions(null); await load(); return `Version ${row.version_no} copied into a new draft. Review and publish it to apply.`; })}><RotateCcw size={14} />Restore as draft</button></td></tr>)}
+          <td><button className="sm-btn" disabled={busy} onClick={() => void run(async () => { await restoreBookingForm(serviceId, row.id, reason); setVersions(null); setDirty(false); await load(); return `Version ${row.version_no} copied into a new draft. Review and publish it to apply.`; })}><RotateCcw size={14} />Restore as draft</button></td></tr>)}
       </tbody></table>{!versions.length && <EmptyState title="No published versions yet" />}</div></section>}
 
     <section className="sm-panel"><div className="sm-notice">Post-payment documents and their conditions are configured in the <strong>Documents</strong> tab (draft, preview, approval, publish). Conditions there use the published booking form answers.</div></section>

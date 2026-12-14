@@ -20,7 +20,7 @@ it('keeps category pagination and links into the category-scoped Service Master'
   mocks.catalogue.mockImplementation(async kind => page(`${kind} record`)); mount();
   await screen.findByText('categories record');
   fireEvent.click(screen.getByRole('button', { name: 'Next page' }));
-  await vi.waitFor(() => expect(mocks.catalogue).toHaveBeenLastCalledWith('categories', expect.objectContaining({ page: 2 })));
+  await vi.waitFor(() => expect(mocks.catalogue.mock.lastCall?.slice(0, 2)).toEqual(['categories', expect.objectContaining({ page: 2 })]));
   expect((await screen.findByRole('link', { name: 'View services' })).getAttribute('href')).toBe('/service/master?category_id=1');
   expect(screen.getByRole('link', { name: 'Add service' }).getAttribute('href')).toBe('/service/master/new?category_id=1');
 });

@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useParams } from 'react-router-dom';
 import { ArrowDown, ArrowUp, CheckCircle2, Eye, GripVertical, History, Pencil, Plus, RefreshCw, Save, Search, Send, Trash2, Undo2, Upload } from 'lucide-react';
 import { api } from '../../../../common/api/api';
 import { dateLabel, inr, workspaceError } from '../shared/workspaceApi';
-import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../shared/WorkspaceUI';
+import { ConflictNotice, Drawer, EmptyState, ErrorState, LoadingState, PageHeader, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
+import { useServiceRead } from '../shared/serviceRefresh';
 import {
   assetPreview, cmsContent, discardHomeDraft, getHomeConfig, homeApi, homeVersions, listBanners, previewHome, publishHome, restoreHomeVersion, saveHomeDraft, searchHome, uploadHomeMedia, validateHomeDraft,
   type Banner, type HomeConfig, type HomeItem, type HomeSection, type ItemType, type PickerRow, type PreviewResult, type SectionDef, type Snapshot,
@@ -29,20 +30,23 @@ const move = <T,>(list: T[], from: number, to: number) => { const next = [...lis
 export default function HomeScreenPage() {
   const { tab = 'layout' } = useParams();
   const [config, setConfig] = useState<HomeConfig | null>(null), [snapshot, setSnapshot] = useState<Snapshot | null>(null), [token, setToken] = useState<string | undefined>();
-  const [labels, setLabels] = useState<Labels>({}), [dirty, setDirty] = useState(false), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false);
+  const [labels, setLabels] = useState<Labels>({}), [dirty, setDirty] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState(''), [notice, setNotice] = useState(''), [preview, setPreview] = useState<PreviewResult | null>(null), [previewOpen, setPreviewOpen] = useState(false);
   const [dialog, setDialog] = useState<null | 'publish' | 'discard' | 'history'>(null);
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const data = await getHomeConfig();
-      setConfig(data); setLabels((data as HomeConfig & { labels: Labels }).labels || {});
-      // Nothing published and no draft: start from what the app shows today, ready to save.
-      const fromBaseline = !data.draft && !data.published && Boolean(data.baseline?.sections.length);
-      setSnapshot(clone(data.draft?.snapshot || data.published?.snapshot || data.baseline || { sections: [] })); setToken(data.draft?.token); setDirty(fromBaseline);
-    } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); }
-  }, []);
-  useEffect(() => { void load(); }, [load]);
+  // The layout refreshes after confirmed saves, publishes and restores (here or elsewhere).
+  // Refreshed data replaces the editor only while it has no unsaved changes; a refresh
+  // never saves or publishes anything.
+  const query = useServiceRead('home', 'config', () => getHomeConfig());
+  const latest = query.data;
+  const apply = (data: HomeConfig) => {
+    setConfig(data); setLabels(current => ({ ...current, ...((data as HomeConfig & { labels: Labels }).labels || {}) }));
+    // Nothing published and no draft: start from what the app shows today, ready to save.
+    const fromBaseline = !data.draft && !data.published && Boolean(data.baseline?.sections.length);
+    setSnapshot(clone(data.draft?.snapshot || data.published?.snapshot || data.baseline || { sections: [] })); setToken(data.draft?.token); setDirty(fromBaseline);
+  };
+  if (latest && latest !== config && !dirty) apply(latest);
+  const changedElsewhere = dirty && Boolean(latest && config) && latest !== config && (latest!.draft?.token !== config!.draft?.token || latest!.published?.version_no !== config!.published?.version_no);
+  const load = async () => { setError(''); await query.refetch({ cancelRefetch: false }); };
   useEffect(() => { if (!dirty) return; const guard = (event: BeforeUnloadEvent) => event.preventDefault(); window.addEventListener('beforeunload', guard); return () => window.removeEventListener('beforeunload', guard); }, [dirty]);
 
   const update = (next: Snapshot) => { setSnapshot(next); setDirty(true); setPreview(null); };
@@ -50,10 +54,9 @@ export default function HomeScreenPage() {
   const addLabel = (key: string, value: Labels[string]) => setLabels(current => ({ ...current, [key]: value }));
   const save = async (): Promise<boolean> => {
     if (!snapshot) return false; setBusy(true); setError('');
-    try { const saved = await saveHomeDraft({ sections: snapshot.sections.map((section, index) => ({ ...section, sort_order: index })) }, token); setToken(saved.token); setSnapshot(saved.snapshot); setDirty(false); setNotice('Draft saved. Customers still see the published layout.'); await refreshConfig(); return true; }
+    try { const saved = await saveHomeDraft({ sections: snapshot.sections.map((section, index) => ({ ...section, sort_order: index })) }, token); setToken(saved.token); setSnapshot(saved.snapshot); setDirty(false); setNotice('Draft saved. Customers still see the published layout.'); await load(); return true; }
     catch (err) { setError(workspaceError(err)); return false; } finally { setBusy(false); }
   };
-  const refreshConfig = async () => { const data = await getHomeConfig(); setConfig(data); setToken(data.draft?.token); setLabels(current => ({ ...current, ...((data as HomeConfig & { labels: Labels }).labels || {}) })); };
   const runPreview = async (state: 'draft' | 'published' = 'draft') => {
     if (dirty && state === 'draft' && !(await save())) return;
     setBusy(true); try { setPreview(await previewHome(state)); setPreviewOpen(true); } catch (err) { setError(workspaceError(err)); } finally { setBusy(false); }
@@ -61,8 +64,8 @@ export default function HomeScreenPage() {
   const validate = async () => { if (dirty && !(await save())) return; setBusy(true); try { const result = await validateHomeDraft(); setNotice(result.errors.length ? `Fix before publishing: ${result.errors.join(' ')}` : result.warnings.length ? `Ready to publish. Notes: ${result.warnings.join(' ')}` : 'The draft is valid and ready to publish.'); } catch (err) { setError(workspaceError(err)); } finally { setBusy(false); } };
 
   if (!HOME_TABS.some(item => item.key === tab)) return <Navigate to="/service/home/layout" replace />;
-  if (loading) return <div className="sm-workspace"><LoadingState /></div>;
-  if (!config || !snapshot) return <div className="sm-workspace"><ErrorState message={error || 'Home configuration unavailable.'} retry={() => void load()} /></div>;
+  if (!config && query.isPending) return <div className="sm-workspace"><LoadingState /></div>;
+  if (!config || !snapshot) return <div className="sm-workspace"><ErrorState message={error || (query.error ? workspaceError(query.error) : 'Home configuration unavailable.')} retry={() => void load()} /></div>;
   const current = HOME_TABS.find(item => item.key === tab)!;
   const hasDraft = Boolean(config.draft) || dirty;
 
@@ -75,6 +78,8 @@ export default function HomeScreenPage() {
       {hasDraft && <button className="sm-btn" disabled={busy} onClick={() => setDialog('discard')}><Undo2 size={15} />Discard draft</button>}
       <button className="sm-btn sm-primary" disabled={busy || !hasDraft} onClick={() => setDialog('publish')}><Send size={15} />Publish changes</button>
     </PageHeader>
+    <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
+    {changedElsewhere && <ConflictNotice message="The Home layout has been updated elsewhere. Review the latest version before saving." onReview={() => { if (window.confirm('Discard your unsaved layout changes and load the latest version?')) apply(latest!); }} />}
     <nav className="sm-tabs" aria-label="Home screen sections">{HOME_TABS.map(item => <Link key={item.key} to={`/service/home/${item.key}`} className={item.key === tab ? 'sm-tab-active' : ''} aria-current={item.key === tab ? 'page' : undefined}>{item.label}</Link>)}</nav>
     {!config.published && <div className="sm-notice" role="status">
       No home layout has been published yet, so the app still shows its built-in home screen and ignores the order set here. {config.baseline ? `The current app home has ${config.baseline.sections.length} sections; ` : ''}save it as a draft, check the preview, then publish to put this screen in control.
@@ -253,10 +258,12 @@ function ItemDrawer({ def, item, name, onSave, onClose }: { def: SectionDef; ite
 
 // ------------------------------------------------------------------ banners
 function BannersTab({ config, snapshot, labels, onSection, onAdd, addLabel, onNotice }: { config: HomeConfig; snapshot: Snapshot; labels: Labels; onSection: (change: (section: HomeSection) => HomeSection) => void; onAdd: () => void; addLabel: (key: string, value: Labels[string]) => void; onNotice: (message: string) => void }) {
-  const [banners, setBanners] = useState<Banner[]>([]), [status, setStatus] = useState(''), [loading, setLoading] = useState(true), [error, setError] = useState('');
+  const [status, setStatus] = useState('');
   const [editing, setEditing] = useState<Banner | null | 'new'>(null), [action, setAction] = useState<{ banner: Banner; action: 'publish' | 'unpublish' | 'archive' } | null>(null);
-  const load = useCallback(async () => { setLoading(true); setError(''); try { setBanners(await listBanners(status || undefined)); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [status]);
-  useEffect(() => { void load(); }, [load]);
+  const bannerQuery = useServiceRead('banners', status, () => listBanners(status || undefined), { keepPrevious: true });
+  const banners: Banner[] = bannerQuery.data || [], loading = bannerQuery.isPending;
+  const error = !bannerQuery.data && bannerQuery.error ? workspaceError(bannerQuery.error) : '';
+  const load = () => bannerQuery.refetch({ cancelRefetch: false });
   const section = snapshot.sections.find(row => row.section_key === 'home_banners');
   const placed = new Set((section?.items || []).map(item => Number(item.banner_id)));
   return <>

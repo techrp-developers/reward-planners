@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { RefreshCw, Search } from 'lucide-react';
 import { inr, workspaceError } from '../shared/workspaceApi';
-import { EmptyState, ErrorState, LoadingState, PageHeader } from '../shared/WorkspaceUI';
+import { EmptyState, ErrorState, LoadingState, PageHeader, RefreshStatus } from '../shared/WorkspaceUI';
+import { operationsInterval, useServiceRead } from '../shared/serviceRefresh';
 import { unpaidOrders, type Reconciliation, type UnpaidOrder, type UnpaidReport } from './diagnosticsApi';
 
 const outcomeText: Record<Reconciliation['outcome'], string> = {
@@ -18,10 +19,11 @@ const closureText: Record<string, string> = { closing: 'Closing (waiting for Raz
  * reconciles with Razorpay first; coins are released only when nothing can still be paid.
  */
 export default function UnpaidOrdersPage() {
-  const [report, setReport] = useState<UnpaidReport | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
+  const query = useServiceRead('unpaid', 'report', () => unpaidOrders.report(), { poll: operationsInterval });
+  const report: UnpaidReport | null = query.data ?? null, loading = query.isPending;
+  const error = !query.data && query.error ? workspaceError(query.error) : '';
   const [checks, setChecks] = useState<Record<string, Reconciliation | string>>({}), [notice, setNotice] = useState('');
-  const load = async () => { setLoading(true); setError(''); try { setReport(await unpaidOrders.report()); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } };
-  useEffect(() => { void load(); }, []);
+  const load = async () => { await query.refetch({ cancelRefetch: false }); };
   const check = async (row: UnpaidOrder) => {
     setChecks(current => ({ ...current, [row.parent_order_id]: 'Checking…' }));
     try { const result = await unpaidOrders.reconcile(row.parent_order_id); setChecks(current => ({ ...current, [row.parent_order_id]: result })); }
@@ -39,8 +41,9 @@ export default function UnpaidOrdersPage() {
 
   return <div className="sm-workspace">
     <PageHeader eyebrow="In-House Services" title="Unpaid orders" description="Orders waiting for payment, the coins they hold and how each was closed. Nothing here deletes an order.">
-      <button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} />Refresh</button>
+      <button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} className={query.isFetching ? 'sm-spin' : ''} />Refresh</button>
     </PageHeader>
+    <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
     {notice && <div className="sm-notice" role="status">{notice}</div>}
     {error ? <ErrorState message={error} retry={() => void load()} /> : loading || !report ? <LoadingState /> : <>
       <section className="sm-panel"><div className="sm-table-wrap"><table className="sm-table"><tbody>

@@ -1,31 +1,28 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { FileSpreadsheet, Plus, Search } from 'lucide-react';
-import { inr, workspaceError, type PageData } from '../shared/workspaceApi';
-import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, StatusBadge } from '../shared/WorkspaceUI';
-import { listMasterServices, masterCategories, modeLabel, publicationAction, type MasterRow, type MasterServiceRow, type Variant } from './masterApi';
+import { inr, workspaceError } from '../shared/workspaceApi';
+import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
+import { listMasterServices, masterCategories, modeLabel, publicationAction, type MasterRow, type Variant } from './masterApi';
+
+import { useDebouncedServiceSearch, useServiceRead } from '../shared/serviceRefresh';
 
 type Action = { row: MasterRow; action: 'publish' | 'unpublish' | 'archive' | 'discard-staged' };
 const actionText = { publish: 'Publish service', unpublish: 'Unpublish (move to draft)', archive: 'Archive service', 'discard-staged': 'Discard staged pricing' };
 
 export default function ServiceMasterPage() {
   const [params] = useSearchParams();
-  const [data, setData] = useState<PageData<MasterServiceRow>>({ rows: [], total: 0, page: 1, limit: 25 });
-  const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
   const [search, setSearch] = useState(''), [category, setCategory] = useState(params.get('category_id') || ''), [mode, setMode] = useState('');
   const [publication, setPublication] = useState(''), [page, setPage] = useState(1);
-  const [loading, setLoading] = useState(true), [error, setError] = useState('');
-  const requestId = useRef(0);
-  const load = useCallback(async () => {
-    const id = ++requestId.current; setLoading(true); setError('');
-    try {
-      const result = await listMasterServices({ page, limit: 25, search: search || undefined, category_id: category || undefined, pricing_mode: mode || undefined, publication_status: publication || undefined, sort: 'name' });
-      if (id === requestId.current) setData(result);
-    } catch (err) { if (id === requestId.current) setError(workspaceError(err)); }
-    finally { if (id === requestId.current) setLoading(false); }
-  }, [page, search, category, mode, publication]);
-  useEffect(() => { const timer = window.setTimeout(() => { void load(); }, 200); return () => { window.clearTimeout(timer); requestId.current++; }; }, [load]);
-  useEffect(() => { void masterCategories().then(rows => setCategories(rows.filter(row => row.service_scope === 'in_house'))).catch(() => {}); }, []);
+  const term = useDebouncedServiceSearch(search);
+  const filters = { page, limit: 25, search: term || undefined, category_id: category || undefined, pricing_mode: mode || undefined, publication_status: publication || undefined, sort: 'name' };
+  const query = useServiceRead('master', filters, signal => listMasterServices(filters, signal), { enabled: term === search, keepPrevious: true });
+  const categoryQuery = useServiceRead('categories', 'master', masterCategories);
+  const categories = (categoryQuery.data || []).filter(row => row.service_scope === 'in_house');
+  const data = query.data || { rows: [], total: 0 };
+  const loading = query.isPending;
+  const error = query.error && !query.data ? workspaceError(query.error) : '';
+  const load = () => query.refetch({ cancelRefetch: false });
   const reset = (fn: () => void) => { fn(); setPage(1); };
   const shortcut = params.get('section');
   const section = shortcut === 'variants' || shortcut === 'pricing' ? `?section=${shortcut}` : '';
@@ -36,6 +33,7 @@ export default function ServiceMasterPage() {
       <Link className="sm-btn" to="/service/master-import"><FileSpreadsheet size={15} />Bulk import</Link>
       <Link className="sm-btn sm-primary" to={`/service/master/new${category ? `?category_id=${category}` : ''}`}><Plus size={15} />Add service</Link>
     </PageHeader>
+    <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
     <section className="sm-panel">
       <div className="sm-toolbar">
         <label className="sm-search"><Search size={16} /><input aria-label="Search services" placeholder="Search name or code" value={search} maxLength={100} onChange={event => reset(() => setSearch(event.target.value))} /></label>

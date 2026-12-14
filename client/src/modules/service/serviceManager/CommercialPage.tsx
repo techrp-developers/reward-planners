@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import { History, Pencil, RefreshCw } from 'lucide-react';
 import { api } from '../../../common/api/api';
 import { catalogueOptions, dateLabel, inr, workspaceApi, workspaceError, type CatalogueRow, type PageData } from './shared/workspaceApi';
-import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, StatusBadge } from './shared/WorkspaceUI';
+import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from './shared/WorkspaceUI';
+import { useServiceRead } from './shared/serviceRefresh';
 import { getRewardRuleCapability, listMaster, masterApi, previewPricing, type MasterList, type MasterRow, type PreviewResult, type RewardRuleCapability } from './master/masterApi';
 
 const unavailableCapability: RewardRuleCapability = {
@@ -269,25 +270,15 @@ interface AuditRow {
   before_json: Record<string, unknown> | string | null; after_json: Record<string, unknown> | string | null;
 }
 export function ActivityPage() {
-  const [data, setData] = useState<PageData<AuditRow>>({ rows: [], total: 0, page: 1, limit: 20 });
   const [page, setPage] = useState(1);
-  const [error, setError] = useState('');
-  const [loading, setLoading] = useState(true);
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const response = await api.get(`${workspaceApi}/audit-logs`, { params: { page, action: new URLSearchParams(window.location.search).get('action') || undefined } });
-      setData(response.data.data);
-    } catch (err) {
-      setError(workspaceError(err));
-    } finally {
-      setLoading(false);
-    }
-  }, [page]);
-  useEffect(() => { void load(); }, [load]);
+  const action = new URLSearchParams(window.location.search).get('action') || undefined;
+  const query = useServiceRead('activity', { page, action }, async signal => (await api.get<{ data: PageData<AuditRow> }>(`${workspaceApi}/audit-logs`, { params: { page, action }, signal })).data.data, { keepPrevious: true });
+  const data = query.data || { rows: [], total: 0, page: 1, limit: 20 }, loading = query.isPending;
+  const error = !query.data && query.error ? workspaceError(query.error) : '';
+  const load = () => query.refetch({ cancelRefetch: false });
   return <div className="sm-workspace">
-    <PageHeader title="Activity Logs" description="Recorded changes to In-House catalogue, prices and reward settings."><button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} />Refresh</button></PageHeader>
+    <PageHeader title="Activity Logs" description="Recorded changes to In-House catalogue, prices and reward settings."><button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} className={query.isFetching ? 'sm-spin' : ''} />Refresh</button></PageHeader>
+    <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
     <section className="sm-panel">
       {error ? <ErrorState message={error} retry={() => void load()} /> : loading ? <LoadingState /> : <>
         <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Change</th><th>Manager</th><th>Reason</th><th>Recorded at</th><th>History</th></tr></thead><tbody>{data.rows.map(row => <tr key={row.id}>

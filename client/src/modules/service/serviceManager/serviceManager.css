@@ -134,6 +134,12 @@
 .sm-empty p { margin-top: var(--sm-space-2); }
 .sm-skeletons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--sm-space-4); }
 .sm-skeleton { height: 124px; border: 1px solid var(--sm-border); border-radius: var(--sm-radius-lg); background: linear-gradient(100deg, var(--sm-surface-muted), var(--sm-surface), var(--sm-surface-muted)); background-size: 200%; animation: sm-shimmer 1.4s ease-in-out infinite; }
+/* Background synchronisation: a quiet line, never a loader. Fixed height avoids layout shift. */
+.sm-sync { display: flex; align-items: center; gap: var(--sm-space-2); min-height: 32px; margin: 0; font-size: 12px; color: var(--sm-text-secondary); }
+.sm-sync-error { color: var(--sm-danger); }
+.sm-spin { animation: sm-spin 1s linear infinite; }
+@keyframes sm-spin { to { transform: rotate(360deg); } }
+.sm-conflict { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--sm-space-3); border-left-color: var(--sm-warning); }
 @keyframes sm-shimmer { 0% { background-position: 200%; } 100% { background-position: -200%; } }
 
 /* -------------------------------------------------------- search & tables */

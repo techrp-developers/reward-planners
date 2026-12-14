@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Fragment, useEffect, useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Plus, Trash2 } from 'lucide-react';
 import { workspaceError } from '../shared/workspaceApi';
-import { ErrorState, LoadingState } from '../shared/WorkspaceUI';
+import { ConflictNotice, ErrorState, LoadingState } from '../shared/WorkspaceUI';
+import { useServiceRead } from '../shared/serviceRefresh';
 import {
   getServiceContent, resetServiceContent, saveServiceContent,
   type ContentLines, type ContentSection, type ContentSource, type ContentValues, type DescriptionContent, type FaqContent,
@@ -21,19 +22,40 @@ const toLines = (text: string) => text.split('\n').map(line => line.trim()).filt
  * variant uses it per section unless that section is customised for the variant.
  */
 export default function ServiceContentTab({ serviceId, initialVariantId, previewOnly = false, onOpenDocuments, onDirty }: { serviceId: number; initialVariantId?: number | null; previewOnly?: boolean; onOpenDocuments: () => void; onDirty?: (dirty: boolean) => void }) {
-  const [data, setData] = useState<ServiceContent | null>(null), [error, setError] = useState(''), [scope, setScope] = useState<Scope>(initialVariantId ?? 'common');
-  const [dirtySections, setDirtySections] = useState<ContentSection[]>([]);
-  useEffect(() => { onDirty?.(dirtySections.length > 0); }, [dirtySections, onDirty]);
-  const load = useCallback(() => getServiceContent(serviceId).then(next => { setError(''); setData(next); }, err => setError(workspaceError(err))), [serviceId]);
-  useEffect(() => { void getServiceContent(serviceId).then(next => { setError(''); setData(next); }, err => setError(workspaceError(err))); }, [serviceId]);
-  if (error) return <ErrorState message={error} retry={() => void load()} />;
-  if (!data) return <LoadingState />;
+  const [scope, setScope] = useState<Scope>(initialVariantId ?? 'common');
+  // Content refreshes after any confirmed save. A section being edited keeps the snapshot it
+  // was opened with, so a refresh never replaces unsaved text; other sections stay live.
+  const query = useServiceRead('content', 'detail', signal => getServiceContent(serviceId, signal), { serviceId });
+  const [frozen, setFrozen] = useState<Partial<Record<ContentSection, ServiceContent>>>({});
+  const anyDirty = Object.keys(frozen).length > 0;
+  useEffect(() => { onDirty?.(anyDirty); }, [anyDirty, onDirty]);
+  const data = query.data;
+  const load = async () => { await query.refetch({ cancelRefetch: false }); };
+  if (!data) return query.error ? <ErrorState message={workspaceError(query.error)} retry={() => void load()} /> : <LoadingState />;
   const variant = scope === 'common' ? null : data.variants.find(item => item.id === scope) || null;
   const variantData = variant ? data.by_variant[String(variant.id)] : null;
   const readOnly = !data.schema_ready;
-  const card = (section: ContentSection) => <SectionCard key={`${section}-${scope}-${JSON.stringify([data.common.value[section], variantData?.custom[section], variantData?.sources[section]])}`}
-    section={section} data={data} variantId={variant?.id ?? null} variantName={variant ? variant.title || variant.name : ''} readOnly={readOnly} serviceId={serviceId} reload={load}
-    onDirty={dirty => setDirtySections(current => dirty ? current.includes(section) ? current : [...current, section] : current.filter(item => item !== section))} />;
+  const sectionState = (view: ServiceContent, section: ContentSection) => {
+    const own = variant ? view.by_variant[String(variant.id)] : null;
+    return JSON.stringify([view.common.value[section], own?.custom[section], own?.sources[section]]);
+  };
+  const setSectionDirty = (section: ContentSection, dirty: boolean) => setFrozen(current => {
+    if (dirty === section in current) return current;
+    const next = { ...current };
+    if (dirty) next[section] = data; else delete next[section];
+    return next;
+  });
+  const card = (section: ContentSection) => {
+    const view = frozen[section] ?? data;
+    const changedElsewhere = view !== data && sectionState(view, section) !== sectionState(data, section);
+    return <Fragment key={section}>
+      {changedElsewhere && <ConflictNotice message={`${TITLES[section]} has been updated elsewhere. Review the latest version before saving.`}
+        onReview={() => { if (window.confirm(`Discard your unsaved ${TITLES[section]} changes and load the latest saved content?`)) setSectionDirty(section, false); }} />}
+      <SectionCard key={`${section}-${scope}-${sectionState(view, section)}`}
+        section={section} data={view} variantId={variant?.id ?? null} variantName={variant ? variant.title || variant.name : ''} readOnly={readOnly} serviceId={serviceId} reload={load}
+        onDirty={dirty => setSectionDirty(section, dirty)} />
+    </Fragment>;
+  };
 
   return <section className="sm-panel sc-content">
     {!previewOnly && <>
@@ -41,8 +63,8 @@ export default function ServiceContentTab({ serviceId, initialVariantId, preview
       <div><h2>Service page content</h2><p className="sm-help">Write common content once for the service. Every variant uses it, section by section, unless you customise that section for the variant.</p></div>
       <label className="sc-field sc-scope">Edit Content For
         <select value={String(scope)} onChange={event => {
-          if (dirtySections.length && !window.confirm('Discard unsaved content changes?')) return;
-          setDirtySections([]);
+          if (anyDirty && !window.confirm('Discard unsaved content changes?')) return;
+          setFrozen({});
           setScope(event.target.value === 'common' ? 'common' : Number(event.target.value));
         }}>
           <option value="common">Common Content — All Variants</option>
@@ -82,10 +104,11 @@ function SectionCard({ section, data, variantId, variantName, readOnly, serviceI
   const source = variantData?.sources[section];
   const [mode, setMode] = useState<'common' | 'custom'>(source === 'custom' ? 'custom' : 'common');
   const [message, setMessage] = useState('');
-  const save = async (value: ContentValues[ContentSection]) => { await saveServiceContent(serviceId, section, { scope: variantId ?? 'common', value }); await reload(); onDirty(false); };
+  // Release the snapshot as soon as the server confirms, then load the saved result.
+  const save = async (value: ContentValues[ContentSection]) => { await saveServiceContent(serviceId, section, { scope: variantId ?? 'common', value }); onDirty(false); await reload(); };
   const reset = async () => {
     if (!window.confirm(`Reset "${title}" for ${variantName} to the common service content? This variant's custom ${title} will be removed.`)) return;
-    try { await resetServiceContent(serviceId, section, variantId as number); await reload(); onDirty(false); } catch (err) { setMessage(workspaceError(err)); }
+    try { await resetServiceContent(serviceId, section, variantId as number); onDirty(false); await reload(); } catch (err) { setMessage(workspaceError(err)); }
   };
   const editor = (value: ContentValues[ContentSection], label: string) => <div onChange={() => onDirty(true)} onClick={event => {
     const button = event.target instanceof Element ? event.target.closest('button') : null;

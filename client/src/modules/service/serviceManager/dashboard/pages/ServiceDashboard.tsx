@@ -1,13 +1,14 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, BriefcaseBusiness, CheckCircle2, Coins, IndianRupee, Inbox, Layers, List, Plus, RefreshCw, ShoppingBag, Tags, XCircle, type LucideIcon } from 'lucide-react';
 import { api } from '../../../../../common/api/api';
 import { workspaceApi, workspaceError, inr, dateLabel } from '../../shared/workspaceApi';
-import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../../shared/WorkspaceUI';
+import { EmptyState, ErrorState, LoadingState, PageHeader, RefreshStatus, StatusBadge } from '../../shared/WorkspaceUI';
 /** Decorative icon per metric; the label carries the meaning. */
 const KPI_ICONS: Record<string, LucideIcon> = { categories: List, active_services: Layers, services: Layers, active_variants: Tags, partner_services: BriefcaseBusiness, pending_enquiries: Inbox, active_orders: ShoppingBag, completed_orders: CheckCircle2, pending_cancellations: XCircle, revenue: IndianRupee, coins_issued: Coins };
 function KpiIcon({ metric }: { metric: string }) { const Icon = KPI_ICONS[metric]; return Icon ? <span className="sm-kpi-icon" aria-hidden="true"><Icon size={18} strokeWidth={1.75} /></span> : null; }
 
+import { overviewInterval, useServiceRead } from '../../shared/serviceRefresh';
 export interface Summary {
   metrics: Record<string, number | string>;
   performance: { status: string; total: number }[];
@@ -27,17 +28,23 @@ const shortcuts = [
   { label: 'Cancellations', text: 'Review requests and refunds', to: '/service/cancellations', Icon: XCircle },
 ];
 export default function ServiceDashboard({ inHouse = false, reports = false }: { inHouse?: boolean; reports?: boolean }) {
-  const [data, setData] = useState<Summary | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [from, setFrom] = useState(''), [to, setTo] = useState('');
-  const load = useCallback(async () => { setLoading(true); setError(''); try { const response = await api.get(`${workspaceApi}/${inHouse ? 'in-house' : 'dashboard'}/summary`, { params: { from: from || undefined, to: to || undefined } }); setData(response.data.data); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [inHouse, from, to]);
-  useEffect(() => { void load(); }, [load]);
+  const params = { from: from || undefined, to: to || undefined };
+  const query = useServiceRead('overview', { inHouse, ...params }, async signal => {
+    const response = await api.get<{ data: Summary }>(`${workspaceApi}/${inHouse ? 'in-house' : 'dashboard'}/summary`, { params, ...(signal && { signal }) });
+    return response.data.data;
+  }, { poll: overviewInterval });
+  const { data, isPending: loading } = query;
+  const error = !data && query.error ? workspaceError(query.error) : '';
+  const load = () => query.refetch({ cancelRefetch: false });
   const metrics = inHouse ? [['Total Categories','categories'],['Active Services','active_services'],['Active Variants','active_variants'],['Pending Enquiries','pending_enquiries'],['Active Orders','active_orders'],['Completed Orders','completed_orders'],['Pending Cancellations','pending_cancellations'],['Service Revenue','revenue']]
     : [['In-House Services','services'],['Partner Services','partner_services'],['Active Orders','active_orders'],['Pending Enquiries','pending_enquiries'],['Completed Orders','completed_orders'],['Pending Cancellations','pending_cancellations'],['Service Revenue','revenue'],['Reward Coins Issued','coins_issued']];
   return <div className="sm-workspace">
     <PageHeader eyebrow={reports ? 'Management' : inHouse ? 'In-House Services' : 'Service operations'} title={reports ? 'Reports & Analytics' : inHouse ? 'In-House Services' : 'Service overview'} description={inHouse ? 'Manage your service catalogue, pricing, rewards and fulfilment in one workspace.' : 'A clear view of your catalogue and daily service operations.'}>
-      <button className="sm-btn" disabled={loading} onClick={() => void load()}><RefreshCw size={15} className={loading ? 'animate-spin' : ''} />Refresh</button><Link className="sm-btn sm-primary" to="/service/master/new"><Plus size={16} />Add Service</Link>
+      <button className="sm-btn" disabled={loading} onClick={() => void load()}><RefreshCw size={15} className={query.isFetching ? 'animate-spin' : ''} />Refresh</button><Link className="sm-btn sm-primary" to="/service/master/new"><Plus size={16} />Add Service</Link>
     </PageHeader>
     <div className="sm-toolbar"><span className="sm-badge sm-purple">Live workspace data</span><div className="sm-actions"><label className="sm-date">From<input type="date" value={from} max={to || undefined} onChange={event => setFrom(event.target.value)} /></label><label className="sm-date">To<input type="date" value={to} min={from || undefined} onChange={event => setTo(event.target.value)} /></label>{(from || to) && <button className="sm-btn" onClick={() => { setFrom(''); setTo(''); }}>All time</button>}</div></div>
+    <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
     {error ? <ErrorState message={error} retry={() => void load()} /> : loading ? <LoadingState /> : data && <>
       {Number(data.metrics.unclassified_services) > 0 && <div className="sm-notice"><strong>{data.metrics.unclassified_services} services need classification.</strong><span> Review existing records before they appear in workspace statistics.</span><Link to="/service/classification">Review catalogue <ArrowUpRight size={14} /></Link></div>}
       <section aria-label="Key performance indicators" className="sm-kpis">{metrics.map(([label, key]) => <article className="sm-kpi" key={key}><p><KpiIcon metric={key} />{label}</p><strong>{key === 'revenue' ? inr(data.metrics[key]) : Number(data.metrics[key] || 0).toLocaleString('en-IN')}</strong><span>{key === 'partner_services' ? 'Explicitly classified catalogue' : key === 'coins_issued' ? 'Actual wallet credits' : key === 'revenue' ? 'Paid completed item value' : 'In-House workspace'}</span></article>)}</section>

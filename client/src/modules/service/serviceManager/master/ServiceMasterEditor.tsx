@@ -1,9 +1,11 @@
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
+import axios from 'axios';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Calculator, RefreshCw } from 'lucide-react';
 import { api } from '../../../../common/api/api';
 import { assetUrl, inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
-import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../shared/WorkspaceUI';
+import { ConflictNotice, Drawer, EmptyState, ErrorState, LoadingState, PageHeader, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
+import { useServiceRead, useServiceSnapshot } from '../shared/serviceRefresh';
 import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
@@ -14,15 +16,28 @@ const sections = ['basic', 'variants', 'pricing', 'information', 'documents', 'b
 type Section = typeof sections[number];
 const sectionLabel: Record<Section, string> = { basic: 'Basic information', variants: 'Variants', pricing: 'Pricing, GST & rewards', information: 'Service page content', documents: 'Required documents', booking: 'Booking / Enquiry form', preview: 'Preview & publication' };
 type Category = { id: number; name: string; service_scope: string | null };
+/** Changes whenever any record the editor saves with an optimistic version changes. */
+const detailSignature = (detail?: ServiceDetail | null) => detail ? [detail.service.version, detail.enquiry_version, ...detail.variants.map(variant => `${variant.id}:${variant.version}`)].join('|') : '';
 
 export default function ServiceMasterEditor() {
   const { serviceId } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   const creating = !serviceId;
-  const [data, setData] = useState<ServiceDetail | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const [categories, setCategories] = useState<Category[]>([]), [categoryError, setCategoryError] = useState('');
-  const [dirty, setDirty] = useState(false);
+  const id = Number(serviceId) || 0;
+  const [notice, setNotice] = useState('');
+  const [dirty, setDirty] = useState(false), [revision, setRevision] = useState(0);
+  // The detail refreshes after every confirmed save (here, in another tab or by another
+  // manager). While a form is dirty the editor keeps the snapshot it was opened with, so
+  // entered values and the optimistic version sent on save never change underneath it.
+  const detail = useServiceRead('service', 'detail', signal => getMasterService(id, signal), { serviceId: id, enabled: !creating });
+  const data = useServiceSnapshot(detail.data, dirty) ?? null;
+  const changedElsewhere = dirty && Boolean(detail.data) && detailSignature(detail.data) !== detailSignature(data);
+  const error = !data && detail.error ? workspaceError(detail.error) : '';
+  const load = () => detail.refetch({ cancelRefetch: false });
+  const categoryQuery = useServiceRead('categories', 'master', masterCategories);
+  const categories: Category[] = categoryQuery.data || [];
+  const categoryError = categoryQuery.error && !categoryQuery.data ? workspaceError(categoryQuery.error) : '';
   const requested = params.get('section');
   const section = !creating && sections.includes(requested as Section) ? requested as Section : !creating && requested === 'enquiry' ? 'booking' : 'basic';
   const variantId = Number(params.get('variant_id')) || null;
@@ -32,11 +47,13 @@ export default function ServiceMasterEditor() {
     setParams({ section: next, ...(id ? { variant_id: String(id) } : {}), ...(form ? { form } : {}) });
   };
   const [publication, setPublication] = useState<'publish' | 'unpublish' | 'archive' | 'discard-staged' | null>(null);
-  const [rewardCapability, setRewardCapability] = useState<RewardRuleCapability | null>(null);
-  const load = useCallback(async () => { if (!serviceId) return; setLoading(true); setError(''); try { setData(await getMasterService(serviceId)); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [serviceId]);
-  useEffect(() => { void load(); }, [load]);
-  useEffect(() => { void masterCategories().then(setCategories).catch(err => setCategoryError(workspaceError(err))); }, []);
-  useEffect(() => { let active = true; void getRewardRuleCapability().then(value => { if (active) setRewardCapability(value); }).catch(err => { if (active) setNotice(workspaceError(err)); }); return () => { active = false; }; }, []);
+  const capability = useServiceRead('pricing', 'reward-capability', () => getRewardRuleCapability(), { staleTime: 60_000 });
+  const rewardCapability: RewardRuleCapability | null = capability.data ?? null;
+  const capabilityError = capability.error && !capability.data ? workspaceError(capability.error) : '';
+  const reviewLatest = () => {
+    if (!window.confirm('Discard your unsaved changes and load the latest saved version?')) return;
+    setDirty(false); setNotice(''); setRevision(value => value + 1);
+  };
   useEffect(() => {
     if (!dirty) return;
     const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); };
@@ -55,32 +72,37 @@ export default function ServiceMasterEditor() {
       onSaved={id => { setDirty(false); navigate(`/service/master/${id}?section=variants`, { replace: true }); }} />
   </div>;
   if (error) return <div className="sm-workspace"><ErrorState message={error} retry={() => void load()} /></div>;
-  if (loading || !data || String(data.service.id) !== serviceId) return <div className="sm-workspace"><LoadingState /></div>;
+  if (!data || String(data.service.id) !== serviceId) return <div className="sm-workspace"><LoadingState /></div>;
   const { service } = data;
   const selected = data.variants.find(variant => variant.id === variantId) || data.variants[0];
   const enquiryOnly = (selected?.pricing.pricing_mode ?? service.pricing_mode) === 'enquiry_only';
   const offerBothForms = !enquiryOnly && Number(service.show_enquiry) === 1;
   const showEnquiry = enquiryOnly || (offerBothForms && (params.get('form') === 'enquiry' || requested === 'enquiry'));
-  const saved = (message: string) => { setDirty(false); setNotice(message); void load(); };
+  // Confirmed saves invalidate the affected reads centrally (see ServiceRefreshScope).
+  const saved = (message: string) => { setDirty(false); setNotice(message); };
   const staged = data.variants.reduce((total, variant) => total + variant.staged.length, 0);
   const rowFor = { service_id: service.id, service_name: service.name, publication_status: service.publication_status } as MasterRow;
 
   return <div className="sm-workspace">
     <PageHeader eyebrow={`Service Master · ${service.service_code || data.variants.map(v => v.variant_code).filter(Boolean).join(', ') || 'No code'}`} title={service.name} description={`${service.category_name || 'Uncategorised'} · ${data.order_count} historical orders · pricing version ${data.variants.map(v => v.pricing_version).join('/')}`}>
       <Link className="sm-btn" to="/service/master"><ArrowLeft size={15} />All services</Link>
-      <button className="sm-btn" onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) { setDirty(false); void load(); } }}><RefreshCw size={15} />Refresh</button>
+      <button className="sm-btn" onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) { if (dirty) { setDirty(false); setRevision(value => value + 1); } void load(); } }}><RefreshCw size={15} className={detail.isFetching ? 'sm-spin' : ''} />Refresh</button>
     </PageHeader>
+    <RefreshStatus fetching={detail.isFetching} updatedAt={detail.dataUpdatedAt} error={detail.isRefetchError} retry={() => void load()} />
+    {changedElsewhere && <ConflictNotice message="This service has been updated elsewhere. Review the latest version before saving." onReview={reviewLatest} />}
     <div className="sm-notice"><StatusBadge status={service.publication_status} /> {service.needs_classification && <strong> This existing service is not yet classified In-House. Classify it in Classification Review before publishing.</strong>} {staged > 0 && ` ${staged} imported pricing change(s) are staged; customers still see the current price until you publish.`}</div>
     {notice && <p role="status" className="sm-notice">{notice}</p>}
+    {capabilityError && <p role="status" className="sm-notice">{capabilityError}</p>}
     <nav className="sm-tabs" aria-label="Service sections">{sections.map(item => <button key={item} className={section === item ? 'sm-tab-active' : ''} onClick={() => setSection(item)}>{sectionLabel[item]}</button>)}</nav>
-    {section === 'basic' && <BasicForm service={service} categories={categories} onDirty={setDirty} onSaved={() => saved('Service details saved.')} />}
+    <Fragment key={revision}>
+    {section === 'basic' && <BasicForm key={service.version} service={service} categories={categories} onDirty={setDirty} onSaved={() => saved('Service details saved.')} />}
     {section === 'variants' && <VariantsPanel data={data} onSaved={saved} openSection={setSection} />}
-    {section === 'pricing' && data.variants.some(variant => variant.pricing.pricing_mode !== 'enquiry_only') && <ServiceTaxDefaults service={service} onDirty={setDirty} onSaved={saved} />}
+    {section === 'pricing' && data.variants.some(variant => variant.pricing.pricing_mode !== 'enquiry_only') && <ServiceTaxDefaults key={service.version} service={service} onDirty={setDirty} onSaved={saved} />}
     {(section === 'pricing' || section === 'preview' || section === 'booking') && Boolean(data.variants.length) &&
       <label className="sm-panel sc-field">Variant<select value={selected?.id} onChange={event => setSection(section, Number(event.target.value))}>
         {data.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.title}</option>)}
       </select></label>}
-    {section === 'pricing' && (selected ? <VariantPricing key={selected.id} service={service} variant={selected} rewardCapability={rewardCapability} onSaved={saved} onDirty={setDirty} /> : <EmptyState title="Add a variant to configure pricing" />)}
+    {section === 'pricing' && (selected ? <VariantPricing key={`${selected.id}:${selected.version}`} service={service} variant={selected} rewardCapability={rewardCapability} onSaved={saved} onDirty={setDirty} /> : <EmptyState title="Add a variant to configure pricing" />)}
     {section === 'information' && <ServiceContentTab key={variantId || 'common'} serviceId={service.id} initialVariantId={variantId} onOpenDocuments={() => setSection('documents')} onDirty={setDirty} />}
     {section === 'booking' && <>
       {offerBothForms && <div className="sm-actions" aria-label="Form configuration">
@@ -88,13 +110,13 @@ export default function ServiceMasterEditor() {
         <button className="sm-btn" aria-pressed={showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'enquiry')}>Enquiry form</button>
       </div>}
       {showEnquiry
-        ? <EnquiryForm key={service.id} data={data} onSaved={saved} onDirty={setDirty} onOpenContent={() => setSection('information', selected?.id ?? null)} />
+        ? <EnquiryForm key={`${service.id}:${data.enquiry_version}`} data={data} onSaved={saved} onDirty={setDirty} onOpenContent={() => setSection('information', selected?.id ?? null)} />
         : <BookingFormTab serviceId={service.id} onDirty={setDirty} />}
     </>}
     {section === 'documents' && <DocumentsTab serviceId={service.id} onDirty={setDirty} />}
     {section === 'preview' && <>
       {selected && <CustomerPreview key={selected.id} service={service} variant={selected} />}
-      <VisibilityForm data={data} onSaved={saved} onDirty={setDirty} />
+      <VisibilityForm key={service.version} data={data} onSaved={saved} onDirty={setDirty} />
       <div className="sm-actions">
         {service.publication_status === 'published' && <button className="sm-btn" onClick={() => setPublication('unpublish')}>Unpublish</button>}
         {service.publication_status !== 'archived' && <button className="sm-btn" onClick={() => setPublication('archive')}>Archive service</button>}
@@ -102,6 +124,7 @@ export default function ServiceMasterEditor() {
         <button className="sm-btn sm-primary" onClick={() => setPublication('publish')}>{service.publication_status === 'published' ? 'Review and publish changes' : 'Publish service'}</button>
       </div>
     </>}
+    </Fragment>
     <div className="sm-actions">
       {section !== 'basic' && <button className="sm-btn" onClick={() => setSection(sections[sections.indexOf(section) - 1])}>Previous section</button>}
       {section !== 'preview' && <button className="sm-btn" onClick={() => setSection(sections[sections.indexOf(section) + 1])}>Next section</button>}
@@ -161,15 +184,9 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
 
 function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; onSaved: (message: string) => void; openSection: (section: Section, id: number) => void }) {
   const [editor, setEditor] = useState<Variant | 'new' | null>(null);
-  const [content, setContent] = useState<ServiceContent['by_variant'] | null>(null);
   const serviceId = data.service.id;
-  const hasVariants = data.variants.length > 0;
-  useEffect(() => {
-    if (!hasVariants) return;
-    let active = true;
-    void getServiceContent(serviceId).then(result => { if (active) setContent(result.by_variant); }).catch(() => {});
-    return () => { active = false; };
-  }, [serviceId, hasVariants]);
+  const contentQuery = useServiceRead('content', 'detail', signal => getServiceContent(serviceId, signal), { serviceId, enabled: data.variants.length > 0 });
+  const content: ServiceContent['by_variant'] | null = contentQuery.data?.by_variant ?? null;
   const contentLabel = (id: number) => {
     const sources = content?.[id]?.sources;
     if (!sources) return 'Open content';
@@ -288,12 +305,9 @@ function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceD
 }
 
 function CustomerPreview({ service, variant }: { service: ServiceDetail['service']; variant: Variant }) {
-  const [pricing, setPricing] = useState<PreviewResult | null>(null), [error, setError] = useState('');
-  useEffect(() => {
-    let active = true;
-    void previewPricing({ variant_id: variant.id }).then(result => { if (active) setPricing(result); }, err => { if (active) setError(workspaceError(err)); });
-    return () => { active = false; };
-  }, [variant.id]);
+  const preview = useServiceRead('pricing', ['customer-preview', variant.id], signal => previewPricing({ variant_id: variant.id }, signal), { serviceId: service.id });
+  const pricing: PreviewResult | null = preview.data ?? null;
+  const error = preview.error && !preview.data ? workspaceError(preview.error) : '';
   const enquiry = variant.pricing.pricing_mode === 'enquiry_only';
   const bookable = pricing?.customer_display?.service_price != null && Number(pricing.customer_display.service_price) > 0;
   const image = assetUrl(variant.image_url || service.service_image);
@@ -337,6 +351,11 @@ function ServiceTaxDefaults({ service, onDirty, onSaved }: { service: ServiceDet
 
 function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }: { service: ServiceDetail['service']; variant: Variant; rewardCapability: RewardRuleCapability | null; onSaved: (message: string) => void; onDirty: (dirty: boolean) => void }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState<PreviewResult | null>(null), [previewing, setPreviewing] = useState(false);
+  // Only the latest preview request may update the panel: editing the form or asking again
+  // aborts the earlier one, so a slow response can never show figures for older inputs.
+  const previewRequest = useRef<AbortController | null>(null);
+  const cancelPreview = () => { previewRequest.current?.abort(); previewRequest.current = null; setPreviewing(false); };
+  useEffect(() => { const request = previewRequest; return () => request.current?.abort(); }, []);
   const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(variant.status) === 1;
   const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
   const initialRewardMode = Number(variant.can_earn_reward) ? Number(variant.can_redeem_reward) ? 'both' : 'earn' : Number(variant.can_redeem_reward) ? 'redeem' : 'none';
@@ -368,8 +387,15 @@ function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }
     try { await api.patch(`${masterApi}/variants/${variant.id}/pricing`, body(event.currentTarget)); onSaved(`Pricing for ${variant.variant_code || variant.title} saved. A new pricing version was recorded.`); }
     catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
-  const quote = async (form: HTMLFormElement) => { setPreviewing(true); setError(''); try { setPreview(await previewPricing({ ...body(form), variant_id: variant.id })); } catch (err) { setError(workspaceError(err)); } finally { setPreviewing(false); } };
-  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => { setPreview(null); onDirty(true); }}>
+  const quote = async (form: HTMLFormElement) => {
+    cancelPreview();
+    const request = new AbortController(); previewRequest.current = request;
+    setPreviewing(true); setError('');
+    try { const result = await previewPricing({ ...body(form), variant_id: variant.id }, request.signal); if (previewRequest.current === request) setPreview(result); }
+    catch (err) { if (previewRequest.current === request && !axios.isCancel(err)) setError(workspaceError(err)); }
+    finally { if (previewRequest.current === request) { previewRequest.current = null; setPreviewing(false); } }
+  };
+  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => { cancelPreview(); setPreview(null); onDirty(true); }}>
     <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {modeLabel[variant.pricing?.pricing_mode || 'legacy']} · {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div>{variant.pricing?.error && <span className="sm-error-text">{variant.pricing.error}</span>}</div>
     {variant.staged.length > 0 && <div className="sm-notice">Staged from import (applies on publish): {Object.entries(variant.staged[variant.staged.length - 1].payload.variant || {}).filter(([key]) => ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'].includes(key)).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' · ') || 'activate variant'}</div>}
     <div className="sm-pricing-layout"><div className="sm-pricing-config">

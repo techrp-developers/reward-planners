@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Eye, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { dateLabel, workspaceError } from '../shared/workspaceApi';
-import { EmptyState, ErrorState, LoadingState, StatusBadge } from '../shared/WorkspaceUI';
+import { ConflictNotice, EmptyState, ErrorState, LoadingState, StatusBadge } from '../shared/WorkspaceUI';
+import { useServiceRead } from '../shared/serviceRefresh';
 import {
   documentAction, documentVersions, getDocumentConfig, previewDocuments, rollbackDocuments, saveDocumentDraft,
   type BookingRule, type DocumentConfig, type DocumentDefinitionItem, type DocumentPreview,
@@ -17,31 +18,32 @@ const errorList = (err: unknown) => (err as { response?: { data?: { errors?: str
  * requirements. A second Service Manager (or an admin) approves before publishing.
  */
 export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number; onDirty?: (dirty: boolean) => void }) {
-  const [config, setConfig] = useState<DocumentConfig | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
+  const query = useServiceRead('documents', 'config', signal => getDocumentConfig(serviceId, signal), { serviceId });
+  const [config, setConfig] = useState<DocumentConfig | null>(null), [error, setError] = useState('');
   const [working, setWorking] = useState<DocumentDefinitionItem[] | null>(null), [dirty, setDirty] = useState(false);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false), [text, setText] = useState('');
   const [versions, setVersions] = useState<Awaited<ReturnType<typeof documentVersions>> | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true); setError('');
-    try {
-      const data = await getDocumentConfig(serviceId);
-      setConfig(data); setWorking(data.draft ? structuredClone(data.draft.definition.documents) : null); setDirty(false);
-      setMessages({ errors: data.draft?.validation.errors || [], warnings: data.draft?.validation.warnings || [] });
-    } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); }
-  }, [serviceId]);
-  useEffect(() => { void load(); }, [load]);
+  // Adopt refreshed server data only while nothing is being edited; a dirty draft is never replaced.
+  const latest = query.data;
+  const apply = (data: DocumentConfig) => {
+    setConfig(data); setWorking(data.draft ? structuredClone(data.draft.definition.documents) : null); setDirty(false);
+    setMessages({ errors: data.draft?.validation.errors || [], warnings: data.draft?.validation.warnings || [] });
+  };
+  if (latest && latest !== config && !dirty) apply(latest);
+  const changedElsewhere = dirty && Boolean(latest && config) && (latest!.draft?.token !== config!.draft?.token || latest!.live.version_no !== config!.live.version_no);
+  const load = async () => { setError(''); await query.refetch({ cancelRefetch: false }); };
   useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
 
-  if (error) return <section className="sm-panel"><ErrorState message={error} retry={() => void load()} /></section>;
-  if (loading || !config) return <section className="sm-panel"><LoadingState /></section>;
+  if (error || (!config && query.error)) return <section className="sm-panel"><ErrorState message={error || workspaceError(query.error)} retry={() => void load()} /></section>;
+  if (!config) return <section className="sm-panel"><LoadingState /></section>;
   const draft = config.draft;
   const variantName = (id: number) => { const v = config.variants.find(item => Number(item.id) === Number(id)); return v ? v.variant_code || v.title : `#${id}`; };
   const edit = (next: DocumentDefinitionItem[]) => { setWorking(next); setDirty(true); setNotice(''); };
   const run = async (work: () => Promise<unknown>, success: string) => {
     setBusy(true); setNotice('');
-    try { await work(); setText(''); await load(); setNotice(success); }
+    try { await work(); setDirty(false); setText(''); await load(); setNotice(success); }
     catch (err) { const data = errorList(err); setMessages({ errors: data?.errors || [workspaceError(err)], warnings: data?.warnings || [] }); }
     finally { setBusy(false); }
   };
@@ -50,6 +52,8 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
   const needsText = !text.trim();
 
   return <>
+    {changedElsewhere && <ConflictNotice message="These documents have been updated elsewhere. Review the latest version before saving."
+      onReview={() => { if (window.confirm('Discard your unsaved document changes and load the latest version?')) apply(latest!); }} />}
     <section className="sm-panel">
       <div className="sm-toolbar"><strong>Post-payment documents</strong><small>Live configuration{config.live.version_no ? ` · version ${config.live.version_no}` : ' · not yet published through this workflow'}</small></div>
       <div className="sm-notice">{config.orders_with_frozen_requirements} order(s) keep the document requirements frozen when they were placed.{config.orders_to_freeze_on_publish ? ` ${config.orders_to_freeze_on_publish} older order(s) will be frozen automatically before the next publish.` : ''} Publishing changes documents only for bookings placed afterwards.</div>

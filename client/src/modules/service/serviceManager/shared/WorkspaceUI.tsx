@@ -1,5 +1,22 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { AlertCircle, ArrowLeft, ArrowRight, RefreshCw, X } from 'lucide-react';
+
+/**
+ * Background synchronisation state. Shown only once data exists, so it never replaces
+ * the page; only a failed refresh is announced to assistive technology.
+ */
+export function RefreshStatus({ fetching, updatedAt, error, retry }: { fetching: boolean; updatedAt: number; error: boolean; retry: () => void }) {
+  if (!updatedAt) return null;
+  const time = new Date(updatedAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" });
+  return <p className={`sm-sync${error ? " sm-sync-error" : ""}`}>
+    {error ? <span role="status">Refresh failed. Showing data last synced at {time}. <button type="button" className="sm-text-btn" onClick={retry}>Retry</button></span>
+      : fetching ? <><RefreshCw size={13} className="sm-spin" aria-hidden="true" />Refreshing…</> : <>Up to date · Last synced {time}</>}
+  </p>;
+}
+/** Someone else saved the record being edited here. Nothing is replaced until the manager chooses to. */
+export function ConflictNotice({ message, onReview }: { message: string; onReview: () => void }) {
+  return <div className="sm-notice sm-conflict" role="alert"><span>{message}</span><button type="button" className="sm-btn" onClick={onReview}>Review latest version</button></div>;
+}
 export function PageHeader({ eyebrow, title, description, children }: { eyebrow?: string; title: string; description: string; children?: ReactNode }) {
   return <header className="sm-page-header"><div>{eyebrow && <p className="sm-eyebrow">{eyebrow}</p>}<h1>{title}</h1><p>{description}</p></div><div className="sm-actions">{children}</div></header>;
 }
