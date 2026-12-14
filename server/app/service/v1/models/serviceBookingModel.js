@@ -63,7 +63,9 @@ function createServiceBookingModel(db) {
       service, variants, input_types: F.INPUT_TYPES, rule_ops: F.RULE_OPS, formats: Object.keys(F.FORMATS), prefill: Object.keys(F.PREFILL), address_requirements: F.ADDRESS_REQUIREMENTS,
       published: await publishedForm(db, serviceId), draft: await draftForm(db, serviceId), documents: documents.map(doc => ({ ...doc, condition_rule: parse(doc.condition_rule), applies_to_variant_ids: parse(doc.applies_to_variant_ids) })),
       orders_with_snapshot: Number(orders.n),
-      enquiry_only: service.pricing_mode === 'enquiry_only',
+      enquiry_only: variants.length
+        ? variants.every(variant => (variant.pricing_mode || service.pricing_mode) === 'enquiry_only')
+        : service.pricing_mode === 'enquiry_only',
     };
   }
 

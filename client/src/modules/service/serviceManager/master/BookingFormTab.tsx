@@ -17,7 +17,7 @@ const parseOptions = (text: string) => text.split('\n').map(line => line.trim())
  * paid services. Enquiry-only services keep using the enquiry form. Changes are saved as a
  * draft and reach customers only when published; orders keep the version they were booked with.
  */
-export default function BookingFormTab({ serviceId }: { serviceId: number }) {
+export default function BookingFormTab({ serviceId, onDirty }: { serviceId: number; onDirty?: (dirty: boolean) => void }) {
   const [config, setConfig] = useState<BookingFormConfig | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [working, setWorking] = useState<BookingDefinition | null>(null), [dirty, setDirty] = useState(false);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
@@ -31,6 +31,7 @@ export default function BookingFormTab({ serviceId }: { serviceId: number }) {
     } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); }
   }, [serviceId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
 
   if (error) return <section className="sm-panel"><ErrorState message={error} retry={() => void load()} /></section>;
   if (loading || !config || !working) return <section className="sm-panel"><LoadingState /></section>;

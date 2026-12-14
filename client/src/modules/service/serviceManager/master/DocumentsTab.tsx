@@ -16,7 +16,7 @@ const errorList = (err: unknown) => (err as { response?: { data?: { errors?: str
  * Published documents apply to bookings placed afterwards; existing orders keep their frozen
  * requirements. A second Service Manager (or an admin) approves before publishing.
  */
-export default function DocumentsTab({ serviceId }: { serviceId: number }) {
+export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number; onDirty?: (dirty: boolean) => void }) {
   const [config, setConfig] = useState<DocumentConfig | null>(null), [error, setError] = useState(''), [loading, setLoading] = useState(true);
   const [working, setWorking] = useState<DocumentDefinitionItem[] | null>(null), [dirty, setDirty] = useState(false);
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
@@ -32,6 +32,7 @@ export default function DocumentsTab({ serviceId }: { serviceId: number }) {
     } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); }
   }, [serviceId]);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
 
   if (error) return <section className="sm-panel"><ErrorState message={error} retry={() => void load()} /></section>;
   if (loading || !config) return <section className="sm-panel"><LoadingState /></section>;

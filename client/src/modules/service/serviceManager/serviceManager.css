@@ -388,3 +388,51 @@
 .sm-image-figure .sm-image-preview { border-radius: 12px; background: #f8f9fb; padding: 6px; }
 
 @media (prefers-reduced-motion: reduce) { .sm-workspace *, .sm-drawer * { transition: none !important; } }
+
+/* Service page content editor (Service Master > Service page content) */
+.sc-content { display: grid; gap: 16px; }
+.sc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
+.sc-head h2 { font-size: 17px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 4px; }
+.sc-card { border: 1px solid #eceef3; border-radius: 14px; background: #fff; overflow: hidden; }
+.sc-card > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 18px; background: #fbfbfd; border-bottom: 1px solid #f0f1f5; }
+.sc-card h3 { font-size: 14px; font-weight: 700; }
+.sc-body { display: grid; gap: 14px; padding: 18px; }
+.sc-card > footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 18px; border-top: 1px solid #f0f1f5; background: #fdfdfe; }
+.sc-badge { display: inline-flex; align-items: center; padding: 4px 10px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #f1f2f6; color: #475569; white-space: nowrap; }
+.sc-shared { background: #ecfdf5; color: #047857; }
+.sc-custom { background: #fff7ed; color: #c2410c; }
+.sc-warn { font-size: 12px; color: #c2410c; margin-right: auto; }
+.sc-saved { font-size: 12px; font-weight: 600; color: #047857; }
+.sc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+.sc-field { display: grid; gap: 6px; font-size: 12px; font-weight: 600; color: #334155; }
+.sc-field small { font-weight: 500; color: #94a3b8; margin-left: 6px; }
+.sc-content input:not([type="radio"]), .sc-content textarea { width: 100%; border: 1px solid #e2e5ec; border-radius: 10px; padding: 8px 11px; font: inherit; font-weight: 400; background: #fff; }
+.sc-content input:not([type="radio"]):focus, .sc-content textarea:focus { outline: none; border-color: #b88ace; box-shadow: 0 0 0 3px rgba(133, 43, 175, .16); }
+.sc-content textarea { resize: vertical; }
+.sc-rows { display: grid; gap: 10px; list-style: none; padding: 0; margin: 0; }
+.sc-row { display: grid; grid-template-columns: auto 1fr auto; gap: 10px; align-items: start; padding: 10px; border: 1px solid #f0f1f5; border-radius: 12px; background: #fcfcfd; }
+.sc-row:not(:has(.sc-step)) { grid-template-columns: 1fr auto; }
+.sc-step { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 8px; background: #f4eaf9; color: #852baf; font-size: 12px; font-weight: 700; }
+.sc-row-fields { display: grid; gap: 6px; }
+.sc-tools { display: flex; gap: 4px; }
+.sc-tools .sm-icon-btn { padding: 6px; }
+.sc-tools .sm-icon-btn:disabled { opacity: .35; cursor: not-allowed; }
+
+/* Service page content: common content + variant overrides */
+.sc-badge.sc-warn { margin-right: 0; background: #fef3c7; color: #92400e; font-size: inherit; }
+.sc-scope { min-width: 260px; }
+.sc-scope select { font-weight: 600; }
+.sc-savebar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 12px; margin-top: 4px; border-top: 1px dashed #eceef3; }
+.sc-inherited { padding: 12px 14px; border-radius: 10px; background: #f8fafc; border: 1px solid #eef2f7; color: #334155; }
+.sc-inherited ul, .sc-inherited ol, .sc-preview ul, .sc-preview ol { margin: 4px 0 8px 18px; }
+.sc-inherited dt, .sc-preview dt { font-weight: 600; margin-top: 6px; }
+.sc-inherited dd, .sc-preview dd { margin: 2px 0 0; color: #475569; }
+.sc-pre { white-space: pre-wrap; }
+.sc-muted { color: #64748b; }
+.sc-preview { border-color: #c7d2fe; }
+.sc-preview > header { background: #eef2ff; }
+.sc-preview-block + .sc-preview-block { border-top: 1px solid #f0f1f5; padding-top: 12px; }
+.sc-preview-block h4 { font-size: 13px; font-weight: 700; margin-bottom: 6px; display: flex; gap: 8px; align-items: baseline; }
+.sc-preview-block h4 small { font-weight: 500; color: #64748b; }
+.sc-docs { margin: 0 0 8px 18px; }
+.sc-docs small, .sc-doc-summary { color: #64748b; }

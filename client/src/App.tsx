@@ -151,7 +151,7 @@ const AccessControl = lazy(() => import("./modules/hr/access/AccessControl.tsx")
 // Service Partners (Services vertical)
 const ServiceDashboard = lazy(() => import("./modules/service/serviceManager/dashboard/pages/ServiceDashboard.tsx"));
 const ServiceReportsPage = lazy(() => import("./modules/service/serviceManager/reports/pages/ServiceReportsPage.tsx"));
-const CommercialPage = lazy(() => import('./modules/service/serviceManager/CommercialPage'));
+const LegacyMasterRoute = lazy(() => import('./modules/service/serviceManager/master/LegacyMasterRoute'));
 const ServiceActivityPage = lazy(() => import('./modules/service/serviceManager/CommercialPage').then(module => ({ default: module.ActivityPage })));
 const WorkspaceFoundationPage = lazy(() => import('./modules/service/serviceManager/WorkspaceFoundationPage'));
 const ServiceDocumentsPage = lazy(() => import('./modules/service/serviceManager/ServiceDocumentsPage'));
@@ -490,6 +490,7 @@ export default function App() {
         <Route path="/service/external-enquiries/:id" element={<CleaningRestoEnquiryDetail />} />
         <Route path="/service/in-house" element={<ServiceDashboard inHouse />} />
         <Route path="/service/master" element={<ServiceMasterPage />} />
+        <Route path="/service/master/new" element={<ServiceMasterEditor />} />
         <Route path="/service/master/:serviceId" element={<ServiceMasterEditor />} />
         <Route path="/service/master-import" element={<ServiceImportPage />} />
         <Route path="/service/master-history" element={<PricingHistoryPage />} />
@@ -500,14 +501,16 @@ export default function App() {
         <Route path="/service/home" element={<Navigate to="/service/home/layout" replace />} />
         <Route path="/service/home/:tab" element={<HomeScreenPage />} />
         <Route path="/service/bundles/pricing" element={<BundlePricingPage />} />
-        <Route path="/service/pricing" element={<CommercialPage key="pricing" />} />
-        <Route path="/service/rewards" element={<CommercialPage key="rewards" rewards />} />
+        <Route path="/service/pricing" element={<LegacyMasterRoute section="pricing" />} />
+        <Route path="/service/rewards" element={<LegacyMasterRoute section="pricing" />} />
         <Route path="/service/activity" element={<ServiceActivityPage />} />
         <Route path="/service/classification" element={<ServiceCatalogPage classification />} />
         <Route path="/service/documents/:serviceId" element={<ServiceDocumentsPage />} />
         <Route path="/service/partners/:section" element={<WorkspaceFoundationPage />} />
         <Route path={routes.service.profile} element={<EditProfilePage />} />
         <Route path={routes.service.changePassword} element={<ChangePasswordPage />} />
+        <Route path="/service/catalog/services/:id?" element={<LegacyMasterRoute section="basic" />} />
+        <Route path="/service/catalog/variants/:id?" element={<LegacyMasterRoute section="variants" />} />
         <Route path={routes.service.catalog} element={<ServiceCatalogPage />} />
         <Route path={routes.service.enquiries} element={<ServiceEnquiries />} />
         <Route path={routes.service.enquiryDetail} element={<ServiceDetails />} />

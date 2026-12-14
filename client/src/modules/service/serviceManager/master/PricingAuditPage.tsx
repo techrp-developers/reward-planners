@@ -51,7 +51,7 @@ export default function PricingAuditPage() {
 function ConfigurationChecks() {
   const [fractions, setFractions] = useState<RewardFractionReport | null>(null), [tax, setTax] = useState<TaxConfigurationReport | null>(null), [error, setError] = useState('');
   useEffect(() => { void Promise.all([diagnostics.rewardFractions(), diagnostics.taxConfiguration()]).then(([f, t]) => { setFractions(f); setTax(t); }).catch(err => setError(workspaceError(err))); }, []);
-  if (error) return <ErrorState message={error} />;
+  if (error) return <ErrorState title="Workspace unavailable" message={error} />;
   if (!fractions || !tax) return <LoadingState />;
   return <>
     <section className="sm-panel"><div className="sm-toolbar"><strong>Reward fractions</strong><small> {fractions.wallet_unit} · policy: {fractions.current_policy}</small></div>

@@ -24,6 +24,13 @@ export interface MasterRow extends PricingFields {
   can_earn_reward: number; earn_reward_type: 'fixed' | 'percentage'; earn_reward_value: string; max_earn_reward: string | null;
   can_redeem_reward: number; redemption_type: 'fixed' | 'percentage'; redemption_value: string; max_redemption_amount: string | null;
 }
+export interface MasterServiceRow {
+  id: number; name: string; service_code: string | null; service_image: string | null; category_name: string | null;
+  variant_count: number; pricing_mode: PricingMode | 'mixed'; price_from: string | null;
+  rewards_configured: boolean; publication_status: Publication; has_staging: number; has_description: number;
+}
+export const listMasterServices = async (params: Record<string, string | number | undefined>) =>
+  (await api.get<{ data: PageData<MasterServiceRow> }>(`${masterApi}/services`, { params: { ...params, view: 'services' } })).data.data;
 export interface Quote extends PricingFields {
   professional_fee: string; promo_discount: string; applied_reward_redemption: string; reward_coins_used: number;
   taxable_amount: string | null; order_price: string; reward_coins: number; reward_fraction_pending: boolean; redemption_tax_treatment?: string;
@@ -50,6 +57,7 @@ export interface PreviewResult {
 export interface Variant {
   id: number; service_id: number; variant_code: string | null; variant_name: string; title: string; status: number; version: string;
   price: string; original_price: string | null; pricing_mode: PricingMode | null; gst_rate: string | null;
+  short_description: string | null; image_url: string | null;
   govt_fee_type: FeeType; govt_fee: string | null; govt_fee_gst_applicable: number; follow_up_fee_type: FeeType; follow_up_fee: string | null;
   can_earn_reward: number; earn_reward_type: 'fixed' | 'percentage'; earn_reward_value: string; max_earn_reward: string | null;
   can_redeem_reward: number; redemption_type: 'fixed' | 'percentage'; redemption_value: string; max_redemption_amount: string | null;
@@ -63,6 +71,7 @@ export interface Variant {
 export interface ServiceDetail {
   service: {
     id: number; name: string; description: string | null; category_id: number; category_name: string | null; status: number; version: string;
+    service_image: string | null;
     service_code: string | null; sub_category: string | null; hsn_sac: string | null; gst_rate: string | null; customer_segment: string | null;
     fee_basis: string | null; tat_text: string | null; provider_type: string | null; provider_name: string | null; estimated_days: number | null;
     pricing_mode: PricingMode; publication_status: Publication; show_enquiry: number; is_featured: number; is_popular: number; is_recommended: number;
@@ -71,9 +80,11 @@ export interface ServiceDetail {
   variants: Variant[];
   sections: { id: number; section_type: string; title: string | null; content: unknown }[];
   documents: { id: number; document_name: string; document_key: string; requirement_type: string; condition_note: string | null; is_mandatory: number }[];
-  enquiry_fields: { id: number; label: string; field_name: string; field_type: string; is_required: number }[];
+  enquiry_fields: EnquiryField[];
+  enquiry_version: string;
   order_count: number;
 }
+export interface EnquiryField { id: number; label: string; field_name: string; field_type: string; is_required: number; options: string | null }
 export interface ImportEntry {
   code: string; row_number: number; name: string; action: 'new_service' | 'new_variant' | 'bind_existing' | 'update_existing';
   status: 'new' | 'update' | 'unchanged' | 'invalid'; errors: string[]; warnings: string[]; enquiry_only?: boolean; will_stage?: boolean;
@@ -89,7 +100,7 @@ export interface RewardRuleCapability {
 }
 export interface MasterList extends PageData<MasterRow> { mrp_supported: boolean; }
 export const listMaster = async (params: Record<string, string | number | undefined>) => (await api.get<{ data: MasterList }>(`${masterApi}/services`, { params })).data.data;
-export const getMasterService = async (id: number | string) => (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${id}`)).data.data;
+export const getMasterService = async (id: number | string) => (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${id}`, { params: { scope: 'in_house' } })).data.data;
 export const masterCategories = async () => (await api.get<{ data: { id: number; name: string; service_scope: string | null; status: number }[] }>(`${masterApi}/categories`)).data.data;
 export const previewPricing = async (body: Record<string, unknown>) => (await api.post<{ data: PreviewResult }>(`${masterApi}/pricing/preview`, body)).data.data;
 export const getRewardRuleCapability = async () => (await api.get<{ data: RewardRuleCapability }>(`${workspaceApi}/reward-rules/capabilities`)).data.data;
@@ -163,3 +174,40 @@ export const documentAction = async (id: number, action: 'submit' | 'approve' | 
 export const previewDocuments = async (id: number, body: { source: 'draft' | 'live'; variant_id: number | null; answers: Record<string, unknown> }) => (await api.post<{ data: DocumentPreview }>(`${documentsPath(id)}/preview`, body)).data.data;
 export const documentVersions = async (id: number) => (await api.get<{ data: (DocumentVersion & { documents: number })[] }>(`${documentsPath(id)}/versions`)).data.data;
 export const rollbackDocuments = async (id: number, versionId: number, body: { reason: string; use?: 'definition' | 'before_publish' }) => (await api.post(`${documentsPath(id)}/versions/${versionId}/rollback`, body)).data.data;
+
+// ---------------------------------------------------------------- service page content
+/**
+ * Customer-facing service page content. Common content is stored once per service; each
+ * variant inherits it per section unless it is customised for that variant. Documents are
+ * managed in the Documents tab; here they are only previewed per variant.
+ */
+export type ContentSection = 'description' | 'included' | 'journey' | 'important' | 'faq';
+export type ContentSource = 'inherited' | 'custom' | 'not_configured';
+export interface ContentLines { title: string; lines: string[] }
+export interface DescriptionContent { text: string }
+export interface IncludedContent { features: string[]; details: string[] }
+export interface JourneyContent { title: string; steps: { title: string; text: string }[] }
+export interface ImportantContent { when_required: ContentLines | null; paragraphs: ContentLines[] }
+export interface FaqContent { title: string; items: { question: string; answer: string }[] }
+export interface ContentValues { description: DescriptionContent; included: IncludedContent; journey: JourneyContent; important: ImportantContent; faq: FaqContent }
+export interface ContentDocument { document_key: string; document_name: string; requirement: 'mandatory' | 'optional'; requirement_type: string; condition_note: string | null }
+export interface VariantContent {
+  sources: Record<ContentSection, ContentSource>;
+  /** What customers see for this variant (resolved). */
+  effective: ContentValues;
+  /** The variant's own content for custom sections; null where it inherits. */
+  custom: { [K in ContentSection]: ContentValues[K] | null };
+  documents: ContentDocument[];
+}
+export interface ServiceContent {
+  schema_ready: boolean;
+  service: { id: number; name: string };
+  variants: { id: number; name: string; title: string; short_description: string; status: number }[];
+  common: { value: ContentValues; configured: Record<ContentSection, boolean> };
+  by_variant: Record<string, VariantContent>;
+}
+export const getServiceContent = async (id: number) => (await api.get<{ data: ServiceContent }>(`${masterApi}/services/${id}/content`)).data.data;
+/** scope 'common' saves the service-level content; a variant id saves that variant's custom content. */
+export const saveServiceContent = async <K extends ContentSection>(id: number, section: K, body: { scope: 'common' | number; value: ContentValues[K]; reason?: string }) => (await api.put(`${masterApi}/services/${id}/content/${section}`, body)).data.data;
+/** Removes the variant's custom content for the section so it inherits common content again. */
+export const resetServiceContent = async (id: number, section: ContentSection, variantId: number) => (await api.post(`${masterApi}/services/${id}/content/${section}/reset`, { variant_id: variantId })).data.data;

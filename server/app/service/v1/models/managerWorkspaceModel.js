@@ -57,6 +57,7 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
     const scope = query.scope === 'unclassified' ? 'IS NULL' : "= 'in_house'";
     const joins = kind === 'services' ? 'LEFT JOIN service_categories c ON c.id=s.category_id' : kind === 'variants' ? 'JOIN services s ON s.id=v.service_id' : '';
     conditions.push(`${kind === 'variants' ? 's' : e.alias}.service_scope ${scope}`);
+    if (query.id) { conditions.push(`${e.alias}.id=?`); args.push(P.id(query.id)); }
     if (query.search) { conditions.push(`${e.alias}.${kind === 'variants' ? 'variant_name' : 'name'} LIKE ?`); args.push(`%${P.text(query.search,'Search',100)}%`); }
     if (query.status !== undefined && query.status !== '') { conditions.push(`${e.alias}.status=?`); args.push(P.status(query.status)); }
     const filter = kind === 'services' ? 'category_id' : kind === 'variants' ? 'service_id' : null;
@@ -75,13 +76,21 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
   }
   async function save(kind, recordId, body, actor, uploadPath) {
     const e = ENTITIES[kind]; if (!e) throw P.invalid('Unknown catalogue type.');
+    const masterForm = body.workspace === 'service_master' && kind !== 'categories';
+    if (masterForm) {
+      await serviceMaster.ready();
+      if (kind === 'services' && recordId) return serviceMaster.updateService(recordId, body, actor, uploadPath);
+    }
     const reason = P.text(body.reason,'Change reason',500);
     return transaction(async conn => {
       const before = recordId ? await record(conn,kind,recordId) : null;
-      if (before && (!body.version || String(body.version) !== JSON.stringify(before))) throw P.invalid('This record changed. Refresh before saving.',409);
+      if (before && body.version !== (masterForm ? serviceMaster.rowVersion(before) : JSON.stringify(before))) throw P.invalid('This record changed. Refresh before saving.',409);
       const data = { status: P.status(body.status ?? before?.status ?? 1) };
       if (kind === 'categories') Object.assign(data, { name: P.text(body.name,'Category name',100), description: P.text(body.description,'Description',5000,false), sort_order:P.integer(body.sort_order ?? 0) });
-      if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
+      if (kind === 'services' && masterForm) {
+        Object.assign(data, await serviceMaster.serviceFields(conn, body), { price: '0.00', status: 0, publication_status: 'draft' });
+        if (!data.name || !data.category_id) throw P.invalid('Service name and category are required.');
+      } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
       if (kind === 'variants') Object.assign(data, { service_id:P.id(body.service_id), variant_name:P.text(body.variant_name,'Variant name'), title:P.text(body.title,'Title'), short_description:P.text(body.short_description,'Description',5000,false), price:before?.price ?? P.money(body.price ?? '0') });
       if (kind !== 'categories') await parent(conn,kind,data);
       // A variant can reuse its service's image instead of uploading its own.
@@ -111,13 +120,30 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       }
       const imageField = kind === 'categories' ? 'icon' : kind === 'services' ? 'service_image' : 'image_url';
       if (uploadPath) data[imageField]=uploadPath;
-      const keys = Object.keys(data).filter(key => e.fields.includes(key));
+      const keys = Object.keys(data).filter(key => (masterForm && kind === 'services') || e.fields.includes(key));
+      if (masterForm && kind === 'variants') {
+        if (!before || Number(before.status) === 0) {
+          if (before && data.status === 1) throw P.invalid('Publish the variant from Service Master after reviewing its pricing.', 409);
+          data.status = 0;
+        }
+        if (!before) {
+          data.can_earn_reward = 0;
+          data.can_redeem_reward = 0;
+          keys.push('can_earn_reward', 'can_redeem_reward');
+        }
+        if ('variant_code' in body) {
+          data.variant_code = P.text(body.variant_code, 'Variant code', 20, false).toUpperCase() || null;
+          if (data.variant_code && !/^[A-Z]{2}[0-9]{3,5}$/.test(data.variant_code)) throw P.invalid('Use two letters followed by 3–5 digits for the variant code.');
+          keys.push('variant_code');
+        }
+      }
       let savedId=recordId;
       // Editing updates the existing row only; a new row is inserted only when adding.
       if (recordId) {
         await conn.execute(`UPDATE ${e.table} SET ${keys.map(key=>`${key}=?`).join(',')} WHERE id=?`,[...keys.map(key=>data[key]),recordId]);
         if (publication) await conn.execute('UPDATE services SET publication_status=? WHERE id=?',[publication,recordId]);
-      } else { const [result]=await conn.execute(`INSERT INTO ${e.table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`,keys.map(key=>data[key])); savedId=result.insertId; }
+      } else { const [result]=await conn.execute(`INSERT INTO ${e.table} (${keys.join(',')}) VALUES (${keys.map(()=>'?').join(',')})`,keys.map(key=>data[key])); savedId=result.insertId;
+      }
       const [[after]]=await conn.execute(`SELECT * FROM ${e.table} WHERE id=?`,[savedId]);
       await audit(conn,actor,kind,savedId,before?'updated':'created',reason,before,after);
       return after;

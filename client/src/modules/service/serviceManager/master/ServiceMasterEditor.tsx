@@ -1,105 +1,352 @@
 import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, Calculator, RefreshCw } from 'lucide-react';
 import { api } from '../../../../common/api/api';
-import { inr, workspaceError } from '../shared/workspaceApi';
-import { EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../shared/WorkspaceUI';
+import { assetUrl, inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
+import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, StatusBadge } from '../shared/WorkspaceUI';
 import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
-import { ContentDiagnostics } from './ContentDiagnostics';
-import { feeLabel, getMasterService, getRewardRuleCapability, masterApi, masterCategories, modeLabel, previewPricing, type MasterRow, type PreviewResult, type PriceDisplay, type PricingSteps, type Quote, type RewardRuleCapability, type ServiceDetail, type Variant } from './masterApi';
+import ServiceContentTab from './ServiceContentTab';
+import { feeLabel, getMasterService, getRewardRuleCapability, getServiceContent, masterApi, masterCategories, modeLabel, previewPricing, type EnquiryField, type MasterRow, type PricingMode, type PreviewResult, type PriceDisplay, type PricingSteps, type Quote, type RewardRuleCapability, type ServiceContent, type ServiceDetail, type Variant } from './masterApi';
 
-const sections = ['basic', 'pricing', 'information', 'booking', 'documents', 'enquiry', 'visibility', 'content'] as const;
+const sections = ['basic', 'variants', 'pricing', 'information', 'documents', 'booking', 'preview'] as const;
 type Section = typeof sections[number];
-const sectionLabel: Record<Section, string> = { basic: 'Basic information', pricing: 'Pricing, GST & rewards', information: 'Service information', booking: 'Booking form', documents: 'Documents', enquiry: 'Enquiry form', visibility: 'App visibility', content: 'Content check' };
+const sectionLabel: Record<Section, string> = { basic: 'Basic information', variants: 'Variants', pricing: 'Pricing, GST & rewards', information: 'Service page content', documents: 'Required documents', booking: 'Booking / Enquiry form', preview: 'Preview & publication' };
+type Category = { id: number; name: string; service_scope: string | null };
 
 export default function ServiceMasterEditor() {
   const { serviceId } = useParams();
+  const [params, setParams] = useSearchParams();
+  const navigate = useNavigate();
+  const creating = !serviceId;
   const [data, setData] = useState<ServiceDetail | null>(null), [loading, setLoading] = useState(true), [error, setError] = useState(''), [notice, setNotice] = useState('');
-  const [section, setSection] = useState<Section>('basic'), [categories, setCategories] = useState<{ id: number; name: string; service_scope: string | null }[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]), [categoryError, setCategoryError] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const requested = params.get('section');
+  const section = !creating && sections.includes(requested as Section) ? requested as Section : !creating && requested === 'enquiry' ? 'booking' : 'basic';
+  const variantId = Number(params.get('variant_id')) || null;
+  const setSection = (next: Section, id: number | null = variantId, form?: 'booking' | 'enquiry') => {
+    if (dirty && !window.confirm('Discard unsaved changes?')) return;
+    setDirty(false);
+    setParams({ section: next, ...(id ? { variant_id: String(id) } : {}), ...(form ? { form } : {}) });
+  };
   const [publication, setPublication] = useState<'publish' | 'unpublish' | 'archive' | 'discard-staged' | null>(null);
   const [rewardCapability, setRewardCapability] = useState<RewardRuleCapability | null>(null);
-  const load = useCallback(async () => { setLoading(true); setError(''); try { setData(await getMasterService(serviceId!)); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [serviceId]);
-  useEffect(() => { void load(); void masterCategories().then(setCategories).catch(() => {}); }, [load]);
+  const load = useCallback(async () => { if (!serviceId) return; setLoading(true); setError(''); try { setData(await getMasterService(serviceId)); } catch (err) { setError(workspaceError(err)); } finally { setLoading(false); } }, [serviceId]);
+  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void masterCategories().then(setCategories).catch(err => setCategoryError(workspaceError(err))); }, []);
   useEffect(() => { let active = true; void getRewardRuleCapability().then(value => { if (active) setRewardCapability(value); }).catch(err => { if (active) setNotice(workspaceError(err)); }); return () => { active = false; }; }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const unload = (event: BeforeUnloadEvent) => { event.preventDefault(); };
+    const confirmLink = (event: MouseEvent) => {
+      const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+      if (link && !window.confirm('Discard unsaved changes?')) { event.preventDefault(); event.stopPropagation(); }
+    };
+    window.addEventListener('beforeunload', unload);
+    document.addEventListener('click', confirmLink, true);
+    return () => { window.removeEventListener('beforeunload', unload); document.removeEventListener('click', confirmLink, true); };
+  }, [dirty]);
+  if (creating) return <div className="sm-workspace">
+    <PageHeader eyebrow="In-House Services" title="Add service" description="Save the basic information as a draft to add variants, pricing and customer content."><Link className="sm-btn" to="/service/master">All services</Link></PageHeader>
+    {categoryError && <ErrorState message={categoryError} />}
+    <BasicForm categories={categories} categoryId={Number(params.get('category_id')) || undefined} onDirty={setDirty}
+      onSaved={id => { setDirty(false); navigate(`/service/master/${id}?section=variants`, { replace: true }); }} />
+  </div>;
   if (error) return <div className="sm-workspace"><ErrorState message={error} retry={() => void load()} /></div>;
-  if (loading || !data) return <div className="sm-workspace"><LoadingState /></div>;
+  if (loading || !data || String(data.service.id) !== serviceId) return <div className="sm-workspace"><LoadingState /></div>;
   const { service } = data;
+  const selected = data.variants.find(variant => variant.id === variantId) || data.variants[0];
+  const enquiryOnly = (selected?.pricing.pricing_mode ?? service.pricing_mode) === 'enquiry_only';
+  const offerBothForms = !enquiryOnly && Number(service.show_enquiry) === 1;
+  const showEnquiry = enquiryOnly || (offerBothForms && (params.get('form') === 'enquiry' || requested === 'enquiry'));
+  const saved = (message: string) => { setDirty(false); setNotice(message); void load(); };
   const staged = data.variants.reduce((total, variant) => total + variant.staged.length, 0);
   const rowFor = { service_id: service.id, service_name: service.name, publication_status: service.publication_status } as MasterRow;
 
   return <div className="sm-workspace">
     <PageHeader eyebrow={`Service Master · ${service.service_code || data.variants.map(v => v.variant_code).filter(Boolean).join(', ') || 'No code'}`} title={service.name} description={`${service.category_name || 'Uncategorised'} · ${data.order_count} historical orders · pricing version ${data.variants.map(v => v.pricing_version).join('/')}`}>
       <Link className="sm-btn" to="/service/master"><ArrowLeft size={15} />All services</Link>
-      <button className="sm-btn" onClick={() => void load()}><RefreshCw size={15} />Refresh</button>
-      {service.publication_status === 'published' && <button className="sm-btn" onClick={() => setPublication('unpublish')}>Unpublish</button>}
-      {staged > 0 && <button className="sm-btn" onClick={() => setPublication('discard-staged')}>Discard staged</button>}
-      {(service.publication_status !== 'published' || staged > 0) && <button className="sm-btn sm-primary" onClick={() => setPublication('publish')}>{staged > 0 && service.publication_status === 'published' ? `Apply ${staged} staged & publish` : 'Publish service'}</button>}
+      <button className="sm-btn" onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) { setDirty(false); void load(); } }}><RefreshCw size={15} />Refresh</button>
     </PageHeader>
     <div className="sm-notice"><StatusBadge status={service.publication_status} /> {service.needs_classification && <strong> This existing service is not yet classified In-House. Classify it in Classification Review before publishing.</strong>} {staged > 0 && ` ${staged} imported pricing change(s) are staged; customers still see the current price until you publish.`}</div>
     {notice && <p role="status" className="sm-notice">{notice}</p>}
     <nav className="sm-tabs" aria-label="Service sections">{sections.map(item => <button key={item} className={section === item ? 'sm-tab-active' : ''} onClick={() => setSection(item)}>{sectionLabel[item]}</button>)}</nav>
-    {section === 'basic' && <BasicForm data={data} categories={categories} onSaved={message => { setNotice(message); void load(); }} />}
-    {section === 'pricing' && data.variants.map(variant => <VariantPricing key={variant.id} service={data.service} variant={variant} rewardCapability={rewardCapability} onSaved={message => { setNotice(message); void load(); }} />)}
-    {section === 'information' && <InformationView data={data} />}
-    {section === 'booking' && <BookingFormTab serviceId={service.id} />}
-    {section === 'documents' && <DocumentsTab serviceId={service.id} />}
-    {section === 'content' && <ContentDiagnostics serviceId={service.id} />}
-    {section === 'enquiry' && <section className="sm-panel"><div className="sm-notice">Enquiry-only services show Enquire Now instead of Add to Cart. Customer name, mobile, email and city are always collected; the fields below are additional.</div><div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Label</th><th>Field name</th><th>Type</th><th>Required</th></tr></thead><tbody>{data.enquiry_fields.map(field => <tr key={field.id}><td>{field.label}</td><td>{field.field_name}</td><td>{field.field_type}</td><td>{Number(field.is_required) ? 'Yes' : 'No'}</td></tr>)}</tbody></table>{!data.enquiry_fields.length && <EmptyState title="No additional enquiry fields" />}</div></section>}
-    {section === 'visibility' && <VisibilityForm data={data} onSaved={message => { setNotice(message); void load(); }} />}
-    {publication && <PublicationDialog action={{ row: rowFor, action: publication }} onClose={() => setPublication(null)} onDone={message => { setPublication(null); setNotice(message); void load(); }} />}
+    {section === 'basic' && <BasicForm service={service} categories={categories} onDirty={setDirty} onSaved={() => saved('Service details saved.')} />}
+    {section === 'variants' && <VariantsPanel data={data} onSaved={saved} openSection={setSection} />}
+    {section === 'pricing' && data.variants.some(variant => variant.pricing.pricing_mode !== 'enquiry_only') && <ServiceTaxDefaults service={service} onDirty={setDirty} onSaved={saved} />}
+    {(section === 'pricing' || section === 'preview' || section === 'booking') && Boolean(data.variants.length) &&
+      <label className="sm-panel sc-field">Variant<select value={selected?.id} onChange={event => setSection(section, Number(event.target.value))}>
+        {data.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.title}</option>)}
+      </select></label>}
+    {section === 'pricing' && (selected ? <VariantPricing key={selected.id} service={service} variant={selected} rewardCapability={rewardCapability} onSaved={saved} onDirty={setDirty} /> : <EmptyState title="Add a variant to configure pricing" />)}
+    {section === 'information' && <ServiceContentTab key={variantId || 'common'} serviceId={service.id} initialVariantId={variantId} onOpenDocuments={() => setSection('documents')} onDirty={setDirty} />}
+    {section === 'booking' && <>
+      {offerBothForms && <div className="sm-actions" aria-label="Form configuration">
+        <button className="sm-btn" aria-pressed={!showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'booking')}>Booking details</button>
+        <button className="sm-btn" aria-pressed={showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'enquiry')}>Enquiry form</button>
+      </div>}
+      {showEnquiry
+        ? <EnquiryForm key={service.id} data={data} onSaved={saved} onDirty={setDirty} onOpenContent={() => setSection('information', selected?.id ?? null)} />
+        : <BookingFormTab serviceId={service.id} onDirty={setDirty} />}
+    </>}
+    {section === 'documents' && <DocumentsTab serviceId={service.id} onDirty={setDirty} />}
+    {section === 'preview' && <>
+      {selected && <CustomerPreview key={selected.id} service={service} variant={selected} />}
+      <VisibilityForm data={data} onSaved={saved} onDirty={setDirty} />
+      <div className="sm-actions">
+        {service.publication_status === 'published' && <button className="sm-btn" onClick={() => setPublication('unpublish')}>Unpublish</button>}
+        {service.publication_status !== 'archived' && <button className="sm-btn" onClick={() => setPublication('archive')}>Archive service</button>}
+        {staged > 0 && <button className="sm-btn" onClick={() => setPublication('discard-staged')}>Discard staged changes</button>}
+        <button className="sm-btn sm-primary" onClick={() => setPublication('publish')}>{service.publication_status === 'published' ? 'Review and publish changes' : 'Publish service'}</button>
+      </div>
+    </>}
+    <div className="sm-actions">
+      {section !== 'basic' && <button className="sm-btn" onClick={() => setSection(sections[sections.indexOf(section) - 1])}>Previous section</button>}
+      {section !== 'preview' && <button className="sm-btn" onClick={() => setSection(sections[sections.indexOf(section) + 1])}>Next section</button>}
+    </div>
+    {publication && <PublicationDialog action={{ row: rowFor, action: publication }} inactiveVariants={data.variants.filter(variant => !Number(variant.status))} onClose={() => setPublication(null)} onDone={message => { setPublication(null); saved(message); }} />}
   </div>;
 }
 
 async function patchService(id: number, version: string, body: Record<string, unknown>) { await api.patch(`${masterApi}/services/${id}`, { ...body, version }); }
 
-function BasicForm({ data, categories, onSaved }: { data: ServiceDetail; categories: { id: number; name: string; service_scope: string | null }[]; onSaved: (message: string) => void }) {
-  const { service } = data; const [saving, setSaving] = useState(false), [error, setError] = useState('');
+function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { service?: ServiceDetail['service']; categories: Category[]; categoryId?: number; onSaved: (id: number) => void; onDirty: (dirty: boolean) => void }) {
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setSaving(true); setError('');
-    const body: Record<string, unknown> = Object.fromEntries(new FormData(event.currentTarget));
-    if (body.pricing_mode === service.pricing_mode) delete body.pricing_mode; else body.confirm_live_change = body.confirm_live_change === 'on';
-    try { await patchService(service.id, service.version, body); onSaved('Service details saved. History recorded.'); } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
+    const body = new FormData(event.currentTarget);
+    body.set('workspace', 'service_master');
+    if (body.get('pricing_mode') === service?.pricing_mode) body.delete('pricing_mode');
+    body.set('confirm_live_change', String(body.get('confirm_live_change') === 'on'));
+    try {
+      if (service) {
+        body.set('version', service.version);
+        await api.patch(`${workspaceApi}/catalog/services/${service.id}`, body);
+        onSaved(service.id);
+      } else {
+        const { data } = await api.post<{ data: { id: number } }>(`${workspaceApi}/catalog/services`, body);
+        onSaved(data.data.id);
+      }
+    } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
-  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void submit(event)}>
+  return <section className="sm-panel"><form className="sm-form" onChange={() => onDirty(true)} onSubmit={event => void submit(event)}>
     <fieldset><legend>Identity</legend>
-      <label>Display name<input name="name" required maxLength={255} defaultValue={service.name} /></label>
-      <label>Service code (single-variant services; grouped services keep codes on variants)<input name="service_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={service.service_code || ''} /></label>
-      <label>Category<select name="category_id" defaultValue={service.category_id}>{categories.filter(c => c.service_scope === 'in_house' || c.id === service.category_id).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label>Sub-category<input name="sub_category" maxLength={150} defaultValue={service.sub_category || ''} /></label>
-      <label>Description<textarea name="description" rows={4} maxLength={20000} defaultValue={service.description || ''} /></label>
+      <label>Service name<input name="name" required maxLength={255} defaultValue={service?.name} /></label>
+      <label>Service code<input name="service_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={service?.service_code || ''} /></label>
+      <label>Category<select name="category_id" required key={categories.length} defaultValue={service?.category_id || categoryId || ''}><option value="">Select category</option>{categories.filter(c => c.service_scope === 'in_house').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label>Sub-category<input name="sub_category" maxLength={150} defaultValue={service?.sub_category || ''} /></label>
+      {service?.service_image && <img className="sm-image-preview" src={assetUrl(service.service_image)} alt="Current service image" />}
+      <label>Service image<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label>
+      <label>Featured<select name="is_featured" defaultValue={service?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label>
     </fieldset>
-    <fieldset><legend>Provider & delivery</legend>
-      <label>Provider type<input name="provider_type" maxLength={150} defaultValue={service.provider_type || ''} /></label>
-      <label>Provider name<input name="provider_name" maxLength={150} defaultValue={service.provider_name || ''} /></label>
-      <label>Customer segment<select name="customer_segment" defaultValue={service.customer_segment || ''}><option value="">Not set</option><option value="individual">Individual</option><option value="business">Business</option><option value="both">Both</option></select></label>
-      <label>Fee basis<input name="fee_basis" maxLength={100} defaultValue={service.fee_basis || ''} /></label>
-      <label>Indicative TAT (shown to customers)<input name="tat_text" maxLength={255} defaultValue={service.tat_text || ''} /></label>
-      <label>Estimated processing days (used for delay alerts; blank if not fixed)<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service.estimated_days ?? ''} /></label>
-    </fieldset>
-    <fieldset><legend>Tax defaults</legend>
-      <label>HSN/SAC<input name="hsn_sac" pattern="[0-9]{4,8}" maxLength={8} defaultValue={service.hsn_sac || ''} /></label>
-      <label>Default GST rate (%)<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={service.gst_rate || ''} /></label>
-      <label>Service pricing type (variants may override)<select name="pricing_mode" defaultValue={service.pricing_mode}><option value="legacy">Legacy (price includes GST)</option><option value="fixed_price">Fixed fee + GST</option><option value="enquiry_only">Enquiry only</option></select></label>
-      {service.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This service is live. I confirm a pricing-type change applies to customers immediately.</label>}
-    </fieldset>
-    <input type="hidden" name="reason" value="Updated from Service Master" />
+    <label>Default pricing mode<select name="pricing_mode" defaultValue={service?.pricing_mode || 'legacy'}><option value="legacy">Legacy</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option></select></label>
+    <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
+    <details><summary>Additional service details</summary><fieldset><legend>Provider &amp; delivery</legend>
+      <label>Provider type<input name="provider_type" maxLength={150} defaultValue={service?.provider_type || ''} /></label>
+      <label>Provider name<input name="provider_name" maxLength={150} defaultValue={service?.provider_name || ''} /></label>
+      <label>Customer segment<select name="customer_segment" defaultValue={service?.customer_segment || ''}><option value="">Not set</option><option value="individual">Individual</option><option value="business">Business</option><option value="both">Both</option></select></label>
+      <label>Fee basis<input name="fee_basis" maxLength={100} defaultValue={service?.fee_basis || ''} /></label>
+      <label>Completion time shown to customers<input name="tat_text" maxLength={255} defaultValue={service?.tat_text || ''} /></label>
+    </fieldset></details>
+    {service?.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />I confirm any pricing-mode change applies to customers immediately.</label>}
+    <input type="hidden" name="reason" value={service ? 'Updated from Service Master' : 'Created draft from Service Master'} />
     {error && <ErrorState message={error} />}
-    <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save details'}</button></footer>
+    <footer><button className="sm-btn sm-primary" disabled={saving || !categories.length}>{saving ? 'Saving…' : service ? 'Save changes' : 'Save draft'}</button></footer>
   </form></section>;
 }
 
-function VariantPricing({ service, variant, rewardCapability, onSaved }: { service: ServiceDetail['service']; variant: Variant; rewardCapability: RewardRuleCapability | null; onSaved: (message: string) => void }) {
+function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; onSaved: (message: string) => void; openSection: (section: Section, id: number) => void }) {
+  const [editor, setEditor] = useState<Variant | 'new' | null>(null);
+  const [content, setContent] = useState<ServiceContent['by_variant'] | null>(null);
+  const serviceId = data.service.id;
+  const hasVariants = data.variants.length > 0;
+  useEffect(() => {
+    if (!hasVariants) return;
+    let active = true;
+    void getServiceContent(serviceId).then(result => { if (active) setContent(result.by_variant); }).catch(() => {});
+    return () => { active = false; };
+  }, [serviceId, hasVariants]);
+  const contentLabel = (id: number) => {
+    const sources = content?.[id]?.sources;
+    if (!sources) return 'Open content';
+    const values = Object.values(sources);
+    const custom = values.filter(value => value === 'custom').length;
+    if (custom) return `${custom} custom section${custom > 1 ? 's' : ''}`;
+    if (values.includes('inherited')) return 'Uses common content';
+    return 'Content pending';
+  };
+  return <section className="sm-panel">
+    <div className="sm-toolbar"><h2>Variants</h2><button className="sm-btn sm-primary" onClick={() => setEditor('new')}>Add variant</button></div>
+    {data.variants.length ? <div className="sm-table-wrap"><table className="sm-table">
+      <thead><tr><th>Variant</th><th>Pricing</th><th>Rewards configured</th><th>Content</th><th>Status</th><th>Actions</th></tr></thead>
+      <tbody>{data.variants.map(variant => <tr key={variant.id}>
+        <td><div className="sm-entity">{variant.image_url && <img src={assetUrl(variant.image_url)} alt="" />}<div><strong>{variant.title}</strong><small>{variant.variant_code || variant.variant_name}</small></div></div></td>
+        <td>{variant.pricing.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : variant.pricing.payable_without_redemption != null ? inr(variant.pricing.payable_without_redemption) : 'Price pending'}<small>{modeLabel[variant.pricing.pricing_mode]}</small></td>
+        <td>{[Number(variant.can_earn_reward) ? 'Earn' : '', Number(variant.can_redeem_reward) ? 'Redeem' : ''].filter(Boolean).join(' / ') || 'None'}</td>
+        <td><button className="sm-text-btn" onClick={() => openSection('information', variant.id)}>{contentLabel(variant.id)}</button></td>
+        <td>{data.service.publication_status === 'published' && Number(variant.status) === 1 ? 'Active' : 'Draft'}</td>
+        <td><div className="sm-actions">
+          <button className="sm-btn" onClick={() => setEditor(variant)}>Edit</button>
+          <button className="sm-btn" onClick={() => openSection('pricing', variant.id)}>Pricing</button>
+        </div></td>
+      </tr>)}</tbody>
+    </table></div> : <EmptyState title="No variants yet" description="Add a variant to set its price and customize its service page." />}
+    {editor && <VariantForm service={data.service} variant={editor === 'new' ? undefined : editor}
+      onClose={() => setEditor(null)} onSaved={id => {
+        setEditor(null);
+        if (editor === 'new') openSection('pricing', id);
+        onSaved('Variant saved.');
+      }}
+      onOpenContent={id => { setEditor(null); openSection('information', id); }} />}
+  </section>;
+}
+
+function VariantForm({ service, variant, onClose, onSaved, onOpenContent }: { service: ServiceDetail['service']; variant?: Variant; onClose: () => void; onSaved: (id: number) => void; onOpenContent: (id: number) => void }) {
+  const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setSaving(true); setError('');
+    const body = new FormData(event.currentTarget);
+    body.set('workspace', 'service_master');
+    body.set('service_id', String(service.id));
+    if (!String(body.get('title') || '').trim()) body.set('title', String(body.get('variant_name')));
+    body.set('reason', variant ? 'Edited variant in Service Master' : 'Added variant in Service Master');
+    try {
+      if (variant) {
+        body.set('version', variant.version);
+        await api.patch(`${workspaceApi}/catalog/variants/${variant.id}`, body);
+        onSaved(variant.id);
+      } else {
+        const { data } = await api.post<{ data: { id: number } }>(`${workspaceApi}/catalog/variants`, body);
+        onSaved(data.data.id);
+      }
+    } catch (err) { setError(workspaceError(err)); }
+    finally { setSaving(false); }
+  };
+  return <Drawer title={variant ? 'Edit variant' : 'Add variant'} onClose={onClose} dirty={dirty && !saving}>
+    <form className="sm-form" onChange={() => setDirty(true)} onSubmit={event => void submit(event)}>
+      <label>Variant name<input name="variant_name" required maxLength={255} defaultValue={variant?.variant_name} /></label>
+      <label>Customer-facing title <small>Optional. Uses the variant name when blank.</small><input name="title" maxLength={255} defaultValue={variant?.title !== variant?.variant_name ? variant?.title : ''} /></label>
+      <label>Variant code<input name="variant_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={variant?.variant_code || ''} /></label>
+      <label>Short description<textarea name="short_description" rows={3} maxLength={5000} defaultValue={variant?.short_description || ''} /></label>
+      {variant?.image_url && <img className="sm-image-preview" src={assetUrl(variant.image_url)} alt="Current variant image" />}
+      <label>Variant image<input type="file" name="image" accept="image/png,image/jpeg,image/webp" /></label>
+      {service.service_image && <label className="sm-checkbox"><input type="checkbox" name="use_service_image" value="1" />Use service image when no file is selected</label>}
+      {variant && Boolean(variant.status) && <label>Availability<select name="status" defaultValue={variant.status}><option value="1">{service.publication_status === 'published' ? 'Active' : 'Include when service is published'}</option><option value="0">Hidden</option></select></label>}
+      {!variant && <p className="sm-help">The variant inherits common content. Configure pricing and any content overrides after saving.</p>}
+      {error && <ErrorState title="Variant could not be saved" message={error} />}
+      <footer>
+        {variant && <button type="button" className="sm-btn" onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) onOpenContent(variant.id); }}>Edit variant content</button>}
+        <button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : variant ? 'Save changes' : 'Save and set pricing'}</button>
+      </footer>
+    </form>
+  </Drawer>;
+}
+
+type EditableEnquiryField = Omit<EnquiryField, 'id' | 'options'> & { id?: number; key: string; originalOptions?: string | null; optionsText: string };
+function enquiryChoices(options: string | null) {
+  try { const choices: unknown = JSON.parse(options || '[]'); return Array.isArray(choices) && choices.every(choice => typeof choice === 'string') ? choices.join('\n') : ''; }
+  catch { return ''; }
+}
+function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceDetail; onSaved: (message: string) => void; onDirty: (dirty: boolean) => void; onOpenContent: () => void }) {
+  const [fields, setFields] = useState<EditableEnquiryField[]>(() => data.enquiry_fields.map(({ options, ...field }) => ({ ...field, key: String(field.id), originalOptions: options, optionsText: enquiryChoices(options) })));
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const edit = (key: string, patch: Partial<EditableEnquiryField>) => { setFields(current => current.map(field => field.key === key ? { ...field, ...patch } : field)); onDirty(true); };
+  const addField = () => {
+    const key = crypto.randomUUID();
+    setFields(current => [...current, { key, label: '', field_name: `question_${key.replaceAll('-', '')}`, field_type: 'text', optionsText: '', is_required: 0 }]);
+    onDirty(true);
+  };
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setSaving(true); setError('');
+    try {
+      await api.put(`${masterApi}/services/${data.service.id}/enquiry-form`, { version: data.enquiry_version,
+        fields: fields.map(({ id, label, field_name, field_type, is_required, optionsText, originalOptions }) => ({
+          id, label, field_name, field_type, is_required: Number(Boolean(is_required)),
+          options_text: originalOptions && optionsText === enquiryChoices(originalOptions) ? originalOptions : optionsText,
+        })) });
+      onSaved('Enquiry form saved.');
+    } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
+  };
+  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void submit(event)}>
+    <h2>Enquiry form</h2><p className="sm-help">These additional fields apply to the whole service. Customer name, mobile, email and city are collected automatically.</p>
+    <button type="button" className="sm-text-btn" onClick={onOpenContent}>Edit customer instructions in Service page content</button>
+    {fields.map((field, index) => <fieldset key={field.key}><legend>Field {index + 1}</legend>
+      <label>Label<input required maxLength={255} value={field.label} onChange={event => edit(field.key, { label: event.target.value })} /></label>
+      <details><summary>Field key</summary><label>Field key<input required maxLength={255} pattern="[A-Za-z][A-Za-z0-9_]*" value={field.field_name} onChange={event => edit(field.key, { field_name: event.target.value })} /></label></details>
+      <label>Type<select value={field.field_type} onChange={event => edit(field.key, { field_type: event.target.value })}><option value="text">Short text</option><option value="number">Number</option><option value="textarea">Long text</option><option value="select">Dropdown</option></select></label>
+      {field.field_type === 'select' && <label>Dropdown choices, one per line<textarea required={!field.originalOptions} value={field.optionsText} onChange={event => edit(field.key, { optionsText: event.target.value })} /></label>}
+      <label className="sm-checkbox"><input type="checkbox" checked={Boolean(field.is_required)} onChange={event => edit(field.key, { is_required: Number(event.target.checked) })} />Required</label>
+      <button type="button" className="sm-btn" onClick={() => { setFields(current => current.filter(item => item.key !== field.key)); onDirty(true); }}>Remove field</button>
+    </fieldset>)}
+    {error && <ErrorState title="Enquiry form could not be saved" message={error} />}
+    <footer><button type="button" className="sm-btn" disabled={fields.length >= 50} onClick={addField}>Add field</button><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save enquiry form'}</button></footer>
+  </form></section>;
+}
+
+function CustomerPreview({ service, variant }: { service: ServiceDetail['service']; variant: Variant }) {
+  const [pricing, setPricing] = useState<PreviewResult | null>(null), [error, setError] = useState('');
+  useEffect(() => {
+    let active = true;
+    void previewPricing({ variant_id: variant.id }).then(result => { if (active) setPricing(result); }, err => { if (active) setError(workspaceError(err)); });
+    return () => { active = false; };
+  }, [variant.id]);
+  const enquiry = variant.pricing.pricing_mode === 'enquiry_only';
+  const bookable = pricing?.customer_display?.service_price != null && Number(pricing.customer_display.service_price) > 0;
+  const image = assetUrl(variant.image_url || service.service_image);
+  return <section className="sm-panel">
+    <div className="sm-form">
+      <h2>{service.name} · {variant.title}</h2>
+      {image && <img className="sm-image-preview" src={image} alt="" />}
+      {enquiry ? <p>Price on Enquiry</p> : bookable && pricing?.customer_display && <dl>
+        {pricing.customer_display.mrp_source === 'approved_mrp' && <><dt>Approved MRP</dt><dd>{inr(pricing.customer_display.mrp)}</dd></>}
+        <dt>Selling price</dt><dd>{inr(pricing.customer_display.service_price)}</dd>
+        {pricing.customer_display.rp_available && <><dt>RP Price</dt><dd>{inr(pricing.customer_display.rp_price)} with {pricing.customer_display.rp_redeem_coins} coins</dd></>}
+        {pricing.customer_display.earn_available && <><dt>Earn</dt><dd>{pricing.customer_display.earn_coins} coins</dd></>}
+      </dl>}
+      {error && <ErrorState title="Pricing preview unavailable" message={error} />}
+      <p><strong>{enquiry ? 'Enquire Now' : bookable ? 'Book Now' : 'Booking preview pending'}</strong></p>
+    </div>
+    <ServiceContentTab serviceId={service.id} initialVariantId={variant.id} previewOnly onOpenDocuments={() => {}} />
+  </section>;
+}
+
+function ServiceTaxDefaults({ service, onDirty, onSaved }: { service: ServiceDetail['service']; onDirty: (dirty: boolean) => void; onSaved: (message: string) => void }) {
+  const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault(); setSaving(true); setError('');
+    const form = new FormData(event.currentTarget);
+    try {
+      await patchService(service.id, service.version, { hsn_sac: form.get('hsn_sac'), gst_rate: form.get('gst_rate'), confirm_live_change: form.get('confirm_live_change') === 'on', reason: 'Updated service tax defaults' });
+      onSaved('Tax defaults saved.');
+    } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
+  };
+  return <details className="sm-panel"><summary>Service GST defaults and HSN/SAC</summary>
+    <form className="sm-form" onChange={() => onDirty(true)} onSubmit={event => void submit(event)}>
+      <label>HSN/SAC<input name="hsn_sac" pattern="[0-9]{4,8}" maxLength={8} defaultValue={service.hsn_sac || ''} /></label>
+      <label>Default GST rate (%)<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={service.gst_rate ?? ''} /></label>
+      {service.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />Apply the new default GST rate to live variants that inherit it.</label>}
+      {error && <ErrorState title="Tax defaults could not be saved" message={error} />}
+      <button className="sm-btn" disabled={saving}>{saving ? 'Saving…' : 'Save tax defaults'}</button>
+    </form>
+  </details>;
+}
+
+function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }: { service: ServiceDetail['service']; variant: Variant; rewardCapability: RewardRuleCapability | null; onSaved: (message: string) => void; onDirty: (dirty: boolean) => void }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState<PreviewResult | null>(null), [previewing, setPreviewing] = useState(false);
   const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(variant.status) === 1;
   const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
   const initialRewardMode = Number(variant.can_earn_reward) ? Number(variant.can_redeem_reward) ? 'both' : 'earn' : Number(variant.can_redeem_reward) ? 'redeem' : 'none';
   const [rewardMode, setRewardMode] = useState(initialRewardMode);
+  const [pricingMode, setPricingMode] = useState<PricingMode | ''>(variant.pricing_mode || '');
+  const enquiryOnly = (pricingMode || service.pricing_mode) === 'enquiry_only';
   const body = (form: HTMLFormElement) => {
     const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
+    const common = { pricing_mode: values.pricing_mode || null, reason: values.reason, version: variant.version, confirm_live_change: values.confirm_live_change === 'on' };
+    if (enquiryOnly) return common;
     return {
-      pricing_mode: values.pricing_mode || null, price: values.price, original_price: values.price, gst_rate: values.gst_rate,
+      ...common, price: values.price, gst_rate: values.gst_rate,
       govt_fee_type: values.govt_fee_type, govt_fee: values.govt_fee_type === 'fixed' ? values.govt_fee : null, govt_fee_gst_applicable: values.govt_fee_gst_applicable === 'on' ? 1 : 0,
       follow_up_fee_type: values.follow_up_fee_type, follow_up_fee: values.follow_up_fee_type === 'fixed' ? values.follow_up_fee : null,
       rewards: {
@@ -109,7 +356,7 @@ function VariantPricing({ service, variant, rewardCapability, onSaved }: { servi
         max_redemption_amount: values.max_redemption_amount ?? variant.max_redemption_amount ?? '',
       },
       mps_listed_price_reference: values.mps_listed_price_reference, mps_professional_fee_reference: values.mps_professional_fee_reference,
-      reason: values.reason, version: variant.version, confirm_live_change: values.confirm_live_change === 'on', reward_policy_acknowledged: values.reward_ack === 'on',
+      reward_policy_acknowledged: values.reward_ack === 'on',
       wallet_balance: values.wallet_balance, offer_price: values.offer_price || undefined, service_gst_rate: service.gst_rate, service_pricing_mode: service.pricing_mode,
       ...(mrpSupported ? { approved_mrp: values.approved_mrp ?? '', price_includes_gst: values.price_includes_gst === '1' ? 1 : 0, mrp_approval_confirmed: values.mrp_ack === 'on' } : {}),
     };
@@ -120,12 +367,14 @@ function VariantPricing({ service, variant, rewardCapability, onSaved }: { servi
     catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
   const quote = async (form: HTMLFormElement) => { setPreviewing(true); setError(''); try { setPreview(await previewPricing({ ...body(form), variant_id: variant.id })); } catch (err) { setError(workspaceError(err)); } finally { setPreviewing(false); } };
-  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => setPreview(null)}>
+  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => { setPreview(null); onDirty(true); }}>
     <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {modeLabel[variant.pricing?.pricing_mode || 'legacy']} · {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div>{variant.pricing?.error && <span className="sm-error-text">{variant.pricing.error}</span>}</div>
     {variant.staged.length > 0 && <div className="sm-notice">Staged from import (applies on publish): {Object.entries(variant.staged[variant.staged.length - 1].payload.variant || {}).filter(([key]) => ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'].includes(key)).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' · ') || 'activate variant'}</div>}
+    <label>Pricing type<select name="pricing_mode" value={pricingMode} onChange={event => setPricingMode(event.target.value as PricingMode | '')}><option value="">Inherit service ({modeLabel[service.pricing_mode]})</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option><option value="legacy">Legacy (price includes GST)</option></select></label>
+    {enquiryOnly && <p className="sm-notice">Price on Enquiry. Customers see Enquire Now. Existing pricing and reward settings are kept.</p>}
+    <fieldset hidden={enquiryOnly} disabled={enquiryOnly} style={enquiryOnly ? { display: 'none' } : undefined}>
     <fieldset><legend>Pricing and GST</legend>
-      <label>Pricing type<select name="pricing_mode" defaultValue={variant.pricing_mode || ''}><option value="">Inherit service ({modeLabel[service.pricing_mode]})</option><option value="fixed_price">Fixed fee + GST</option><option value="enquiry_only">Enquiry only</option><option value="legacy">Legacy (price includes GST)</option></select></label>
-      <label>Professional fee / MRP excluding GST (INR) — for legacy, the GST-inclusive price<input name="price" type="number" min="0" step="0.01" required defaultValue={variant.price} /></label>
+      <label>{(pricingMode || service.pricing_mode) === 'legacy' ? 'Selling price including GST (INR)' : 'Professional fee (INR)'}<input name="price" type="number" min="0" step="0.01" required defaultValue={variant.price} /></label>
       <label>GST rate override (%) — blank uses the service default<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={variant.gst_rate || ''} /></label>
       {mrpSupported && <label>GST basis (fixed price only)<select name="price_includes_gst" defaultValue={String(Number(variant.price_includes_gst || 0))}><option value="0">Exclusive — GST is added to the fee</option><option value="1">Inclusive — the fee already contains GST</option></select></label>}
       <label>Government / statutory fee<select name="govt_fee_type" defaultValue={variant.govt_fee_type}><option value="none">None (confirmed nil)</option><option value="fixed">Fixed amount</option><option value="at_actual">At actual (not charged at checkout)</option><option value="enquiry">On enquiry</option></select></label>
@@ -158,11 +407,11 @@ function VariantPricing({ service, variant, rewardCapability, onSaved }: { servi
       </fieldset>}
       {rewardCapability?.can_configure && rewardMode !== 'none' && <label className="sm-checkbox"><input type="checkbox" name="reward_ack" />I am authorised to apply the approved reward rules.</label>}
     </fieldset>
-    <fieldset><legend>Internal references (not shown to customers)</legend>
+    <details><summary>Internal pricing references</summary><fieldset>
       <label>MPS listed price reference<input name="mps_listed_price_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_listed_price_reference || ''} /></label>
       <label>MPS professional fee reference<input name="mps_professional_fee_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_professional_fee_reference || ''} /></label>
       <p className="sm-help">MPS govt fee reference: {variant.mps_govt_fee_reference || '—'} · Sheet payable: {variant.sheet_payable_reference ? inr(variant.sheet_payable_reference) : '—'} · Input status: {variant.pricing_input_status || '—'}</p>
-    </fieldset>
+    </fieldset></details>
     <fieldset><legend>Live pricing preview (server)</legend>
       <label>Example wallet balance (blank = enough for maximum redemption)<input name="wallet_balance" type="number" min="0" step="1" /></label>
       <label>Example offer fee excl. GST (optional)<input name="offer_price" type="number" min="0" step="0.01" /></label>
@@ -173,6 +422,7 @@ function VariantPricing({ service, variant, rewardCapability, onSaved }: { servi
         {(preview.warnings || []).map(warning => <div key={warning} className="sm-notice" role="status">{warning}</div>)}
         <div className="sm-preview-grid"><QuoteList title="Without redemption" quote={preview.without_redemption!} /><QuoteList title={`With redemption (${preview.applied_coins} coins)`} quote={preview.with_redemption!} /><p className="sm-help">{preview.note}</p></div>
       </>)}
+    </fieldset>
     </fieldset>
     {live && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This variant is live. I confirm customers will pay the new price immediately.</label>}
     <input type="hidden" name="reason" value="Updated from Service Master" />
@@ -212,30 +462,21 @@ function QuoteList({ title, quote }: { title: string; quote: Quote }) {
   return <dl className="sm-preview"><dt><strong>{title}</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt>{label}</dt><dd>{value}</dd></Fragment>)}{quote.additional_fee_notice && <><dt>Additional fees</dt><dd>{quote.additional_fee_notice}</dd></>}</dl>;
 }
 
-function InformationView({ data }: { data: ServiceDetail }) {
-  const faq = data.sections.find(section => section.section_type === 'faq');
-  const text = (content: unknown) => Array.isArray(content) ? content.map(item => Array.isArray(item) ? item.filter(Boolean).join(' — ') : typeof item === 'object' && item ? `${(item as { question?: string }).question} ${(item as { answer?: string }).answer}` : String(item)) : [String(content ?? '')];
-  return <section className="sm-panel"><div className="sm-notice">Imported from the Service Master. Edit customer-facing section content through the existing variant section tools; this view shows what customers see.</div>
-    {data.variants.map(variant => <details key={variant.id} open><summary><strong>{variant.variant_code} · {variant.title}</strong></summary>{variant.sections.map(section => <div key={section.id}><h4>{section.title || section.section_type}</h4><ul>{text(section.content).map((line, i) => <li key={i}>{line}</li>)}</ul></div>)}{!variant.sections.length && <p className="sm-help">No sections for this variant.</p>}</details>)}
-    {faq && <><h4>FAQ</h4><ul>{text(faq.content).map((line, i) => <li key={i}>{line}</li>)}</ul></>}
-  </section>;
-}
 
-function VisibilityForm({ data, onSaved }: { data: ServiceDetail; onSaved: (message: string) => void }) {
+function VisibilityForm({ data, onSaved, onDirty }: { data: ServiceDetail; onSaved: (message: string) => void; onDirty: (dirty: boolean) => void }) {
   const { service } = data; const [saving, setSaving] = useState(false), [error, setError] = useState('');
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setSaving(true); setError('');
     const form = new FormData(event.currentTarget);
-    const body = { reason: form.get('reason'), sort_order: form.get('sort_order'), is_featured: form.get('is_featured') === 'on' ? 1 : 0, is_popular: form.get('is_popular') === 'on' ? 1 : 0, is_recommended: form.get('is_recommended') === 'on' ? 1 : 0, show_enquiry: form.get('show_enquiry') === 'on' ? 1 : 0 };
+    const body = { reason: form.get('reason'), sort_order: form.get('sort_order'), is_popular: form.get('is_popular') === 'on' ? 1 : 0, is_recommended: form.get('is_recommended') === 'on' ? 1 : 0, show_enquiry: service.pricing_mode === 'enquiry_only' || form.get('show_enquiry') === 'on' ? 1 : 0 };
     try { await patchService(service.id, service.version, body); onSaved('Visibility saved.'); } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
-  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void submit(event)}>
-    <p className="sm-help">Publication: <StatusBadge status={service.publication_status} />. Use Publish / Unpublish above to change what customers see. Home-section placement is managed in the existing home sections tools.</p>
+  return <section className="sm-panel"><form className="sm-form" onChange={() => onDirty(true)} onSubmit={event => void submit(event)}>
+    <p className="sm-help">Publication <StatusBadge status={service.publication_status} /></p>
     <label>Display priority (lower shows first)<input name="sort_order" type="number" min="0" max="1000000" defaultValue={service.sort_order} /></label>
-    <label className="sm-checkbox"><input type="checkbox" name="is_featured" defaultChecked={Number(service.is_featured) === 1} />Featured</label>
     <label className="sm-checkbox"><input type="checkbox" name="is_popular" defaultChecked={Number(service.is_popular) === 1} />Popular</label>
     <label className="sm-checkbox"><input type="checkbox" name="is_recommended" defaultChecked={Number(service.is_recommended) === 1} />Recommended</label>
-    <label className="sm-checkbox"><input type="checkbox" name="show_enquiry" defaultChecked={Number(service.show_enquiry) === 1} />Show Enquire Now</label>
+    {service.pricing_mode !== 'enquiry_only' && <label className="sm-checkbox"><input type="checkbox" name="show_enquiry" defaultChecked={Number(service.show_enquiry) === 1} />Offer enquiries alongside booking</label>}
     <input type="hidden" name="reason" value="Updated from Service Master" />
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save visibility'}</button></footer>
