@@ -1,9 +1,9 @@
-// Service document configuration: Draft -> Preview -> Approval -> Publish -> History -> Rollback
+// Service document configuration: Draft -> Preview -> Publish -> History -> Rollback
 // (migrations 20261204_01 + 20261204_02).
 //
 // service_documents stays the live table every existing reader uses. A manager edits a DRAFT
 // definition (service_document_versions.definition); it is validated, previewed per variant
-// and booking answers, submitted, approved by a second person (or an admin), and published.
+// and booking answers, and published by any authorised Service Manager or admin (no second-person approval).
 // Publishing first freezes the live requirements of every order that has no snapshot yet
 // (freezeLegacyRequirements), then updates/inserts/retires service_documents rows. Rows are
 // retired (is_active = 0), never deleted, so historical orders and uploads keep their keys.
@@ -200,14 +200,13 @@ function createDocumentVersionModel(db) {
     });
   }
 
-  /** Approval by a second person; an admin may approve their own submission. */
-  async function approve(serviceId, body, actor, role) {
+  /** Optional review step kept for older clients; publishing does not depend on it. */
+  async function approve(serviceId, body, actor) {
     await ready();
     return transaction(async conn => {
       const draft = await draftRow(conn, serviceId, true);
       if (!draft || draft.review_state !== 'submitted') throw conflict('Only a submitted draft can be approved.', 'DOCUMENT_DRAFT_NOT_SUBMITTED');
       checkToken(draft, body.token);
-      if (Number(draft.submitted_by) === Number(actor) && role !== 'admin') throw Object.assign(P.invalid('Another Service Manager or an admin must approve your submission.', 403), { code: 'DOCUMENT_APPROVAL_SEPARATION' });
       const reason = P.text(body.reason || 'Approved', 'Approval note', 500);
       await conn.query("UPDATE service_document_versions SET review_state='approved', approved_by=?, approved_at=NOW() WHERE id=?", [actor, draft.id]);
       await audit(conn, actor, draft.id, 'approve', reason, null, { service_id: serviceId });
@@ -227,7 +226,7 @@ function createDocumentVersionModel(db) {
     });
   }
 
-  /** Applies an approved draft to service_documents (future bookings only). */
+  /** Applies the draft to service_documents (future bookings only). Any authorised Service Manager may publish. */
   async function publish(serviceId, body, actor) {
     await ready();
     const reason = P.text(body.reason, 'Change reason', 500);
@@ -236,7 +235,6 @@ function createDocumentVersionModel(db) {
       const draft = await draftRow(conn, serviceId, true);
       if (!draft) throw conflict('There is no draft to publish.', 'DOCUMENT_DRAFT_MISSING');
       checkToken(draft, body.token);
-      if (draft.review_state !== 'approved') throw conflict('This draft must be approved before it is published.', 'DOCUMENT_APPROVAL_REQUIRED');
       const { documents, errors } = normaliseDocuments(draft.definition, { variantIds: variants.map(v => v.id), fieldKeys: (await formFields(conn, serviceId)).map(f => f.key) });
       if (errors.length) throw Object.assign(P.invalid(errors[0], 422), { errors });
 
@@ -296,7 +294,7 @@ function createDocumentVersionModel(db) {
     return rows.map(row => { const v = versionRow(row); return { ...v, documents: v.definition.documents?.length || 0, before_publish: parse(row.before_publish) }; });
   }
 
-  /** Rollback = a new draft from an earlier published version; it is approved and published again. */
+  /** Rollback = a new draft from an earlier published version; it is reviewed and published again. */
   async function rollback(serviceId, versionId, body, actor) {
     await ready();
     const reason = P.text(body.reason, 'Change reason', 500);
@@ -347,7 +345,7 @@ function createDocumentVersionModel(db) {
 /** Direct writes to live document rows bypass approval once the workflow exists. */
 async function assertNoDirectDocumentWrites(conn) {
   if (await readinessSchemaReady(conn)) {
-    throw Object.assign(new Error('Document requirements are changed through Service Master > Documents: save a draft, preview, get it approved and publish.'), { status: 409, code: 'DOCUMENT_PUBLICATION_REQUIRED' });
+    throw Object.assign(new Error('Document requirements are changed through Service Master > Documents: save a draft, preview and publish.'), { status: 409, code: 'DOCUMENT_PUBLICATION_REQUIRED' });
   }
 }
 

@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const crypto = require('node:crypto');
 
-test('document workflow: draft, preview, approval, publish, history freeze, rollback', { skip: process.env.SERVICE_READINESS_DB_TEST !== 'true', timeout: 120000 }, async t => {
+test('document workflow: draft, preview, publish, history freeze, rollback', { skip: process.env.SERVICE_READINESS_DB_TEST !== 'true', timeout: 120000 }, async t => {
   require('dotenv').config({ path: path.resolve(__dirname, '../../../../.env'), quiet: true });
   assert.ok(['localhost', '127.0.0.1', '::1'].includes(process.env.DB_HOST || 'localhost'), 'local database only');
   assert.notEqual(process.env.NODE_ENV, 'production');
@@ -68,19 +68,13 @@ test('document workflow: draft, preview, approval, publish, history freeze, roll
       assert.ok(current.documents.some(d => d.document_key === 'old_property_tax_receipt'));
     });
 
-    await t.test('approval: publish needs approval; the submitter cannot approve their own change', async () => {
-      await assert.rejects(model.publish(service, { reason: 'test', token: draft.token }, admin.user_id), e => e.code === 'DOCUMENT_APPROVAL_REQUIRED');
-      const submitter = manager?.user_id || admin.user_id;
-      draft = (await model.submit(service, { note: 'Correct mapping from approved sheet', token: draft.token }, submitter)).draft;
-      assert.equal(draft.review_state, 'submitted');
-      if (manager) await assert.rejects(model.approve(service, { token: draft.token }, manager.user_id, 'service_manager'), e => e.code === 'DOCUMENT_APPROVAL_SEPARATION');
-      draft = (await model.approve(service, { token: draft.token, reason: 'Checked' }, admin.user_id, 'admin')).draft;
-      assert.equal(draft.review_state, 'approved');
-      await assert.rejects(model.publish(service, { reason: 'test', token: 'stale' }, admin.user_id), e => e.code === 'DOCUMENT_DRAFT_CHANGED');
+    await t.test('no second-person approval: the editing Service Manager can publish their own draft; a stale draft is still refused', async () => {
+      assert.equal(draft.review_state, 'editing', 'the draft was never submitted or approved');
+      await assert.rejects(model.publish(service, { reason: 'test', token: 'stale' }, manager?.user_id || admin.user_id), e => e.code === 'DOCUMENT_DRAFT_CHANGED');
     });
 
     await t.test('publish: future bookings only, older orders frozen first, retired rows kept', async () => {
-      const out = await model.publish(service, { reason: 'Approved document correction', token: draft.token }, admin.user_id);
+      const out = await model.publish(service, { reason: 'Document correction', token: draft.token }, manager?.user_id || admin.user_id);
       assert.equal(out.version_no, 1);
       assert.deepEqual(out.retired, ['old_property_tax_receipt']);
       assert.deepEqual(out.added.sort(), ['income_proof', 'premium_form']);
@@ -96,7 +90,7 @@ test('document workflow: draft, preview, approval, publish, history freeze, roll
       assert.equal((await model.getConfig(service)).draft, null);
     });
 
-    await t.test('history and rollback create a draft that needs approval again', async () => {
+    await t.test('history and rollback create a draft that must be published again', async () => {
       const versions = await model.versions(service);
       assert.equal(versions.length, 1); assert.equal(versions[0].state, 'published');
       assert.ok(versions[0].before_publish.documents.some(d => d.document_key === 'old_property_tax_receipt'));

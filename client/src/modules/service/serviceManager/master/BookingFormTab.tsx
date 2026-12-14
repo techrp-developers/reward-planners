@@ -120,7 +120,7 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
           <td><button className="sm-btn" disabled={busy} onClick={() => void run(async () => { await restoreBookingForm(serviceId, row.id, reason); setVersions(null); setDirty(false); await load(); return `Version ${row.version_no} copied into a new draft. Review and publish it to apply.`; })}><RotateCcw size={14} />Restore as draft</button></td></tr>)}
       </tbody></table>{!versions.length && <EmptyState title="No published versions yet" />}</div></section>}
 
-    <section className="sm-panel"><div className="sm-notice">Post-payment documents and their conditions are configured in the <strong>Documents</strong> tab (draft, preview, approval, publish). Conditions there use the published booking form answers.</div></section>
+    <section className="sm-panel"><div className="sm-notice">Post-payment documents and their conditions are configured in the <strong>Documents</strong> tab (draft, preview, publish). Conditions there use the published booking form answers.</div></section>
   </>;
 }
 
