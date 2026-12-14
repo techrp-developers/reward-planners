@@ -1,7 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react';
-import axios from 'axios';
+import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, Calculator, RefreshCw } from 'lucide-react';
+import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { api } from '../../../../common/api/api';
 import { assetUrl, inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
 import { ConflictNotice, Drawer, EmptyState, ErrorState, LoadingState, PageHeader, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
@@ -10,11 +9,14 @@ import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
 import ServiceContentTab from './ServiceContentTab';
-import { feeLabel, getMasterService, getRewardRuleCapability, getServiceContent, masterApi, masterCategories, modeLabel, previewPricing, type EnquiryField, type MasterRow, type PricingMode, type PreviewResult, type PriceDisplay, type PricingSteps, type Quote, type RewardRuleCapability, type ServiceContent, type ServiceDetail, type Variant } from './masterApi';
+import VariantPricingForm from './VariantPricingForm';
+import { PRICING_MODES, pricingModeHelp, getMasterService, getRewardRuleCapability, getServiceContent, masterApi, masterCategories, modeLabel, previewPricing, type EnquiryField, type MasterRow, type PricingMode, type PreviewResult, type RewardRuleCapability, type ServiceContent, type ServiceDetail, type Variant } from './masterApi';
 
 const sections = ['basic', 'variants', 'pricing', 'information', 'documents', 'booking', 'preview'] as const;
 type Section = typeof sections[number];
-const sectionLabel: Record<Section, string> = { basic: 'Basic information', variants: 'Variants', pricing: 'Pricing, GST & rewards', information: 'Service page content', documents: 'Required documents', booking: 'Booking / Enquiry form', preview: 'Preview & publication' };
+const sectionLabel: Record<Section, string> = { basic: 'Basic information', variants: 'Variants', pricing: 'Pricing, GST & rewards', information: 'Service page content', documents: 'Required documents', booking: 'Customer form', preview: 'Preview & publication' };
+/** Sections that edit one variant's commercial setup: in a mixed-mode service the manager picks the variant first. */
+const variantSections: Section[] = ['pricing', 'booking'];
 type Category = { id: number; name: string; service_scope: string | null };
 /** Changes whenever any record the editor saves with an optimistic version changes. */
 const detailSignature = (detail?: ServiceDetail | null) => detail ? [detail.service.version, detail.enquiry_version, ...detail.variants.map(variant => `${variant.id}:${variant.version}`)].join('|') : '';
@@ -41,9 +43,12 @@ export default function ServiceMasterEditor() {
   const requested = params.get('section');
   const section = !creating && sections.includes(requested as Section) ? requested as Section : !creating && requested === 'enquiry' ? 'booking' : 'basic';
   const variantId = Number(params.get('variant_id')) || null;
+  // The pricing mode chosen in the open pricing form, before it is saved. Every mode-dependent
+  // part of the editor reads the same effective mode, so nothing shows fields for the other mode.
+  const [draftMode, setDraftMode] = useState<{ variantId: number; mode: PricingMode } | null>(null);
   const setSection = (next: Section, id: number | null = variantId, form?: 'booking' | 'enquiry') => {
     if (dirty && !window.confirm('Discard unsaved changes?')) return;
-    setDirty(false);
+    setDirty(false); setDraftMode(null);
     setParams({ section: next, ...(id ? { variant_id: String(id) } : {}), ...(form ? { form } : {}) });
   };
   const [publication, setPublication] = useState<'publish' | 'unpublish' | 'archive' | 'discard-staged' | null>(null);
@@ -74,12 +79,19 @@ export default function ServiceMasterEditor() {
   if (error) return <div className="sm-workspace"><ErrorState message={error} retry={() => void load()} /></div>;
   if (!data || String(data.service.id) !== serviceId) return <div className="sm-workspace"><LoadingState /></div>;
   const { service } = data;
-  const selected = data.variants.find(variant => variant.id === variantId) || data.variants[0];
-  const enquiryOnly = (selected?.pricing.pricing_mode ?? service.pricing_mode) === 'enquiry_only';
+  const savedModes = new Set(data.variants.map(variant => variant.pricing.pricing_mode));
+  const mixedModes = savedModes.size > 1;
+  const chooseVariant = mixedModes && !data.variants.some(variant => variant.id === variantId) && variantSections.includes(section);
+  const selected = data.variants.find(variant => variant.id === variantId) || (chooseVariant ? undefined : data.variants[0]);
+  // One authoritative effective mode: the unsaved choice in the pricing form, else the server's
+  // resolved mode for the variant (its own mode or the service default), else the service default.
+  const selectedMode: PricingMode = (selected && draftMode?.variantId === selected.id ? draftMode.mode : selected?.pricing.pricing_mode) ?? service.pricing_mode;
+  const enquiryOnly = selectedMode === 'enquiry_only';
+  const labelFor = (item: Section) => item === 'pricing' && enquiryOnly && !chooseVariant ? 'Enquiry configuration' : sectionLabel[item];
   const offerBothForms = !enquiryOnly && Number(service.show_enquiry) === 1;
   const showEnquiry = enquiryOnly || (offerBothForms && (params.get('form') === 'enquiry' || requested === 'enquiry'));
   // Confirmed saves invalidate the affected reads centrally (see ServiceRefreshScope).
-  const saved = (message: string) => { setDirty(false); setNotice(message); };
+  const saved = (message: string) => { setDirty(false); setDraftMode(null); setNotice(message); };
   const staged = data.variants.reduce((total, variant) => total + variant.staged.length, 0);
   const rowFor = { service_id: service.id, service_name: service.name, publication_status: service.publication_status } as MasterRow;
 
@@ -93,21 +105,28 @@ export default function ServiceMasterEditor() {
     <div className="sm-notice"><StatusBadge status={service.publication_status} /> {service.needs_classification && <strong> This existing service is not yet classified In-House. Classify it in Classification Review before publishing.</strong>} {staged > 0 && ` ${staged} imported pricing change(s) are staged; customers still see the current price until you publish.`}</div>
     {notice && <p role="status" className="sm-notice">{notice}</p>}
     {capabilityError && <p role="status" className="sm-notice">{capabilityError}</p>}
-    <nav className="sm-tabs" aria-label="Service sections">{sections.map(item => <button key={item} className={section === item ? 'sm-tab-active' : ''} onClick={() => setSection(item)}>{sectionLabel[item]}</button>)}</nav>
+    <nav className="sm-tabs" aria-label="Service sections">{sections.map(item => <button key={item} className={section === item ? 'sm-tab-active' : ''} onClick={() => setSection(item)}>{labelFor(item)}</button>)}</nav>
     <Fragment key={revision}>
     {section === 'basic' && <BasicForm key={service.version} service={service} categories={categories} onDirty={setDirty} onSaved={() => saved('Service details saved.')} />}
     {section === 'variants' && <VariantsPanel data={data} onSaved={saved} openSection={setSection} />}
-    {section === 'pricing' && data.variants.some(variant => variant.pricing.pricing_mode !== 'enquiry_only') && <ServiceTaxDefaults key={service.version} service={service} onDirty={setDirty} onSaved={saved} />}
     {(section === 'pricing' || section === 'preview' || section === 'booking') && Boolean(data.variants.length) &&
-      <label className="sm-panel sc-field">Variant<select value={selected?.id} onChange={event => setSection(section, Number(event.target.value))}>
-        {data.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.title}</option>)}
-      </select></label>}
-    {section === 'pricing' && (selected ? <VariantPricing key={`${selected.id}:${selected.version}`} service={service} variant={selected} rewardCapability={rewardCapability} onSaved={saved} onDirty={setDirty} /> : <EmptyState title="Add a variant to configure pricing" />)}
+      <label className="sm-panel sc-field">Variant<select value={selected?.id ?? ''} onChange={event => setSection(section, Number(event.target.value) || null)}>
+        {!selected && <option value="">Select a variant</option>}
+        {data.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.title} — {PRICING_MODES.find(mode => mode.value === variant.pricing.pricing_mode)?.label}</option>)}
+      </select>{mixedModes && <small>This service has both bookable and enquiry-only variants. Each variant shows only the settings for its own pricing mode.</small>}</label>}
+    {chooseVariant && <EmptyState title="Select a variant" description="Choose the variant whose pricing, enquiry or customer form you want to edit." />}
+    {section === 'pricing' && !chooseVariant && (selected ? <VariantPricingForm key={`${selected.id}:${selected.version}:${service.version}`} service={service} variant={selected} rewardCapability={rewardCapability} onSaved={saved} onDirty={setDirty}
+      onModeChange={mode => setDraftMode({ variantId: selected.id, mode })} onOpenEnquiry={() => setSection('booking', selected.id)} /> : <EmptyState title="Add a variant to configure pricing or enquiries" />)}
+    {section === 'pricing' && selected && selectedMode === 'fixed_price' && <ServiceTaxDefaults key={service.version} service={service} onDirty={setDirty} onSaved={saved} />}
     {section === 'information' && <ServiceContentTab key={variantId || 'common'} serviceId={service.id} initialVariantId={variantId} onOpenDocuments={() => setSection('documents')} onDirty={setDirty} />}
-    {section === 'booking' && <>
+    {section === 'booking' && !chooseVariant && <>
+      <p className="sm-notice">{enquiryOnly
+        ? 'This variant is Enquiry Only: customers tap Enquire Now and answer the enquiry form below. There is no booking or online payment.'
+        : 'This variant is bookable: customers tap Book Now and fill the booking details form below before Review & Pay.'}</p>
       {offerBothForms && <div className="sm-actions" aria-label="Form configuration">
-        <button className="sm-btn" aria-pressed={!showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'booking')}>Booking details</button>
-        <button className="sm-btn" aria-pressed={showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'enquiry')}>Enquiry form</button>
+        <button className="sm-btn" aria-pressed={!showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'booking')}>Booking details form</button>
+        <button className="sm-btn" aria-pressed={showEnquiry} onClick={() => setSection('booking', selected?.id ?? null, 'enquiry')}>Additional enquiry form</button>
+        <small>Enquire Now is also offered alongside Book Now (set in Preview &amp; publication).</small>
       </div>}
       {showEnquiry
         ? <EnquiryForm key={`${service.id}:${data.enquiry_version}`} data={data} onSaved={saved} onDirty={setDirty} onOpenContent={() => setSection('information', selected?.id ?? null)} />
@@ -137,6 +156,8 @@ async function patchService(id: number, version: string, body: Record<string, un
 
 function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { service?: ServiceDetail['service']; categories: Category[]; categoryId?: number; onSaved: (id: number) => void; onDirty: (dirty: boolean) => void }) {
   const [saving, setSaving] = useState(false), [error, setError] = useState('');
+  // New services default to Fixed Price; existing services keep their saved mode (legacy is never converted).
+  const [defaultMode, setDefaultMode] = useState<PricingMode>(service?.pricing_mode || 'fixed_price');
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setSaving(true); setError('');
     const body = new FormData(event.currentTarget);
@@ -164,7 +185,8 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
       <label>Service image<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label>
     </fieldset>
     <fieldset><legend>Service settings</legend>
-      <label>Default pricing mode<select name="pricing_mode" defaultValue={service?.pricing_mode || 'legacy'}><option value="legacy">Legacy</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option></select></label>
+      <label>Default pricing mode<select name="pricing_mode" value={defaultMode} onChange={event => setDefaultMode(event.target.value as PricingMode)}>{PRICING_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select>
+        <small>{pricingModeHelp(defaultMode)} Variants use this unless they set their own mode.</small></label>
       <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
       <label>Featured<select name="is_featured" defaultValue={service?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label>
     </fieldset>
@@ -247,13 +269,14 @@ function VariantForm({ service, variant, onClose, onSaved, onOpenContent }: { se
     <form className="sm-form" onChange={() => setDirty(true)} onSubmit={event => void submit(event)}>
       <label>Variant name<input name="variant_name" required maxLength={255} defaultValue={variant?.variant_name} /></label>
       <label>Customer-facing title <small>Optional. Uses the variant name when blank.</small><input name="title" maxLength={255} defaultValue={variant?.title !== variant?.variant_name ? variant?.title : ''} /></label>
-      <label>Variant code<input name="variant_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={variant?.variant_code || ''} /></label>
+      <label>Variant code<input name="variant_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={variant?.variant_code || ''} /><small>Format: two letters followed by 3–5 digits (e.g. IT001).</small></label>
       <label>Short description<textarea name="short_description" rows={3} maxLength={5000} defaultValue={variant?.short_description || ''} /></label>
       {variant?.image_url && <img className="sm-image-preview" src={assetUrl(variant.image_url)} alt="Current variant image" />}
       <label>Variant image<input type="file" name="image" accept="image/png,image/jpeg,image/webp" /></label>
       {service.service_image && <label className="sm-checkbox"><input type="checkbox" name="use_service_image" value="1" />Use service image when no file is selected</label>}
       {variant && Boolean(variant.status) && <label>Availability<select name="status" defaultValue={variant.status}><option value="1">{service.publication_status === 'published' ? 'Active' : 'Include when service is published'}</option><option value="0">Hidden</option></select></label>}
-      {!variant && <p className="sm-help">The variant inherits common content. Configure pricing and any content overrides after saving.</p>}
+      <p className="sm-help">Pricing mode: {variant?.pricing_mode ? PRICING_MODES.find(mode => mode.value === variant.pricing_mode)?.label : `uses the service default (${PRICING_MODES.find(mode => mode.value === service.pricing_mode)?.label})`}. {variant ? 'Change it under Pricing or Enquiry configuration.' : 'After saving you can keep it or choose Fixed Price, Enquiry Only or Legacy Pricing for this variant.'}</p>
+      {!variant && <p className="sm-help">The variant inherits the common service content, so there is no description or FAQ to enter here. Customise sections later only where this variant differs.</p>}
       {error && <ErrorState title="Variant could not be saved" message={error} />}
       <footer>
         {variant && <button type="button" className="sm-btn" onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) onOpenContent(variant.id); }}>Edit variant content</button>}
@@ -305,7 +328,8 @@ function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceD
 }
 
 function CustomerPreview({ service, variant }: { service: ServiceDetail['service']; variant: Variant }) {
-  const preview = useServiceRead('pricing', ['customer-preview', variant.id], signal => previewPricing({ variant_id: variant.id }, signal), { serviceId: service.id });
+  const enquiryVariant = variant.pricing.pricing_mode === 'enquiry_only';
+  const preview = useServiceRead('pricing', ['customer-preview', variant.id], signal => previewPricing({ variant_id: variant.id }, signal), { serviceId: service.id, enabled: !enquiryVariant });
   const pricing: PreviewResult | null = preview.data ?? null;
   const error = preview.error && !preview.data ? workspaceError(preview.error) : '';
   const enquiry = variant.pricing.pricing_mode === 'enquiry_only';
@@ -338,7 +362,7 @@ function ServiceTaxDefaults({ service, onDirty, onSaved }: { service: ServiceDet
       onSaved('Tax defaults saved.');
     } catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
   };
-  return <details className="sm-panel"><summary>Service GST defaults and HSN/SAC</summary>
+  return <details className="sm-panel"><summary>Tax defaults (HSN/SAC and default GST rate) <small>Administrative</small></summary>
     <form className="sm-form" onChange={() => onDirty(true)} onSubmit={event => void submit(event)}>
       <label>HSN/SAC<input name="hsn_sac" pattern="[0-9]{4,8}" maxLength={8} defaultValue={service.hsn_sac || ''} /></label>
       <label>Default GST rate (%)<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={service.gst_rate ?? ''} /></label>
@@ -347,158 +371,6 @@ function ServiceTaxDefaults({ service, onDirty, onSaved }: { service: ServiceDet
       <button className="sm-btn" disabled={saving}>{saving ? 'Saving…' : 'Save tax defaults'}</button>
     </form>
   </details>;
-}
-
-function VariantPricing({ service, variant, rewardCapability, onSaved, onDirty }: { service: ServiceDetail['service']; variant: Variant; rewardCapability: RewardRuleCapability | null; onSaved: (message: string) => void; onDirty: (dirty: boolean) => void }) {
-  const [saving, setSaving] = useState(false), [error, setError] = useState(''), [preview, setPreview] = useState<PreviewResult | null>(null), [previewing, setPreviewing] = useState(false);
-  // Only the latest preview request may update the panel: editing the form or asking again
-  // aborts the earlier one, so a slow response can never show figures for older inputs.
-  const previewRequest = useRef<AbortController | null>(null);
-  const cancelPreview = () => { previewRequest.current?.abort(); previewRequest.current = null; setPreviewing(false); };
-  useEffect(() => { const request = previewRequest; return () => request.current?.abort(); }, []);
-  const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(variant.status) === 1;
-  const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
-  const initialRewardMode = Number(variant.can_earn_reward) ? Number(variant.can_redeem_reward) ? 'both' : 'earn' : Number(variant.can_redeem_reward) ? 'redeem' : 'none';
-  const [rewardMode, setRewardMode] = useState(initialRewardMode);
-  const [pricingMode, setPricingMode] = useState<PricingMode | ''>(variant.pricing_mode || '');
-  const enquiryOnly = (pricingMode || service.pricing_mode) === 'enquiry_only';
-  const body = (form: HTMLFormElement) => {
-    const values = Object.fromEntries(new FormData(form)) as Record<string, string>;
-    const common = { pricing_mode: values.pricing_mode || null, reason: values.reason, version: variant.version, confirm_live_change: values.confirm_live_change === 'on' };
-    if (enquiryOnly) return common;
-    return {
-      ...common, price: values.price, gst_rate: values.gst_rate,
-      govt_fee_type: values.govt_fee_type, govt_fee: values.govt_fee_type === 'fixed' ? values.govt_fee : null, govt_fee_gst_applicable: values.govt_fee_gst_applicable === 'on' ? 1 : 0,
-      follow_up_fee_type: values.follow_up_fee_type, follow_up_fee: values.follow_up_fee_type === 'fixed' ? values.follow_up_fee : null,
-      rewards: {
-        mode: rewardMode, earn_reward_type: values.earn_reward_type || variant.earn_reward_type || 'fixed',
-        earn_reward_value: values.earn_reward_value || variant.earn_reward_value || '0', max_earn_reward: values.max_earn_reward ?? variant.max_earn_reward ?? '',
-        redemption_type: values.redemption_type || variant.redemption_type || 'fixed', redemption_value: values.redemption_value || variant.redemption_value || '0',
-        max_redemption_amount: values.max_redemption_amount ?? variant.max_redemption_amount ?? '',
-      },
-      mps_listed_price_reference: values.mps_listed_price_reference, mps_professional_fee_reference: values.mps_professional_fee_reference,
-      reward_policy_acknowledged: values.reward_ack === 'on',
-      wallet_balance: values.wallet_balance, offer_price: values.offer_price || undefined, service_gst_rate: service.gst_rate, service_pricing_mode: service.pricing_mode,
-      ...(mrpSupported ? { approved_mrp: values.approved_mrp ?? '', price_includes_gst: values.price_includes_gst === '1' ? 1 : 0, mrp_approval_confirmed: values.mrp_ack === 'on' } : {}),
-    };
-  };
-  const save = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault(); setSaving(true); setError('');
-    try { await api.patch(`${masterApi}/variants/${variant.id}/pricing`, body(event.currentTarget)); onSaved(`Pricing for ${variant.variant_code || variant.title} saved. A new pricing version was recorded.`); }
-    catch (err) { setError(workspaceError(err)); } finally { setSaving(false); }
-  };
-  const quote = async (form: HTMLFormElement) => {
-    cancelPreview();
-    const request = new AbortController(); previewRequest.current = request;
-    setPreviewing(true); setError('');
-    try { const result = await previewPricing({ ...body(form), variant_id: variant.id }, request.signal); if (previewRequest.current === request) setPreview(result); }
-    catch (err) { if (previewRequest.current === request && !axios.isCancel(err)) setError(workspaceError(err)); }
-    finally { if (previewRequest.current === request) { previewRequest.current = null; setPreviewing(false); } }
-  };
-  return <section className="sm-panel"><form className="sm-form" onSubmit={event => void save(event)} onChange={() => { cancelPreview(); setPreview(null); onDirty(true); }}>
-    <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {modeLabel[variant.pricing?.pricing_mode || 'legacy']} · {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div>{variant.pricing?.error && <span className="sm-error-text">{variant.pricing.error}</span>}</div>
-    {variant.staged.length > 0 && <div className="sm-notice">Staged from import (applies on publish): {Object.entries(variant.staged[variant.staged.length - 1].payload.variant || {}).filter(([key]) => ['pricing_mode', 'price', 'gst_rate', 'govt_fee_type', 'govt_fee', 'follow_up_fee_type', 'follow_up_fee', 'redemption_value', 'earn_reward_value'].includes(key)).map(([key, value]) => `${key}: ${value ?? '—'}`).join(' · ') || 'activate variant'}</div>}
-    <div className="sm-pricing-layout"><div className="sm-pricing-config">
-    <label>Pricing type<select name="pricing_mode" value={pricingMode} onChange={event => setPricingMode(event.target.value as PricingMode | '')}><option value="">Inherit service ({modeLabel[service.pricing_mode]})</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option><option value="legacy">Legacy (price includes GST)</option></select></label>
-    {enquiryOnly && <p className="sm-notice">Price on Enquiry. Customers see Enquire Now. Existing pricing and reward settings are kept.</p>}
-    <fieldset hidden={enquiryOnly} disabled={enquiryOnly} style={enquiryOnly ? { display: 'none' } : undefined}>
-    <fieldset><legend>Service pricing &amp; GST</legend>
-      <label>{(pricingMode || service.pricing_mode) === 'legacy' ? 'Selling price including GST (INR)' : 'Professional fee (INR)'}<input name="price" type="number" min="0" step="0.01" required defaultValue={variant.price} /></label>
-      <label>GST rate override (%) — blank uses the service default<input name="gst_rate" type="number" min="0" max="100" step="0.01" defaultValue={variant.gst_rate || ''} /></label>
-      {mrpSupported && <label>GST basis (fixed price only)<select name="price_includes_gst" defaultValue={String(Number(variant.price_includes_gst || 0))}><option value="0">Exclusive — GST is added to the fee</option><option value="1">Inclusive — the fee already contains GST</option></select></label>}
-    </fieldset>
-    <fieldset><legend>Additional fees</legend>
-      <label>Government / statutory fee<select name="govt_fee_type" defaultValue={variant.govt_fee_type}><option value="none">None (confirmed nil)</option><option value="fixed">Fixed amount</option><option value="at_actual">At actual (not charged at checkout)</option><option value="enquiry">On enquiry</option></select></label>
-      <label>Government fee amount (INR, when fixed)<input name="govt_fee" type="number" min="0" step="0.01" defaultValue={variant.govt_fee || ''} /></label>
-      <label className="sm-checkbox"><input type="checkbox" name="govt_fee_gst_applicable" defaultChecked={Number(variant.govt_fee_gst_applicable) === 1} />GST applies to the government fee (only if confirmed by finance)</label>
-      <label>Follow-up fee<select name="follow_up_fee_type" defaultValue={variant.follow_up_fee_type}><option value="none">None</option><option value="fixed">Fixed amount (GST-inclusive)</option><option value="at_actual">At actual</option><option value="enquiry">On enquiry</option></select></label>
-      <label>Follow-up fee amount incl. GST (INR, when fixed)<input name="follow_up_fee" type="number" min="0" step="0.01" defaultValue={variant.follow_up_fee || ''} /></label>
-    </fieldset>
-    {mrpSupported && <fieldset><legend>Approved MRP (customer comparison price)</legend>
-      <label>Approved MRP incl. GST and fixed fees (INR, blank = none)<input name="approved_mrp" type="number" min="0" step="0.01" defaultValue={variant.approved_mrp || ''} /></label>
-      <p className="sm-help">Shown to customers as the MRP. It must be on the same basis as the payable (GST and fixed fees included) and cannot be lower than the regular payable. A strike-through appears only when it is higher than the service price. Reward-point redemption is shown separately as the RP price and is never treated as a discount.
-        {variant.mrp_approved_at ? ` Approved ${new Date(variant.mrp_approved_at).toLocaleString('en-IN')}.` : ' No MRP approved yet.'}
-        {variant.original_price && !variant.approved_mrp ? ` Historical original price ${inr(variant.original_price)} is not used.` : ''}</p>
-      <label className="sm-checkbox"><input type="checkbox" name="mrp_ack" />I confirm this MRP is the approved regular comparison price for this variant (required when setting or changing it).</label>
-    </fieldset>}
-    <fieldset><legend>Reward mode</legend>
-      <label>Reward mode<select name="reward_mode" value={rewardMode} onChange={event => setRewardMode(event.target.value)}><option value="none">No rewards</option><option value="earn" disabled={!rewardCapability?.can_configure && rewardMode !== 'earn'}>Earn only</option><option value="redeem" disabled={!rewardCapability?.can_configure && rewardMode !== 'redeem'}>Redeem only</option><option value="both" disabled={!rewardCapability?.can_configure && rewardMode !== 'both'}>Earn and redeem</option></select></label>
-      {!rewardCapability?.can_configure && <div className="sm-notice">{rewardCapability?.reason || 'Checking reward-rule policy and wallet schema compatibility.'} Existing rules can be disabled; activation and rule changes stay blocked.</div>}
-      {(rewardMode === 'earn' || rewardMode === 'both') && <fieldset disabled={!rewardCapability?.can_configure}>
-        <legend>Earn rewards</legend>
-        <label>Earning type<select name="earn_reward_type" defaultValue={variant.earn_reward_type}><option value="fixed">Fixed coins</option><option value="percentage">Percentage of fee basis</option></select></label>
-        <label>Reward gain value (whole coins for fixed)<input name="earn_reward_value" type="number" min="0" step="0.01" defaultValue={variant.earn_reward_value} /></label>
-        <label>Earning cap (coins, blank = none)<input name="max_earn_reward" type="number" min="0" step="1" defaultValue={variant.max_earn_reward || ''} /></label>
-      </fieldset>}
-      {(rewardMode === 'redeem' || rewardMode === 'both') && <fieldset disabled={!rewardCapability?.can_configure}>
-        <legend>Redeem rewards</legend>
-        <label>Maximum redemption type<select name="redemption_type" defaultValue={variant.redemption_type}><option value="fixed">Fixed coins (1 coin = ₹1)</option><option value="percentage">Percentage of fee basis</option></select></label>
-        <label>Maximum redemption value<input name="redemption_value" type="number" min="0" step="0.01" defaultValue={variant.redemption_value} /></label>
-        <label>Redemption cap (coins, blank = none)<input name="max_redemption_amount" type="number" min="0" step="1" defaultValue={variant.max_redemption_amount || ''} /></label>
-      </fieldset>}
-      {rewardCapability?.can_configure && rewardMode !== 'none' && <label className="sm-checkbox"><input type="checkbox" name="reward_ack" />I am authorised to apply the approved reward rules.</label>}
-    </fieldset>
-    <details className="sm-collapsible"><summary>Internal pricing references <small>Not shown to customers</small></summary><fieldset>
-      <label>MPS listed price reference<input name="mps_listed_price_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_listed_price_reference || ''} /></label>
-      <label>MPS professional fee reference<input name="mps_professional_fee_reference" type="number" min="0" step="0.01" defaultValue={variant.mps_professional_fee_reference || ''} /></label>
-      <p className="sm-help">MPS govt fee reference: {variant.mps_govt_fee_reference || '—'} · Sheet payable: {variant.sheet_payable_reference ? inr(variant.sheet_payable_reference) : '—'} · Input status: {variant.pricing_input_status || '—'}</p>
-    </fieldset></details>
-    </fieldset>
-    </div>
-    <aside className="sm-pricing-preview" hidden={enquiryOnly} aria-label="Customer pricing preview">
-    <fieldset disabled={enquiryOnly}><legend>Customer pricing preview</legend>
-      <p className="sm-help">Calculated by the server from the values in this form.</p>
-      <label>Example wallet balance (blank = enough for maximum redemption)<input name="wallet_balance" type="number" min="0" step="1" /></label>
-      <label>Example offer fee excl. GST (optional)<input name="offer_price" type="number" min="0" step="0.01" /></label>
-      <button type="button" className="sm-btn" disabled={previewing} onClick={event => { const form = event.currentTarget.form; if (form) void quote(form); }}><Calculator size={15} />{previewing ? 'Calculating…' : 'Calculate preview'}</button>
-      {preview && (preview.message ? <p className="sm-help">{preview.message}</p> : <>
-        {preview.steps && <PricingStepsView steps={preview.steps} />}
-        {preview.customer_display && preview.configured_display && <DisplayCompare now={preview.customer_display} configured={preview.configured_display} />}
-        {(preview.warnings || []).map(warning => <div key={warning} className="sm-notice" role="status">{warning}</div>)}
-        <div className="sm-preview-grid"><QuoteList title="Without redemption" quote={preview.without_redemption!} /><QuoteList title={`With redemption (${preview.applied_coins} coins)`} quote={preview.with_redemption!} /><p className="sm-help">{preview.note}</p></div>
-      </>)}
-    </fieldset>
-    </aside>
-    </div>
-    {live && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />This variant is live. I confirm customers will pay the new price immediately.</label>}
-    <input type="hidden" name="reason" value="Updated from Service Master" />
-    {error && <ErrorState message={error} />}
-    <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save pricing'}</button></footer>
-  </form></section>;
-}
-
-/** Visual emphasis for the figures customers act on (text labels carry the meaning; colour only reinforces it). */
-const rowTone = (label: string) => label === 'RP price' ? 'sm-rp' : label === 'Final payable' ? 'sm-final' : /^(Earn on completion|Reward gain)$/.test(label) ? 'sm-earn' : undefined;
-
-/** Regular payable -> RP redemption benefit -> GST and fees -> RP price -> earn coins. */
-function PricingStepsView({ steps }: { steps: PricingSteps }) {
-  const fee = (type: PricingSteps['govt_fee_type'], amount: string | null) => (type === 'fixed' && amount ? inr(amount) : feeLabel(type, amount));
-  const rows: [string, string][] = [
-    ['MRP shown', steps.mrp_shown ? `${inr(steps.mrp_shown)} (${steps.mrp_source === 'approved_mrp' ? 'approved MRP' : 'regular price, no MRP approved'})` : '—'],
-    ['Regular payable', inr(steps.regular_payable)],
-    ...(steps.offer_payable ? [['Offer price (promotion)', inr(steps.offer_payable)] as [string, string]] : []),
-    ['RP redemption', `${steps.rp_coins} coins × ₹${steps.coin_value} → benefit ${inr(steps.rp_benefit)}`],
-    ['GST', steps.gst_rate ? `${steps.gst_amount ? inr(steps.gst_amount) : '—'} @ ${Number(steps.gst_rate)}% (${steps.gst_inclusive ? 'included in the fee' : 'added to the fee'}) · taxable ${steps.taxable_amount ? inr(steps.taxable_amount) : '—'}` : 'Not configured (legacy price includes GST)'],
-    ['Government fee', fee(steps.govt_fee_type, steps.govt_fee)], ['Follow-up fee', fee(steps.follow_up_fee_type, steps.follow_up_fee)],
-    ['RP price', inr(steps.rp_price)],
-    ['Earn on completion', `${steps.earn_coins} coins${steps.reward_fraction_pending ? ' (fraction not credited)' : ''}`],
-  ];
-  return <dl className="sm-preview"><dt><strong>Effective RP price</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt className={rowTone(label)}>{label}</dt><dd className={rowTone(label)}>{value}</dd></Fragment>)}</dl>;
-}
-
-function DisplayCompare({ now, configured }: { now: PriceDisplay; configured: PriceDisplay }) {
-  const line = (d: PriceDisplay) => `MRP ${d.mrp ? inr(d.mrp) : '—'}${d.has_strike_through ? ` (struck, ${d.discount_percent}% ${d.discount_source === 'offer' ? 'offer' : 'below MRP'})` : ''} · Service price ${d.service_price ? inr(d.service_price) : '—'} · ${d.rp_available && d.rp_price ? `RP price ${inr(d.rp_price)} with ${d.rp_redeem_coins} coins` : `RP price hidden (${d.rp_unavailable_reason || 'not available'})`} · ${d.earn_available ? `earn ${d.earn_coins}` : 'no earning shown'}`;
-  return <dl className="sm-preview"><dt><strong>Customers see now</strong></dt><dd>{line(now)}</dd><dt><strong>After wallet activation</strong></dt><dd>{line(configured)}</dd></dl>;
-}
-
-function QuoteList({ title, quote }: { title: string; quote: Quote }) {
-  const rows: [string, string | null | undefined][] = [
-    ['Professional fee', inr(quote.professional_fee)], ['Promotional discount', inr(quote.promo_discount)], ['Reward redemption', inr(quote.applied_reward_redemption)],
-    ['Net professional fee (taxable)', quote.taxable_amount ? inr(quote.taxable_amount) : 'GST included'], ['GST', quote.gst_amount ? `${inr(quote.gst_amount)} @ ${Number(quote.gst_rate)}%` : '—'],
-    ['Government fee', feeLabel(quote.govt_fee_type, quote.govt_fee && inr(quote.govt_fee))], ['Follow-up fee', feeLabel(quote.follow_up_fee_type, quote.follow_up_fee && inr(quote.follow_up_fee))],
-    ['Final payable', inr(quote.final_payable_amount)], ['Reward gain', `${inr(quote.reward_gain)}${quote.reward_fraction_pending ? ' (fractional — blocked)' : ''}`],
-  ];
-  return <dl className="sm-preview"><dt><strong>{title}</strong></dt><dd />{rows.map(([label, value]) => <Fragment key={label}><dt className={rowTone(label)}>{label}</dt><dd className={rowTone(label)}>{value}</dd></Fragment>)}{quote.additional_fee_notice && <><dt>Additional fees</dt><dd>{quote.additional_fee_notice}</dd></>}</dl>;
 }
 
 
@@ -515,7 +387,7 @@ function VisibilityForm({ data, onSaved, onDirty }: { data: ServiceDetail; onSav
     <label>Display priority (lower shows first)<input name="sort_order" type="number" min="0" max="1000000" defaultValue={service.sort_order} /></label>
     <label className="sm-checkbox"><input type="checkbox" name="is_popular" defaultChecked={Number(service.is_popular) === 1} />Popular</label>
     <label className="sm-checkbox"><input type="checkbox" name="is_recommended" defaultChecked={Number(service.is_recommended) === 1} />Recommended</label>
-    {service.pricing_mode !== 'enquiry_only' && <label className="sm-checkbox"><input type="checkbox" name="show_enquiry" defaultChecked={Number(service.show_enquiry) === 1} />Offer enquiries alongside booking</label>}
+    {service.pricing_mode !== 'enquiry_only' && <label className="sm-checkbox"><input type="checkbox" name="show_enquiry" defaultChecked={Number(service.show_enquiry) === 1} />Also offer Enquire Now on bookable variants</label>}
     <input type="hidden" name="reason" value="Updated from Service Master" />
     {error && <ErrorState message={error} />}
     <footer><button className="sm-btn sm-primary" disabled={saving}>{saving ? 'Saving…' : 'Save visibility'}</button></footer>

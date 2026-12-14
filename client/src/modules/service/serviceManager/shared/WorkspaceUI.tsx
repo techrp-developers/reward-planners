@@ -26,6 +26,18 @@ export function StatusBadge({ status }: { status: string | number }) {
 }
 /** Load failures (with retry) read "Workspace unavailable"; a rejected save or action is not an outage, so it gets its own heading. */
 export function ErrorState({ message, retry, title = retry ? 'Workspace unavailable' : 'Not completed' }: { message: string; retry?: () => void; title?: string }) { return <div role="alert" className="sm-error"><AlertCircle size={20} /><div><strong>{title}</strong><p>{message}</p>{retry && <button className="sm-btn" onClick={retry}><RefreshCw size={15} />Try again</button>}</div></div>; }
+/** Validation message shown directly under the input it belongs to (link it with aria-describedby). */
+export function FieldError({ id, message }: { id: string; message?: string | null }) { return message ? <small id={id} className="sm-field-error" role="alert">{message}</small> : null; }
+/** Label, control, optional hint and the field's own error. The control should carry `id` and errorProps(id, error). */
+export function FormField({ label, id, error, hint, required, children }: { label: string; id: string; error?: string | null; hint?: string; required?: boolean; children: ReactNode }) {
+  return <div className="sm-field">
+    <label htmlFor={id}>{label}{required ? <span aria-hidden="true" className="sm-required"> *</span> : <span className="sm-optional"> (optional)</span>}</label>
+    {children}
+    {hint && !error && <small className="sm-help">{hint}</small>}
+    <FieldError id={`${id}-error`} message={error} />
+  </div>;
+}
+export const errorProps = (id: string, error?: string | null) => ({ 'aria-invalid': error ? true : undefined, 'aria-describedby': error ? `${id}-error` : undefined });
 export function EmptyState({ title = 'No records yet', description = 'Records will appear here when available.' }: { title?: string; description?: string }) { return <div className="sm-empty"><strong>{title}</strong><p>{description}</p></div>; }
 export function LoadingState() { return <div role="status" aria-label="Loading workspace" className="sm-skeletons">{[1,2,3,4].map(n => <div key={n} className="sm-skeleton" />)}<span className="sr-only">Loading workspace…</span></div>; }
 export function Pagination({ page, total, limit, onChange }: { page: number; total: number; limit: number; onChange: (page: number) => void }) { const pages = Math.max(1, Math.ceil(total / limit)); return <div className="sm-pagination"><span>{total.toLocaleString('en-IN')} records · Page {page} of {pages}</span><div className="sm-actions"><button className="sm-btn" aria-label="Previous page" disabled={page <= 1} onClick={() => onChange(page - 1)}><ArrowLeft size={15} /></button><button className="sm-btn" aria-label="Next page" disabled={page >= pages} onClick={() => onChange(page + 1)}><ArrowRight size={15} /></button></div></div>; }

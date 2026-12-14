@@ -115,44 +115,81 @@ export default function BookingFormTab({ serviceId, onDirty }: { serviceId: numb
   </>;
 }
 
-function FieldEditor({ field, index, config, allKeys, onChange, onMove, onRemove, last, variantName }: {
-  field: BookingField; index: number; config: BookingFormConfig; allKeys: string[]; last: boolean;
+function FieldEditor({ field, index, config, allKeys, errors, serverErrors, keyLocked, onChange, onMove, onRemove, last, variantName }: {
+  field: BookingField; index: number; config: BookingFormConfig; allKeys: string[]; last: boolean; errors: FieldErrors; serverErrors: string[]; keyLocked: boolean;
   onChange: (patch: Partial<BookingField>) => void; onMove: (delta: number) => void; onRemove: () => void; variantName: (id: number) => string;
 }) {
   const others = allKeys.filter(key => key !== field.key);
   const v = field.validation || {};
+  const id = (name: string) => `bf-${index}-${name}`;
+  const [optionText, setOptionText] = useState(() => optionsText(field));
   const setValidation = (name: string, value: string) => { const next: Record<string, string | number> = { ...v }; if (value === '') delete next[name]; else next[name] = ['format', 'min_date', 'max_date'].includes(name) ? value : Number(value); onChange({ validation: next }); };
-  return <details className="sm-panel" open={!field.key}>
-    <summary><strong>{index + 1}. {field.label || 'New field'}</strong> <small>{field.key || 'no key'} · {field.input_type}{field.is_required ? ' · mandatory' : ''}{field.variant_ids ? ` · only ${field.variant_ids.map(variantName).join(', ')}` : ''}{field.is_active ? '' : ' · inactive'}</small></summary>
-    <div className="sm-form">
-      <div className="sm-toolbar"><span /><div>
-        <button type="button" className="sm-btn" aria-label="Move up" disabled={index === 0} onClick={() => onMove(-1)}><ArrowUp size={14} /></button>
-        <button type="button" className="sm-btn" aria-label="Move down" disabled={last} onClick={() => onMove(1)}><ArrowDown size={14} /></button>
-        <button type="button" className="sm-btn" onClick={onRemove}><Trash2 size={14} />Remove</button>
-      </div></div>
-      <label>Label shown to customers<input value={field.label} maxLength={120} onChange={event => onChange({ label: event.target.value })} /></label>
-      <label>Stable key (lowercase, never rename once published — answers are stored under it)<input value={field.key} maxLength={50} pattern="[a-z][a-z0-9_]{1,49}" onChange={event => onChange({ key: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} /></label>
-      <label>Input type<select value={field.input_type} onChange={event => onChange({ input_type: event.target.value as BookingField['input_type'] })}>{config.input_types.map(type => <option key={type} value={type}>{type}</option>)}</select></label>
-      {OPTION_TYPES.includes(field.input_type) && <label>Options (one per line, optionally value|label){field.input_type === 'checkbox' ? ' — leave empty for a single yes/no tick box' : ''}<textarea rows={3} defaultValue={optionsText(field)} onBlur={event => onChange({ options: parseOptions(event.target.value) })} /></label>}
-      <label>Placeholder<input value={field.placeholder || ''} maxLength={120} onChange={event => onChange({ placeholder: event.target.value || null })} /></label>
-      <label>Help text<input value={field.help_text || ''} maxLength={300} onChange={event => onChange({ help_text: event.target.value || null })} /></label>
-      <label className="sm-checkbox"><input type="checkbox" checked={field.is_required} onChange={event => onChange({ is_required: event.target.checked })} />Mandatory</label>
-      <label className="sm-checkbox"><input type="checkbox" checked={field.is_active} onChange={event => onChange({ is_active: event.target.checked })} />Active</label>
-      <label>Prefill from the customer profile (only when booking for myself)<select value={field.prefill || ''} onChange={event => onChange({ prefill: (event.target.value || null) as BookingField['prefill'] })}><option value="">No prefill</option>{config.prefill.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
-      <fieldset><legend>Validation</legend>
-        {['text', 'textarea'].includes(field.input_type) && <label>Format<select value={String(v.format || '')} onChange={event => setValidation('format', event.target.value)}><option value="">Any text</option>{config.formats.map(item => <option key={item} value={item}>{item.replace('_', ' ')}</option>)}</select></label>}
-        {['text', 'textarea'].includes(field.input_type) && <><label>Minimum length<input type="number" min="0" value={v.min_length ?? ''} onChange={event => setValidation('min_length', event.target.value)} /></label><label>Maximum length<input type="number" min="1" value={v.max_length ?? ''} onChange={event => setValidation('max_length', event.target.value)} /></label></>}
-        {field.input_type === 'number' && <><label>Minimum<input type="number" value={v.min ?? ''} onChange={event => setValidation('min', event.target.value)} /></label><label>Maximum<input type="number" value={v.max ?? ''} onChange={event => setValidation('max', event.target.value)} /></label></>}
-        {field.input_type === 'date' && <><label>Earliest date (YYYY-MM-DD or today)<input value={String(v.min_date || '')} onChange={event => setValidation('min_date', event.target.value)} /></label><label>Latest date (YYYY-MM-DD or today)<input value={String(v.max_date || '')} onChange={event => setValidation('max_date', event.target.value)} /></label></>}
-      </fieldset>
-      <RuleEditor label="Show only when" rule={field.visible_when} keys={others} ops={config.rule_ops} onChange={rule => onChange({ visible_when: rule })} />
-      <RuleEditor label="Mandatory only when" rule={field.required_when} keys={others} ops={config.rule_ops} onChange={rule => onChange({ required_when: rule })} />
-      {config.variants.length > 1 && <fieldset><legend>Applies to</legend>
-        <p className="sm-help">Leave all unticked for every variant. A variant-specific field with the same key as a common field replaces it for that variant.</p>
-        {config.variants.map(variant => <label key={variant.id} className="sm-checkbox"><input type="checkbox" checked={Boolean(field.variant_ids?.includes(Number(variant.id)))} onChange={event => { const set = new Set(field.variant_ids || []); if (event.target.checked) set.add(Number(variant.id)); else set.delete(Number(variant.id)); onChange({ variant_ids: set.size ? [...set] : null }); }} />{variant.variant_code || ''} {variant.title}</label>)}
-      </fieldset>}
+  const advancedCount = [field.placeholder, field.help_text, field.prefill, field.visible_when, field.required_when, field.variant_ids, Object.keys(v).length ? 1 : null, field.is_active ? null : 1].filter(Boolean).length;
+  return <div className="sm-bf-field" data-invalid={Object.values(errors).some(Boolean) || serverErrors.length > 0 || undefined}>
+    <div className="sm-bf-head">
+      <strong>{index + 1}. {field.label || 'New field'}</strong>
+      <small>{field.variant_ids ? `Only ${field.variant_ids.map(variantName).join(', ')}` : 'All variants'}{field.is_active ? '' : ' · inactive'}</small>
+      <div className="sm-bf-tools">
+        <button type="button" className="sm-btn" aria-label={`Move field ${index + 1} up`} disabled={index === 0} onClick={() => onMove(-1)}><ArrowUp size={14} /></button>
+        <button type="button" className="sm-btn" aria-label={`Move field ${index + 1} down`} disabled={last} onClick={() => onMove(1)}><ArrowDown size={14} /></button>
+        <button type="button" className="sm-btn" aria-label={`Remove field ${index + 1}`} onClick={onRemove}><Trash2 size={14} /></button>
+      </div>
     </div>
-  </details>;
+    <div className="sm-bf-basic">
+      <FormField label="Question" id={id('label')} error={errors.label} required>
+        <input id={id('label')} value={field.label} maxLength={120} placeholder="e.g. Preferred date" onChange={event => onChange({ label: event.target.value })} {...errorProps(id('label'), errors.label)} />
+      </FormField>
+      <FormField label="Answer type" id={id('type')} required>
+        <select id={id('type')} value={field.input_type} onChange={event => onChange({ input_type: event.target.value as BookingInputType })}>
+          {config.input_types.map(type => <option key={type} value={type}>{INPUT_TYPE_LABELS[type] ?? type}</option>)}
+        </select>
+      </FormField>
+      <div className="sm-field">
+        <span className="sm-field-label" id={id('required-label')}>Answer is</span>
+        <div className="sm-segmented" role="radiogroup" aria-labelledby={id('required-label')}>
+          <label><input type="radio" name={id('required')} checked={field.is_required} onChange={() => onChange({ is_required: true })} />Mandatory</label>
+          <label><input type="radio" name={id('required')} checked={!field.is_required} onChange={() => onChange({ is_required: false })} />Optional</label>
+        </div>
+      </div>
+      {CHOICE_TYPES.includes(field.input_type) && <div className="sm-span"><FormField label={field.input_type === 'checkbox' ? 'Options (leave empty for a single tick box)' : 'Options, one per line'} id={id('options')} error={errors.options} required={field.input_type !== 'checkbox'}>
+        <textarea id={id('options')} rows={3} value={optionText} placeholder={'Option 1\nOption 2'} onChange={event => { setOptionText(event.target.value); onChange({ options: parseOptions(event.target.value) }); }} {...errorProps(id('options'), errors.options)} />
+      </FormField></div>}
+      {serverErrors.map(message => <p key={message} className="sm-field-error sm-span" role="alert">{message}</p>)}
+    </div>
+    <details className="sm-collapsible" open={Boolean(errors.key)}>
+      <summary>More options <small>{advancedCount ? `${advancedCount} set` : 'Key, hint, conditions, variants'}</small></summary>
+      <div className="sm-form sm-bf-advanced">
+        <FormField label="Field key" id={id('key')} error={errors.key} required hint={keyLocked ? 'Published key: answers are stored under it, so it cannot be renamed.' : 'Created from the question. Answers are stored under it.'}>
+          <input id={id('key')} value={field.key} maxLength={50} readOnly={keyLocked} onChange={event => onChange({ key: event.target.value.toLowerCase().replace(/[^a-z0-9_]/g, '_') })} {...errorProps(id('key'), errors.key)} />
+        </FormField>
+        <FormField label="Placeholder" id={id('placeholder')}><input id={id('placeholder')} value={field.placeholder || ''} maxLength={120} onChange={event => onChange({ placeholder: event.target.value || null })} /></FormField>
+        <FormField label="Help text" id={id('help')}><input id={id('help')} value={field.help_text || ''} maxLength={300} onChange={event => onChange({ help_text: event.target.value || null })} /></FormField>
+        <FormField label="Prefill from the customer profile" id={id('prefill')} hint="Only when booking for myself.">
+          <select id={id('prefill')} value={field.prefill || ''} onChange={event => onChange({ prefill: (event.target.value || null) as BookingField['prefill'] })}><option value="">No prefill</option>{config.prefill.map(item => <option key={item} value={item}>{item}</option>)}</select>
+        </FormField>
+        {['text', 'textarea'].includes(field.input_type) && <>
+          <FormField label="Format" id={id('format')}><select id={id('format')} value={String(v.format || '')} onChange={event => setValidation('format', event.target.value)}><option value="">Any text</option>{config.formats.map(item => <option key={item} value={item}>{item.replace('_', ' ')}</option>)}</select></FormField>
+          <FormField label="Minimum length" id={id('min_length')}><input id={id('min_length')} type="number" min="0" value={v.min_length ?? ''} onChange={event => setValidation('min_length', event.target.value)} /></FormField>
+          <FormField label="Maximum length" id={id('max_length')}><input id={id('max_length')} type="number" min="1" value={v.max_length ?? ''} onChange={event => setValidation('max_length', event.target.value)} /></FormField>
+        </>}
+        {field.input_type === 'number' && <>
+          <FormField label="Minimum" id={id('min')}><input id={id('min')} type="number" value={v.min ?? ''} onChange={event => setValidation('min', event.target.value)} /></FormField>
+          <FormField label="Maximum" id={id('max')}><input id={id('max')} type="number" value={v.max ?? ''} onChange={event => setValidation('max', event.target.value)} /></FormField>
+        </>}
+        {field.input_type === 'date' && <>
+          <FormField label="Earliest date" id={id('min_date')} hint="YYYY-MM-DD or today"><input id={id('min_date')} value={String(v.min_date || '')} onChange={event => setValidation('min_date', event.target.value)} /></FormField>
+          <FormField label="Latest date" id={id('max_date')} hint="YYYY-MM-DD or today"><input id={id('max_date')} value={String(v.max_date || '')} onChange={event => setValidation('max_date', event.target.value)} /></FormField>
+        </>}
+        <label className="sm-checkbox"><input type="checkbox" checked={field.is_active} onChange={event => onChange({ is_active: event.target.checked })} />Active (untick to hide this question without deleting it)</label>
+        <RuleEditor label="Show only when" rule={field.visible_when} keys={others} ops={config.rule_ops} onChange={rule => onChange({ visible_when: rule })} />
+        <RuleEditor label="Mandatory only when" rule={field.required_when} keys={others} ops={config.rule_ops} onChange={rule => onChange({ required_when: rule })} />
+        {config.variants.length > 1 && <fieldset><legend>Applies to</legend>
+          <p className="sm-help">Leave all unticked for every variant. A variant-specific field with the same key as a common field replaces it for that variant.</p>
+          {config.variants.map(variant => <label key={variant.id} className="sm-checkbox"><input type="checkbox" checked={Boolean(field.variant_ids?.includes(Number(variant.id)))} onChange={event => { const set = new Set(field.variant_ids || []); if (event.target.checked) set.add(Number(variant.id)); else set.delete(Number(variant.id)); onChange({ variant_ids: set.size ? [...set] : null }); }} />{variant.variant_code || ''} {variant.title}</label>)}
+        </fieldset>}
+      </div>
+    </details>
+  </div>;
 }
 
 function RuleEditor({ label, rule, keys, ops, onChange }: { label: string; rule: BookingRule | null; keys: string[]; ops: string[]; onChange: (rule: BookingRule | null) => void }) {

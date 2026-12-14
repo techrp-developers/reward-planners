@@ -112,6 +112,13 @@ export async function downloadFile(path: string, fileName: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 export const modeLabel: Record<PricingMode, string> = { legacy: 'Legacy (GST incl.)', fixed_price: 'Fixed + GST', enquiry_only: 'Enquiry only' };
+/** The three pricing modes the server supports (services.pricing_mode / service_variants.pricing_mode). */
+export const PRICING_MODES: { value: PricingMode; label: string; help: string }[] = [
+  { value: 'fixed_price', label: 'Fixed Price', help: 'Customer can book and pay online.' },
+  { value: 'enquiry_only', label: 'Enquiry Only', help: 'Customer submits requirements for a quotation.' },
+  { value: 'legacy', label: 'Legacy Pricing', help: 'Existing GST-inclusive pricing.' },
+];
+export const pricingModeHelp = (mode: PricingMode) => PRICING_MODES.find(item => item.value === mode)?.help ?? '';
 export const feeLabel = (type?: FeeType, amount?: string | null) => type === 'fixed' ? amount ?? '—' : type === 'at_actual' ? 'At actual' : type === 'enquiry' ? 'On enquiry' : type === 'none' ? 'Nil' : '—';
 
 // ---------------------------------------------------------------- Booking Form Configuration

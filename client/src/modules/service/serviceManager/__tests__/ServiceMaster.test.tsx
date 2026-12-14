@@ -11,6 +11,8 @@ vi.mock('../master/masterApi', async importOriginal => ({
 }));
 import ServiceMasterPage from '../master/ServiceMasterPage';
 import ServiceMasterEditor from '../master/ServiceMasterEditor';
+HTMLDialogElement.prototype.showModal ??= function (this: HTMLDialogElement) { this.setAttribute('open', ''); };
+HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) { this.removeAttribute('open'); };
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 const category = { id: 1, name: 'Tax Filing', service_scope: 'in_house' };
@@ -49,6 +51,8 @@ it('saves a category-prefilled draft before enabling variants, then uses the sam
   await screen.findByRole('button', { name: 'Add variant' });
   expect(mocks.post).toHaveBeenCalledWith('/v1/service-manager/catalog/services', expect.any(FormData));
   expect((mocks.post.mock.calls[0][1] as FormData).get('workspace')).toBe('service_master');
+  await user.click(screen.getByRole('button', { name: 'Add variant' }));
+  expect(await screen.findByText(/Format: two letters followed by 3–5 digits \(e\.g\. IT001\)\./)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Basic information' }));
   expect((screen.getByRole('textbox', { name: 'Service name' }) as HTMLInputElement).value).toBe(service.name);
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
@@ -69,7 +73,7 @@ it('shows an enquiry-only variant without purchase inputs and opens its enquiry 
   </Routes></MemoryRouter>);
   expect(await screen.findByText(/Price on Enquiry/)).toBeTruthy();
   expect(screen.queryByRole('spinbutton', { name: /Professional fee/ })).toBeNull();
-  await user.click(screen.getByRole('button', { name: 'Booking / Enquiry form' }));
+  await user.click(screen.getByRole('button', { name: 'Customer form' }));
   expect(await screen.findByRole('heading', { name: 'Enquiry form' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Add field' })).toBeTruthy();
 });

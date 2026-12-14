@@ -23,7 +23,9 @@ export function useServiceRead<T>(
   const [standalone] = useState(() => scope ? null : new QueryClient());
   const result = useQuery({
     queryKey: [serviceNamespace, scope?.userId ?? 'standalone', group, options.serviceId ?? null, params],
-    queryFn: context => read(scope ? context.signal : undefined),
+    // Reading context.signal makes TanStack abort the request when its last observer leaves
+    // (including the StrictMode remount in development). Only hand it to readers that accept it.
+    queryFn: context => read(scope && read.length > 0 ? context.signal : undefined),
     enabled: options.enabled,
     // Lists keep showing their current rows while a new page, filter or search loads.
     placeholderData: options.keepPrevious ? keepPreviousData : undefined,
