@@ -6,6 +6,7 @@ import { dateLabel, inr, workspaceError, type PageData } from '../shared/workspa
 import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus } from '../shared/WorkspaceUI';
 import { useServiceRead } from '../shared/serviceRefresh';
 import { masterApi } from './masterApi';
+import { serviceMasterPath } from '../shared/serviceId';
 
 type Pricing = Record<string, string | number | null> | null;
 interface HistoryRow { id: number; service_id: number; service_name: string; variant_id: number | null; variant_title: string | null; variant_code: string | null; pricing_version: number; source: string; change_reason: string; actor_name: string | null; created_at: string; old_pricing: Pricing; new_pricing: Pricing; }
@@ -28,7 +29,7 @@ export default function PricingHistoryPage() {
       <thead><tr><th>When</th><th>Service / variant</th><th>Version</th><th>Source</th><th>Changes</th><th>Reason</th><th>By</th></tr></thead>
       <tbody>{data.rows.map(row => {
         const changes = keys.filter(key => row.new_pricing && key in row.new_pricing && String(row.old_pricing?.[key] ?? '') !== String(row.new_pricing[key] ?? ''));
-        return <tr key={row.id}><td>{dateLabel(row.created_at)}</td><td><Link to={`/service/master/${row.service_id}`}><strong>{row.service_name}</strong></Link><small>{row.variant_code || ''} {row.variant_title || 'Service level'}</small></td><td>v{row.pricing_version}</td><td>{row.source}</td>
+        return <tr key={row.id}><td>{dateLabel(row.created_at)}</td><td>{serviceMasterPath(row.service_id) ? <Link to={serviceMasterPath(row.service_id)!}><strong>{row.service_name}</strong></Link> : <strong>{row.service_name}</strong>}<small>{row.variant_code || ''} {row.variant_title || 'Service level'}</small></td><td>v{row.pricing_version}</td><td>{row.source}</td>
           <td>{changes.length ? changes.map(key => <small key={key}>{key}: {show(key, row.old_pricing?.[key])} → {show(key, row.new_pricing?.[key])}</small>) : <small>{row.old_pricing ? 'No pricing field changed' : 'Created'}</small>}</td><td>{row.change_reason}</td><td>{row.actor_name || '—'}</td></tr>;
       })}</tbody></table>{!data.rows.length && <EmptyState title="No pricing changes recorded" />}</div><Pagination page={page} total={data.total} limit={20} onChange={setPage} /></>}</section></div>;
 }

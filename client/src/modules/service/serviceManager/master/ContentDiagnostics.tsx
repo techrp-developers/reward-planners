@@ -4,6 +4,7 @@ import { RefreshCw } from 'lucide-react';
 import { workspaceError } from '../shared/workspaceApi';
 import { EmptyState, ErrorState, LoadingState, PageHeader } from '../shared/WorkspaceUI';
 import { diagnostics, type ContentReport } from './diagnosticsApi';
+import { serviceMasterPath } from '../shared/serviceId';
 
 const severityLabel = { likely_duplicate: 'Likely duplicate', review: 'Review', info: 'Information' } as const;
 const typeLabel = (type: string) => type.replace(/^repeated_/, 'Repeated ').replace(/^shared_/, 'Same in every variant: ').replace(/_/g, ' ');
@@ -22,7 +23,7 @@ export function ContentDiagnostics({ serviceId }: { serviceId?: number }) {
       <thead><tr><th>Severity</th>{!serviceId && <th>Service</th>}<th>What repeats</th><th>Where</th><th>Guidance</th></tr></thead>
       <tbody>{report.findings.map((finding, index) => <tr key={index}>
         <td>{severityLabel[finding.severity]}</td>
-        {!serviceId && <td><Link to={`/service/master/${finding.service_id}`}>{finding.service_name || `Service ${finding.service_id}`}</Link></td>}
+        {!serviceId && <td>{serviceMasterPath(finding.service_id) ? <Link to={serviceMasterPath(finding.service_id)!}>{finding.service_name || `Service ${finding.service_id}`}</Link> : <span>{finding.service_name || 'All services'}</span>}</td>}
         <td><strong>{typeLabel(finding.type)}</strong>{finding.text && <small>“{finding.text}”{finding.count ? ` ×${finding.count}` : ''}</small>}</td>
         <td><small>{finding.variant_ids ? finding.variant_ids.map((id, i) => `#${id} ${finding.variant_titles?.[i] || ''}`).join(', ') : finding.document_keys ? finding.document_keys.join(', ') : finding.section || (finding.section_ids ? `Sections ${finding.section_ids.join(', ')}` : '—')}</small></td>
         <td><small>{finding.note}</small></td>

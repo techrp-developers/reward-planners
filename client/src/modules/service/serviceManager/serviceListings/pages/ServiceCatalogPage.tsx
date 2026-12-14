@@ -5,6 +5,7 @@ import { api } from '../../../../../common/api/api';
 import { assetUrl, catalogueOptions, classifyCatalogueInHouse, dateLabel, getCatalogue, inr, workspaceApi, workspaceError, type CatalogueRow, type PageData } from '../../shared/workspaceApi';
 import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from '../../shared/WorkspaceUI';
 import { useDebouncedServiceSearch, useServiceRead } from '../../shared/serviceRefresh';
+import { serviceMasterPath } from '../../shared/serviceId';
 
 type Kind = 'categories' | 'services' | 'variants';
 export default function ServiceCatalogPage({ classification = false }: { classification?: boolean }) {
@@ -99,7 +100,7 @@ function CatalogueEditor({ kind, row, categories, services, classification, onCl
     {kind === 'variants' && <label>Display title<input name="title" required maxLength={255} defaultValue={row?.title} /></label>}
     <label>Description<textarea name={kind === 'variants' ? 'short_description' : 'description'} rows={4} maxLength={kind === 'services' ? 20000 : 5000} defaultValue={row?.description || row?.short_description} /></label>
     {!row && kind !== 'categories' && <label>{kind === 'services' ? 'Legacy service base price (variant prices drive checkout)' : 'Initial selling price (INR)'}<input name="price" type="number" min="0" max="99999999.99" step="0.01" required defaultValue="0" /></label>}
-    {row && kind !== 'categories' && <p className="sm-help">Change prices, GST and rewards in <Link to={`/service/master/${kind === 'services' ? row.id : row.service_id}?section=pricing`}>Service Master → Pricing, GST &amp; Rewards</Link>, which records pricing history. {kind === 'services' && <Link to={`/service/documents/${row.id}`}>Manage document requirements</Link>}</p>}
+    {row && kind !== 'categories' && <p className="sm-help">{serviceMasterPath(kind === 'services' ? row.id : row.service_id, '?section=pricing') ? <>Change prices, GST and rewards in <Link to={serviceMasterPath(kind === 'services' ? row.id : row.service_id, '?section=pricing')!}>Service Master → Pricing, GST &amp; Rewards</Link>, which records pricing history.</> : null} {kind === 'services' && <Link to={`/service/documents/${row.id}`}>Manage document requirements</Link>}</p>}
     {kind === 'services' && <><label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" required defaultValue={row?.estimated_days || 0} /></label><label>Featured<select name="is_featured" defaultValue={row?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label></>}
     {kind !== 'variants' && <label>Display order<input name="sort_order" type="number" min="0" max="1000000" required defaultValue={row?.sort_order || 0} /></label>}
     <label>Status<select name="status" defaultValue={row?.status ?? 1}><option value="1">Active</option><option value="0">Inactive</option></select></label>

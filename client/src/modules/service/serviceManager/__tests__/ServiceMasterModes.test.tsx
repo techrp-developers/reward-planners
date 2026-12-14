@@ -1,4 +1,4 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -13,6 +13,18 @@ vi.mock('../master/masterApi', async importOriginal => ({
 }));
 import ServiceMasterEditor from '../master/ServiceMasterEditor';
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
+/** Matches the POST /master/pricing/preview contract (PreviewResult). The pricing form requests a preview
+ *  after a debounce whenever it is open, so every test needs a resolving implementation. */
+const previewFor = async (body: Record<string, unknown>) => {
+  const regularPayable = body.price === '300' ? '300.00' : '1178.82';
+  return {
+    without_redemption: { professional_fee: String(body.price), gst_rate: '18.00', gst_amount: '45.76', govt_fee_type: 'none', govt_fee: null, follow_up_fee_type: 'none', follow_up_fee: null },
+    steps: { mrp_source: 'approved_mrp', mrp_shown: String(body.approved_mrp), regular_payable: regularPayable, gst_inclusive: true, rp_coins: 0, rp_benefit: '0.00', rp_price: regularPayable, earn_coins: 0 },
+    wallet_capabilities: { redemption_enabled: false, earning_enabled: false, unavailable_reason: 'Wallet settlement is disabled.' },
+    warnings: [],
+  };
+};
+beforeEach(() => { mocks.preview.mockImplementation(previewFor); });
 
 const base = { variant_name: '', gst_rate: '', govt_fee_type: 'none', govt_fee: null, govt_fee_gst_applicable: 0, follow_up_fee_type: 'none', follow_up_fee: null,
   earn_reward_type: 'fixed', earn_reward_value: '0', max_earn_reward: null, redemption_type: 'fixed', redemption_value: '0', max_redemption_amount: null,
@@ -124,15 +136,6 @@ it('new services and variants explain the pricing mode without asking for prices
 it('shows field-level pricing errors and only the single server-calculated preview', async () => {
   const user = userEvent.setup();
   mocks.detail.mockResolvedValue({ ...detail, variants: [fixed] });
-  mocks.preview.mockImplementation(async (body: Record<string, unknown>) => {
-    const regularPayable = body.price === '300' ? '300.00' : '1178.82';
-    return {
-    without_redemption: { professional_fee: String(body.price), gst_rate: '18.00', gst_amount: '45.76', govt_fee_type: 'none', govt_fee: null, follow_up_fee_type: 'none', follow_up_fee: null },
-    steps: { mrp_source: 'approved_mrp', mrp_shown: String(body.approved_mrp), regular_payable: regularPayable, gst_inclusive: true, rp_coins: 0, rp_benefit: '0.00', rp_price: regularPayable, earn_coins: 0 },
-    wallet_capabilities: { redemption_enabled: false, earning_enabled: false, unavailable_reason: 'Wallet settlement is disabled.' },
-    warnings: [],
-    };
-  });
   open('section=pricing&variant_id=1');
 
   const sellingPrice = await screen.findByRole('spinbutton', { name: /Selling price/ });

@@ -1,5 +1,6 @@
 import { api } from '../../../../common/api/api';
 import { workspaceApi, type PageData } from '../shared/workspaceApi';
+import { parseServiceId } from '../shared/serviceId';
 
 export const masterApi = `${workspaceApi}/master`;
 export type PricingMode = 'legacy' | 'fixed_price' | 'enquiry_only';
@@ -100,7 +101,13 @@ export interface RewardRuleCapability {
 }
 export interface MasterList extends PageData<MasterRow> { mrp_supported: boolean; }
 export const listMaster = async (params: Record<string, string | number | undefined>) => (await api.get<{ data: MasterList }>(`${masterApi}/services`, { params })).data.data;
-export const getMasterService = async (id: number | string, signal?: AbortSignal) => (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${id}`, { params: { scope: 'in_house' }, signal })).data.data;
+export class InvalidServiceIdError extends Error { constructor() { super('Invalid service. Please select a valid service from Service Master.'); this.name = 'InvalidServiceIdError'; } }
+/** Rejects an invalid id locally: no request is made and the id is never coerced to 0. */
+export const getMasterService = async (id: unknown, signal?: AbortSignal) => {
+  const serviceId = parseServiceId(id);
+  if (serviceId === null) throw new InvalidServiceIdError();
+  return (await api.get<{ data: ServiceDetail }>(`${masterApi}/services/${serviceId}`, { params: { scope: 'in_house' }, signal })).data.data;
+};
 export const masterCategories = async (signal?: AbortSignal) => (await api.get<{ data: { id: number; name: string; service_scope: string | null; status: number }[] }>(`${masterApi}/categories`, { signal })).data.data;
 export const previewPricing = async (body: Record<string, unknown>, signal?: AbortSignal) => (await api.post<{ data: PreviewResult }>(`${masterApi}/pricing/preview`, body, { signal })).data.data;
 export const getRewardRuleCapability = async () => (await api.get<{ data: RewardRuleCapability }>(`${workspaceApi}/reward-rules/capabilities`)).data.data;

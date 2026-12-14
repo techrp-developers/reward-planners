@@ -1,3 +1,4 @@
+import axios from 'axios';
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, RefreshCw } from 'lucide-react';
@@ -5,6 +6,7 @@ import { api } from '../../../../common/api/api';
 import { assetUrl, inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
 import { ConflictNotice, Drawer, EmptyState, ErrorState, FieldError, FormField, LoadingState, PageHeader, RefreshStatus, StatusBadge, errorProps } from '../shared/WorkspaceUI';
 import { useServiceRead, useServiceSnapshot } from '../shared/serviceRefresh';
+import { parseServiceId, serviceMasterPath } from '../shared/serviceId';
 import { PublicationDialog } from './ServiceMasterPage';
 import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
@@ -26,16 +28,20 @@ export default function ServiceMasterEditor() {
   const { serviceId } = useParams();
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
-  const creating = !serviceId;
-  const id = Number(serviceId) || 0;
+  // /service/master/new has no :serviceId. Any other value must be a valid positive id: an invalid
+  // one is an invalid route, never Create mode and never id 0.
+  const creating = serviceId === undefined;
+  const id = parseServiceId(serviceId);
+  const editable = !creating && id !== null;
   const [notice, setNotice] = useState('');
   const [dirty, setDirty] = useState(false), [revision, setRevision] = useState(0);
   // The detail refreshes after every confirmed save (here, in another tab or by another
   // manager). While a form is dirty the editor keeps the snapshot it was opened with, so
   // entered values and the optimistic version sent on save never change underneath it.
-  const detail = useServiceRead('service', 'detail', signal => getMasterService(id, signal), { serviceId: id, enabled: !creating });
+  const detail = useServiceRead('service', 'detail', signal => getMasterService(id, signal), { serviceId: id ?? undefined, enabled: editable });
   const data = useServiceSnapshot(detail.data, dirty) ?? null;
   const changedElsewhere = dirty && Boolean(detail.data) && detailSignature(detail.data) !== detailSignature(data);
+  const notFound = axios.isAxiosError(detail.error) && detail.error.response?.status === 404;
   const error = !data && detail.error ? workspaceError(detail.error) : '';
   const load = () => detail.refetch({ cancelRefetch: false });
   const categoryQuery = useServiceRead('categories', 'master', masterCategories);
@@ -75,10 +81,14 @@ export default function ServiceMasterEditor() {
     <PageHeader eyebrow="In-House Services" title="Add service" description="Save the basic information as a draft to add variants, pricing and customer content."><Link className="sm-btn" to="/service/master">All services</Link></PageHeader>
     {categoryError && <ErrorState message={categoryError} />}
     <BasicForm categories={categories} categoryId={Number(params.get('category_id')) || undefined} onDirty={setDirty}
-      onSaved={id => { setDirty(false); navigate(`/service/master/${id}?section=variants`, { replace: true }); }} />
+      onSaved={created => { const path = serviceMasterPath(created, '?section=variants'); setDirty(false); if (path) navigate(path, { replace: true }); else setNotice('Saved, but the server returned no valid service id. Open it from Service Master.'); }} />
+  </div>;
+  if (!editable || notFound) return <div className="sm-workspace">
+    <ErrorState title={notFound ? 'Service not found' : 'Invalid service'} message={notFound ? 'Service not found.' : 'Invalid service. Please select a valid service from Service Master.'} />
+    <Link className="sm-btn" to="/service/master"><ArrowLeft size={15} />Back to Service Master</Link>
   </div>;
   if (error) return <div className="sm-workspace"><ErrorState message={error} retry={() => void load()} /></div>;
-  if (!data || String(data.service.id) !== serviceId) return <div className="sm-workspace"><LoadingState /></div>;
+  if (!data || Number(data.service.id) !== id) return <div className="sm-workspace"><LoadingState /></div>;
   const { service } = data;
   const savedModes = new Set(data.variants.map(variant => variant.pricing.pricing_mode));
   const mixedModes = savedModes.size > 1;

@@ -15,6 +15,9 @@ export type ServiceReadGroup = 'overview' | 'categories' | 'catalogue' | 'master
   | 'documents' | 'booking' | 'history' | 'activity' | 'home' | 'banners' | 'orders' | 'enquiries' | 'cancellations' | 'unpaid' | 'external';
 export type ServiceChange = { group: ServiceReadGroup; serviceId?: number };
 
+const isClientError = (error: unknown) => axios.isAxiosError(error) && Boolean(error.response)
+  && error.response!.status >= 400 && error.response!.status < 500 && error.response!.status !== 429;
+
 export function useServiceRead<T>(
   group: ServiceReadGroup, params: unknown, read: (signal?: AbortSignal) => Promise<T>,
   options: { enabled?: boolean; serviceId?: number; poll?: number; staleTime?: number; keepPrevious?: boolean } = {},
@@ -31,8 +34,9 @@ export function useServiceRead<T>(
     placeholderData: options.keepPrevious ? keepPreviousData : undefined,
     staleTime: options.staleTime ?? 15_000,
     gcTime: scope ? 5 * 60_000 : 0,
-    refetchOnWindowFocus: Boolean(scope),
-    refetchOnReconnect: Boolean(scope),
+    // A 4xx answer (bad id, not found, forbidden) will not change by asking again; transient failures still refetch.
+    refetchOnWindowFocus: query => Boolean(scope) && !isClientError(query.state.error),
+    refetchOnReconnect: query => Boolean(scope) && !isClientError(query.state.error),
     refetchIntervalInBackground: false,
     refetchInterval: scope && options.poll ? query => {
       const status = axios.isAxiosError(query.state.error) ? query.state.error.response?.status : undefined;

@@ -7,6 +7,7 @@ import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, R
 import { listMasterServices, masterCategories, modeLabel, publicationAction, type MasterRow, type Variant } from './masterApi';
 
 import { useDebouncedServiceSearch, useServiceRead } from '../shared/serviceRefresh';
+import { serviceMasterPath } from '../shared/serviceId';
 
 type Action = { row: MasterRow; action: 'publish' | 'unpublish' | 'archive' | 'discard-staged' };
 const actionText = { publish: 'Publish service', unpublish: 'Unpublish (move to draft)', archive: 'Archive service', 'discard-staged': 'Discard staged pricing' };
@@ -71,14 +72,14 @@ export default function ServiceMasterPage() {
         <div className="sm-table-wrap"><table className="sm-table">
           <thead><tr><th>Service</th><th>Category</th><th className="sm-num">Variants</th><th>Pricing mode</th><th className="sm-num">Selling price</th><th>Rewards configured</th><th>Common description</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.id}>
-            <td><Link to={`/service/master/${row.id}${section}`}><strong>{row.name}</strong></Link>{row.service_code && <small>{row.service_code}</small>}</td>
+            <td>{serviceMasterPath(row.id, section) ? <Link to={serviceMasterPath(row.id, section)!}><strong>{row.name}</strong></Link> : <strong>{row.name}</strong>}{row.service_code && <small>{row.service_code}</small>}</td>
             <td>{row.category_name || 'Uncategorised'}</td><td className="sm-num">{row.variant_count}</td>
             <td>{row.pricing_mode === 'mixed' ? 'Mixed' : modeLabel[row.pricing_mode]}</td>
             <td className="sm-num">{row.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : row.price_from == null ? 'Price pending' : `${row.variant_count > 1 ? 'From ' : ''}${inr(row.price_from)}`}</td>
             <td>{row.rewards_configured ? 'Configured' : 'None'}</td>
             <td>{row.has_description ? 'Saved' : 'Missing'}</td>
             <td><StatusBadge status={row.publication_status} />{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
-            <td><div className="sm-actions"><Link className="sm-text-btn" to={`/service/master/${row.id}${section}`}>Edit</Link><button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button></div></td>
+            <td><div className="sm-actions">{serviceMasterPath(row.id, section) && <Link className="sm-text-btn" to={serviceMasterPath(row.id, section)!}>Edit</Link>}<button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button></div></td>
           </tr>)}</tbody>
         </table>{!data.rows.length && <EmptyState title="No services match" description="Add a service or adjust the filters." />}</div>
         <Pagination page={page} total={data.total} limit={25} onChange={setPage} />
