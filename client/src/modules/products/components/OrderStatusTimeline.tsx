@@ -1,6 +1,7 @@
 import { FiCheck, FiClock, FiMapPin, FiPackage, FiTruck, FiX } from "react-icons/fi";
 
 export interface ShipmentProgress {
+  shipment_id?: number;
   vendor_order_id?: number;
   courier_name?: string | null;
   awb_number?: string | null;

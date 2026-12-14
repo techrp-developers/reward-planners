@@ -21,6 +21,14 @@ router.get(
 );
 
 
+// Shipments that need a person (failed delivery, courier cancellation, stuck tracking)
+router.get(
+  "/needs-attention",
+  authenticateToken,
+  authorizeRoles("admin", "vendor_manager"),
+  LogisticsController.getNeedsAttention
+);
+
 // Status breakdown
 router.get(
   "/status-breakdown",
@@ -71,6 +79,8 @@ router.post("/shipments/manifest", ...shipmentRoles, courierTools.manifest);
 router.post("/shipments/dispatch-date", ...shipmentRoles, courierTools.dispatchDate);
 router.post("/shipments/:shipmentId/ewbn", ...shipmentRoles, courierTools.ewbn);
 router.get("/shipments/:shipmentId/courier-tracking", ...shipmentRoles, courierTools.detailedTracking);
+router.post("/shipments/:shipmentId/replace-tracking", ...staffOnly, courierTools.replaceTracking);
+router.post("/shipments/:shipmentId/mark-delivered", ...staffOnly, courierTools.markDelivered);
 router.post("/ekart/estimate", ...staffOnly, courierTools.estimate);
 router.get("/ekart/serviceability", ...staffOnly, courierTools.bulkServiceability);
 router.get("/ekart/addresses", ...staffOnly, courierTools.addresses);

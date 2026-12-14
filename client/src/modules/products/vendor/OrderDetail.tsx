@@ -10,7 +10,14 @@ import OrderStatusTimeline, { type ShipmentProgress } from "../components/OrderS
 const statusStyles: Record<string, { badge: string; icon: React.ElementType }> = {
   pending: { badge: "border-amber-200 bg-amber-50 text-amber-700", icon: FiClock },
   paid: { badge: "border-blue-200 bg-blue-50 text-blue-700", icon: FiCheckCircle },
+  processing: { badge: "border-blue-200 bg-blue-50 text-blue-700", icon: FiClock },
+  booked: { badge: "border-blue-200 bg-blue-50 text-blue-700", icon: FiClock },
   shipped: { badge: "border-indigo-200 bg-indigo-50 text-indigo-700", icon: FiTruck },
+  picked_up: { badge: "border-indigo-200 bg-indigo-50 text-indigo-700", icon: FiTruck },
+  in_transit: { badge: "border-indigo-200 bg-indigo-50 text-indigo-700", icon: FiTruck },
+  out_for_delivery: { badge: "border-violet-200 bg-violet-50 text-violet-700", icon: FiTruck },
+  ndr: { badge: "border-orange-200 bg-orange-50 text-orange-700", icon: FiBox },
+  rto: { badge: "border-rose-200 bg-rose-50 text-rose-700", icon: FiBox },
   delivered: { badge: "border-emerald-200 bg-emerald-50 text-emerald-700", icon: FiCheckCircle },
   cancelled: { badge: "border-red-200 bg-red-50 text-red-700", icon: FiBox },
 };
@@ -86,7 +93,7 @@ const OrderDetail: React.FC = () => {
         </div>
         <div className="rounded-2xl border border-gray-100 bg-white p-5 shadow-sm sm:min-w-56">
           <p className="text-sm font-medium text-slate-500">Vendor total</p><p className="mt-1 text-2xl font-semibold text-gray-900">{money(order.vendor_total)}</p>
-          <span className={`mt-3 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold capitalize ${status.badge}`}><StatusIcon />{order.shipping_status}</span>
+          <span className={`mt-3 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold capitalize ${status.badge}`}><StatusIcon />{order.shipping_status.replaceAll("_", " ")}</span>
         </div>
       </section>
 

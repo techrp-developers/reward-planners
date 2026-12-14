@@ -453,7 +453,14 @@ async function applyTracking(shipment) {
       await recordException(shipment, response.data.exception);
     }
 
-    if (!newStatus) return;
+    // An unmapped status would otherwise freeze the order silently. Alert ops
+    // once per distinct status text so the map can be extended.
+    if (!newStatus) {
+      if (!response.data.exception) {
+        await recordException(shipment, `Unmapped courier status: ${rawStatus}`);
+      }
+      return;
+    }
 
     const statusEvent = history.find(
       (event) => resolveEventStatus(event) === newStatus,
@@ -763,5 +770,6 @@ async function applyTracking(shipment) {
 module.exports = {
   mapXpressStatus,
   syncOrderStatus,
+  syncVendorOrderStatus,
   updateShipmentTracking,
 };

@@ -14,6 +14,7 @@ const { orderOfferColumns, orderOffer } = require("../utils/orderOffer");
 function formatShipmentProgress(shipment) {
   if (shipment.shipping_status === "cancelled") {
     return {
+      shipment_id: shipment.shipment_id,
       vendor_order_id: shipment.vendor_order_id,
       courier_name: shipment.courier_name,
       awb_number: shipment.awb_number,
@@ -32,6 +33,7 @@ function formatShipmentProgress(shipment) {
   }
   const currentStep = mapShipmentStatusToStep(shipment.shipping_status);
   return {
+    shipment_id: shipment.shipment_id,
     vendor_order_id: shipment.vendor_order_id,
     courier_name: shipment.courier_name,
     awb_number: shipment.awb_number,
@@ -127,8 +129,9 @@ class OrderModel {
         o.cancellation_status,
         o.created_at,
 
-        COUNT(oi.order_item_id) AS item_count,
-        COUNT(oi.flash_sale_campaign_id) + COUNT(oi.promotional_content_id) AS offer_item_count,
+        (SELECT COUNT(*) FROM eorder_items oi WHERE oi.order_id = o.order_id) AS item_count,
+        (SELECT COUNT(oi.flash_sale_campaign_id) + COUNT(oi.promotional_content_id)
+           FROM eorder_items oi WHERE oi.order_id = o.order_id) AS offer_item_count,
 
         s.shipping_status,
         s.awb_number,
@@ -162,16 +165,15 @@ class OrderModel {
 
       FROM eorders o
 
-      LEFT JOIN eorder_items oi 
-        ON o.order_id = oi.order_id
-
       LEFT JOIN order_shipments s
-        ON s.order_id = o.order_id
+        ON s.id = (
+          SELECT MAX(latest.id) FROM order_shipments latest
+          WHERE latest.order_id = o.order_id
+        )
 
       ${whereClause}
 
-      GROUP BY o.order_id
-      ORDER BY o.created_at DESC
+      ORDER BY o.created_at DESC, o.order_id DESC
       LIMIT ? OFFSET ?
       `,
       [...params, limit, offset],
@@ -303,7 +305,7 @@ class OrderModel {
     );
 
     const [shipments] = await db.execute(
-      `SELECT vendor_order_id, courier_name, awb_number, shipping_status,
+      `SELECT id AS shipment_id, vendor_order_id, courier_name, awb_number, shipping_status,
               booked_at, picked_up_at, in_transit_at, out_for_delivery_at,
               delivered_at, cancelled_at, created_at AS shipment_created_at,
               expected_delivery_date
@@ -491,7 +493,10 @@ class OrderModel {
       ON ca.country_id = c.country_id
 
     LEFT JOIN order_shipments sh
-      ON sh.vendor_order_id = vo.vendor_order_id
+      ON sh.id = (
+        SELECT MAX(latest.id) FROM order_shipments latest
+        WHERE latest.vendor_order_id = vo.vendor_order_id
+      )
 
     WHERE vo.vendor_order_id = ?
     AND vo.vendor_id = ?

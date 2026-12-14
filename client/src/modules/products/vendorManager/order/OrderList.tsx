@@ -27,9 +27,34 @@ const statusTabs = [
   { value: "paid", label: "Paid" },
   { value: "processing", label: "Processing" },
   { value: "shipped", label: "Shipped" },
+  { value: "partially_shipped", label: "Partially Shipped" },
+  { value: "delivery_failed", label: "Delivery Failed" },
   { value: "delivered", label: "Delivered" },
+  { value: "rto", label: "Returned" },
   { value: "cancelled", label: "Cancelled" },
 ];
+
+const ATTENTION = "__attention";
+
+interface AttentionItem {
+  shipment_id: number;
+  order_id: number;
+  order_ref: string;
+  awb_number: string | null;
+  courier_name: string | null;
+  shipping_status: string;
+  reason: string;
+  last_booking_error: string | null;
+  last_activity_at: string | null;
+}
+
+const attentionReasons: Record<string, string> = {
+  courier_cancelled: "Cancelled at courier",
+  booking_failed: "Courier booking failed",
+  delivery_failed: "Delivery failed (NDR)",
+  return_pending: "Return not processed",
+  no_tracking_update: "No tracking update for 48h+",
+};
 
 const OrderList: React.FC = () => {
   const navigate = useNavigate();
@@ -40,8 +65,10 @@ const OrderList: React.FC = () => {
   const [totalPages, setTotalPages] = useState<number>(1);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+  const [attention, setAttention] = useState<AttentionItem[]>([]);
 
   const limit = 10;
+  const attentionMode = status === ATTENTION;
 
   useEffect(() => {
     let active = true;
@@ -49,6 +76,13 @@ const OrderList: React.FC = () => {
       try {
         setLoading(true);
         setError(null);
+
+        if (status === ATTENTION) {
+          const res = await api.get<{ success: boolean; data: AttentionItem[] }>("/logistics/needs-attention");
+          if (!res.data.success) throw new Error();
+          if (active) setAttention(res.data.data);
+          return;
+        }
 
         const res = await api.get<OrderListResponse>("/order/order-list", {
           params: { page, limit, status: status || undefined },
@@ -88,6 +122,9 @@ const OrderList: React.FC = () => {
       cancelled:  "bg-red-100    text-red-800    border-red-200",
       processing: "bg-blue-100   text-blue-800   border-blue-200",
       shipped:    "bg-indigo-100 text-indigo-800 border-indigo-200",
+      partially_shipped: "bg-indigo-100 text-indigo-800 border-indigo-200",
+      delivery_failed: "bg-orange-100 text-orange-800 border-orange-200",
+      rto:        "bg-rose-100   text-rose-800   border-rose-200",
     };
     const cls = map[status.toLowerCase()] ?? "bg-gray-100 text-gray-700 border-gray-200";
     return `inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-semibold uppercase tracking-wide ${cls}`;
@@ -106,7 +143,7 @@ const OrderList: React.FC = () => {
         </div>
 
         <div className="flex gap-2 mb-6 overflow-x-auto border-b border-gray-200" aria-label="Filter orders by status">
-          {statusTabs.map((tab) => (
+          {[...statusTabs, { value: ATTENTION, label: "Needs Attention" }].map((tab) => (
             <button
               key={tab.value}
               type="button"
@@ -136,7 +173,55 @@ const OrderList: React.FC = () => {
           <p className="px-4 py-3 mb-4 text-red-600 border border-red-200 bg-red-50 rounded-xl">{error}</p>
         )}
 
-        {!loading && !error && (
+        {!loading && !error && attentionMode && (
+          <div className="overflow-hidden border border-gray-100 rounded-2xl bg-white">
+            <table className="min-w-full divide-y divide-gray-100">
+              <thead>
+                <tr>
+                  {["Order Ref", "Issue", "Courier / AWB", "Last update", "Action"].map((h) => (
+                    <th key={h} className="px-5 py-4 text-xs font-bold tracking-wider text-left text-gray-500 uppercase">{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-50">
+                {attention.length === 0 ? (
+                  <tr><td colSpan={5} className="py-16 text-sm text-center text-gray-400">Nothing needs attention.</td></tr>
+                ) : (
+                  attention.map((item) => (
+                    <tr key={item.shipment_id} className="hover:bg-purple-50/30">
+                      <td className="px-5 py-4 font-semibold text-[#852BAF]">{item.order_ref}</td>
+                      <td className="px-5 py-4 text-sm text-gray-700">
+                        <span className="inline-flex rounded-full border border-orange-200 bg-orange-50 px-2.5 py-0.5 text-[11px] font-semibold text-orange-800">
+                          {attentionReasons[item.reason] ?? item.reason}
+                        </span>
+                        {item.last_booking_error && (
+                          <div className="mt-1 max-w-xs truncate text-xs text-gray-400" title={item.last_booking_error}>{item.last_booking_error}</div>
+                        )}
+                      </td>
+                      <td className="px-5 py-4 text-sm text-gray-600">
+                        {item.courier_name ?? "-"}
+                        {item.awb_number && <div className="text-xs text-gray-400">AWB: {item.awb_number}</div>}
+                      </td>
+                      <td className="px-5 py-4 text-sm text-gray-600">
+                        {item.last_activity_at ? new Date(item.last_activity_at).toLocaleString("en-IN") : "-"}
+                      </td>
+                      <td className="px-5 py-4">
+                        <button
+                          onClick={() => navigate(`/manager/order-view/${item.order_id}`)}
+                          className="px-4 py-1.5 text-sm font-semibold bg-purple-50 text-[#852BAF] border border-purple-200 rounded-lg hover:bg-purple-100 cursor-pointer"
+                        >
+                          Resolve
+                        </button>
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        {!loading && !error && !attentionMode && (
           <>
             {/* Table */}
             <div className="overflow-hidden border border-gray-100 rounded-2xl bg-white">
@@ -185,7 +270,7 @@ const OrderList: React.FC = () => {
                         </td>
 
                         <td className="px-5 py-4">
-                          <span className={getStatusBadge(order.status)}>{order.status}</span>
+                          <span className={getStatusBadge(order.status)}>{order.status.replaceAll("_", " ")}</span>
                         </td>
 
                         <td className="px-5 py-4 text-sm text-gray-600">

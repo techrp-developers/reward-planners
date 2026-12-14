@@ -26,8 +26,15 @@ interface OrderListResponse {
 const statusStyles: Record<string, string> = {
   pending: "bg-amber-50 text-amber-700",
   paid: "bg-blue-50 text-blue-700",
-  shipped: "bg-blue-50 text-blue-700",
+  processing: "bg-blue-50 text-blue-700",
+  booked: "bg-blue-50 text-blue-700",
+  shipped: "bg-indigo-50 text-indigo-700",
+  picked_up: "bg-indigo-50 text-indigo-700",
+  in_transit: "bg-indigo-50 text-indigo-700",
+  out_for_delivery: "bg-violet-50 text-violet-700",
+  ndr: "bg-orange-50 text-orange-700",
   delivered: "bg-emerald-50 text-emerald-700",
+  rto: "bg-rose-50 text-rose-700",
   cancelled: "bg-red-50 text-red-700",
 };
 
@@ -163,7 +170,7 @@ const OrderSummary: React.FC = () => {
                       </td>
                       <td className="px-5 py-4 font-semibold text-gray-800">{formatCurrency(order.vendor_total)}</td>
                       <td className="px-5 py-4">
-                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${getStatusStyle(order.shipping_status)}`}>{order.shipping_status}</span>
+                        <span className={`rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${getStatusStyle(order.shipping_status)}`}>{order.shipping_status.replaceAll("_", " ")}</span>
                       </td>
                       <td className="px-5 py-4 text-gray-600">
                         {new Date(order.created_at).toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" })}

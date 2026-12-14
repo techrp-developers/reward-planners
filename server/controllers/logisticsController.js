@@ -202,6 +202,53 @@ class LogisticsController {
       return res.status(500).json({ success: false });
     }
   }
+
+  // ==========================
+  // NEEDS ATTENTION
+  // Shipments that will not finish on their own and need a person.
+  // ==========================
+  async getNeedsAttention(req, res) {
+    try {
+      const staleHours = 48;
+      const [rows] = await db.query(
+        `SELECT * FROM (
+           SELECT os.id AS shipment_id, os.order_id, eo.order_ref, eo.status AS order_status,
+                  os.awb_number, os.courier_name, os.shipping_status, os.last_booking_error,
+                  COALESCE(
+                    (SELECT MAX(se.created_at) FROM shipment_events se WHERE se.shipment_id = os.id),
+                    os.booked_at, os.created_at
+                  ) AS last_activity_at,
+                  CASE
+                    WHEN os.shipping_status = 'cancelled' THEN 'courier_cancelled'
+                    WHEN os.shipping_status = 'booking_failed' THEN 'booking_failed'
+                    WHEN os.shipping_status = 'ndr' OR os.is_ndr_active = 1 THEN 'delivery_failed'
+                    WHEN os.shipping_status = 'rto' AND os.rto_processed = 0 THEN 'return_pending'
+                    ELSE 'no_tracking_update'
+                  END AS reason
+           FROM order_shipments os
+           JOIN eorders eo ON eo.order_id = os.order_id
+           WHERE eo.status NOT IN ('cancelled', 'delivered', 'rto', 'pending_payment', 'failed', 'expired')
+             AND (os.shipping_status <> 'cancelled' OR os.cancel_sync_status = 'not_needed')
+             AND NOT EXISTS (
+               SELECT 1 FROM order_shipments newer
+               WHERE newer.vendor_order_id = os.vendor_order_id
+                 AND newer.id > os.id AND newer.shipping_status <> 'cancelled'
+             )
+         ) t
+         WHERE (t.reason <> 'no_tracking_update')
+            OR (t.shipping_status IN ('booked', 'picked_up', 'in_transit', 'out_for_delivery')
+                AND t.last_activity_at < NOW() - INTERVAL ? HOUR)
+         ORDER BY t.last_activity_at ASC
+         LIMIT 200`,
+        [staleHours],
+      );
+
+      return res.json({ success: true, data: rows, total: rows.length });
+    } catch (err) {
+      console.error("Needs attention failed:", err);
+      return res.status(500).json({ success: false, message: "Unable to load shipments needing attention" });
+    }
+  }
 }
 
 module.exports = new LogisticsController();

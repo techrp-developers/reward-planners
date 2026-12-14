@@ -83,6 +83,131 @@ exports.detailedTracking = handle(async (req, res) => {
   return res.json({ success: true, data: await ekartService.getDetailedTracking(awb) });
 });
 
+// ---------------------------------------------------------------------------
+// Manual fulfilment fixes (manager only), the same two tools Shopify, Amazon and
+// Flipkart give sellers: attach a different tracking number, or mark a parcel
+// delivered when it reached the customer outside our tracking.
+// ---------------------------------------------------------------------------
+async function loadEditableShipment(user, shipmentId) {
+  if (!isManager(user)) throw badRequest("Manager account required", 403);
+  const id = Number(shipmentId);
+  if (!Number.isInteger(id) || id <= 0) throw badRequest("Invalid shipment id");
+
+  const [[shipment]] = await db.query(
+    `SELECT os.id, os.order_id, os.vendor_order_id, os.courier_id, os.awb_number,
+            os.shipping_status, os.cancel_sync_status, os.rto_processed,
+            eo.status AS order_status
+     FROM order_shipments os
+     JOIN eorders eo ON eo.order_id = os.order_id
+     WHERE os.id = ?`,
+    [id],
+  );
+  if (!shipment) throw badRequest("Shipment not found", 404);
+  if (shipment.shipping_status === "delivered") throw badRequest("Shipment is already delivered", 409);
+  if (shipment.shipping_status === "rto") throw badRequest("Returned shipments cannot be changed here", 409);
+  // A cancellation we made (customer or system) must not be undone by hand.
+  if (
+    shipment.order_status === "cancelled" ||
+    (shipment.shipping_status === "cancelled" && shipment.cancel_sync_status !== "not_needed")
+  ) {
+    throw badRequest("This order was cancelled, so its shipment cannot be changed", 409);
+  }
+  return shipment;
+}
+
+async function logShipmentEvent(shipmentId, status, description) {
+  await db.query(
+    `INSERT INTO shipment_events (shipment_id, status, raw_status, description) VALUES (?, ?, ?, ?)`,
+    [shipmentId, status, "manual", String(description).slice(0, 255)],
+  );
+}
+
+exports.replaceTracking = handle(async (req, res) => {
+  const shipment = await loadEditableShipment(req.user, req.params.shipmentId);
+  const awb = String(req.body.awb || "").trim();
+  if (!/^[A-Za-z0-9_-]{6,40}$/.test(awb)) throw badRequest("Enter a valid tracking number");
+  if (awb === shipment.awb_number) throw badRequest("This is already the tracking number", 409);
+  if (getCourierProvider(shipment.courier_id) !== PROVIDERS.EKART) {
+    throw badRequest("Only Ekart shipments are supported", 409);
+  }
+
+  const [[taken]] = await db.query(
+    `SELECT id FROM order_shipments WHERE awb_number = ? AND id <> ? LIMIT 1`,
+    [awb, shipment.id],
+  );
+  if (taken) throw badRequest("That tracking number belongs to another shipment", 409);
+
+  // Ekart must know the parcel before we start trusting it.
+  const track = await ekartService.trackShipment(awb);
+  if (!track?.status) throw badRequest("Ekart does not recognise that tracking number", 422);
+
+  await db.query(
+    `UPDATE order_shipments
+     SET awb_number = ?, shipment_id = ?, shipping_status = 'booked', cancelled_at = NULL,
+         cancel_sync_status = 'not_needed', is_ndr_active = 0, manifest_url = NULL,
+         last_tracking_payload = NULL, booked_at = COALESCE(booked_at, NOW())
+     WHERE id = ?`,
+    [awb, awb, shipment.id],
+  );
+  await logShipmentEvent(
+    shipment.id,
+    "awb_replaced",
+    `Tracking changed from ${shipment.awb_number} to ${awb} by ${req.user.role} ${req.user.id ?? req.user.user_id ?? ""}`.trim(),
+  );
+
+  // Load on use, like courierService: tracking pulls in payments and notifications.
+  const tracking = require("../services/courier/trackingService");
+  await tracking.syncVendorOrderStatus(shipment.vendor_order_id, "booked");
+  await tracking.updateShipmentTracking({
+    ...shipment,
+    awb_number: awb,
+    shipping_status: "booked",
+  });
+
+  const [[after]] = await db.query(
+    `SELECT shipping_status FROM order_shipments WHERE id = ?`,
+    [shipment.id],
+  );
+  const [[order]] = await db.query(`SELECT status FROM eorders WHERE order_id = ?`, [shipment.order_id]);
+  return res.json({
+    success: true,
+    data: { shipping_status: after.shipping_status, order_status: order.status },
+  });
+});
+
+exports.markDelivered = handle(async (req, res) => {
+  const shipment = await loadEditableShipment(req.user, req.params.shipmentId);
+  const note = String(req.body.note || "").trim();
+  if (note.length < 3) throw badRequest("Add a short note on how it was delivered");
+
+  const deliveredAt = req.body.deliveredAt ? new Date(req.body.deliveredAt) : new Date();
+  if (Number.isNaN(deliveredAt.getTime()) || deliveredAt.getTime() > Date.now() + 60_000) {
+    throw badRequest("Delivery time cannot be in the future");
+  }
+
+  await db.query(
+    `UPDATE order_shipments
+     SET shipping_status = 'delivered', delivered_at = ?, actual_delivery_date = ?,
+         cancelled_at = NULL, is_ndr_active = 0
+     WHERE id = ?`,
+    [deliveredAt, deliveredAt, shipment.id],
+  );
+  await logShipmentEvent(
+    shipment.id,
+    "delivered",
+    `Marked delivered manually by ${req.user.role}: ${note}`,
+  );
+
+  // Moves the vendor order and parent order on, and sends the delivered
+  // notifications and reward credit once the whole order is delivered.
+  const tracking = require("../services/courier/trackingService");
+  await tracking.syncVendorOrderStatus(shipment.vendor_order_id, "delivered");
+  await tracking.syncOrderStatus(shipment.order_id);
+
+  const [[order]] = await db.query(`SELECT status FROM eorders WHERE order_id = ?`, [shipment.order_id]);
+  return res.json({ success: true, data: { shipping_status: "delivered", order_status: order.status } });
+});
+
 // Label for the pickup or replacement parcel of a return request.
 exports.returnLabel = handle(async (req, res) => {
   if (!isManager(req.user) && !isVendor(req.user)) throw badRequest("Vendor or manager account required", 403);
