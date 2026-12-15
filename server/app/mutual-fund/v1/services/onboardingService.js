@@ -387,29 +387,40 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     const today = todayIso(now());
     const response = await nse.post("clientDetail", {
       from_date: dash(addDays(today, -7)), to_date: dash(today),
-      client_code: investor.client_code, auth_status: "", date_type: "",
+      client_code: investor.client_code,
     });
     const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code)[0];
     if (!row) return { ...publicInvestor(investor), nse: null };
 
     const documentRemark = await checkDocuments(investor);
     const clean = (value) => String(value ?? "").trim() || null;
-    const active = String(row.ucc_status || "").trim().toUpperCase() === "ACTIVE";
+    const is = (value, word) => String(value ?? "").trim().toUpperCase() === word;
+    // Ready to invest once NSE reports the client authorised, FATCA on file, and a
+    // consent record (eLOG or signed form). Seen live on UAT: auth_status SUCCESS.
+    // Seen live on UAT: authorisation alone left NSE saying "Client status is inactive"
+    // while the bank was still PENDING, so the bank must also be past PENDING. NSE's
+    // other bank status words are not confirmed yet; anything unknown is treated as not ready.
+    const bankStatus = String(row.bank1_status ?? "").trim().toUpperCase();
+    const bankReady = Boolean(bankStatus) && !["PENDING", "REJECTED", "FAILED", "FAIL", "INVALID"].includes(bankStatus);
+    const active = is(row.auth_status, "SUCCESS") && is(row.first_holder_fatca_exists, "Y")
+      && (is(row.first_holder_elog_exists, "Y") || is(row.first_holder_aof_exists, "Y")) && bankReady;
+    const remark = [row.first_holder_auth_remarks, row.first_holder_fatca_remarks, row.first_holder_aof_elog_remarks]
+      .map((value) => String(value ?? "").trim()).filter(Boolean).join("; ");
     await setInvestor(investor, {
       status: active ? "ACTIVE" : "REGISTERED",
-      status_remark: String(row.ucc_remediation || "").trim().slice(0, 500) || documentRemark,
+      status_remark: remark.slice(0, 500) || documentRemark,
       ...(active && !investor.activated_at ? { activated_at: sqlDateTime(now()) } : {}),
     });
     return {
       ...(await reload(userId)),
       nse: {
-        ucc_status: clean(row.ucc_status),
-        remediation: clean(row.ucc_remediation),
+        ready: active,
+        remediation: clean(remark),
         auth_status: clean(row.auth_status),
         first_holder_auth_status: clean(row.first_holder_auth_status),
         kyc_status: clean(row.primary_holder_kyc_status),
         fatca_exists: clean(row.first_holder_fatca_exists),
-        elog_exists: clean(row.first_holder_eLog_exists),
+        elog_exists: clean(row.first_holder_elog_exists),
         bank_status: clean(row.bank1_status),
       },
     };

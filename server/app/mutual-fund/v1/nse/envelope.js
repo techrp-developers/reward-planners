@@ -43,6 +43,10 @@ function upload(response) {
   const status = String(response?.status ?? "");
   if (status === "100") return response;
   if (status === "101") throw rejected(response.message);
+  // Some refusals (e.g. "MEMBER IS NOT TRUSTED") come back with a message and no
+  // status code at all. A message that does not claim success is a refusal.
+  const message = String(response?.message ?? "").trim();
+  if (!status && message && !/success/i.test(message)) throw rejected(message);
   throw unrecognised();
 }
 

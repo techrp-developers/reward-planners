@@ -78,7 +78,10 @@ function fakeNse() {
     ucc: echo("reg_details", () => ({ reg_id: "1", reg_status: "REG_SUCCESS", reg_remark: "" })),
     fatca: echo("reg_details", () => ({ reg_status: "REG_SUCCESS" })),
     elog: (body) => ({ ...body, elog_status: "100", elog_status_message: "eLog Uploaded Successfully!!" }),
-    clientDetail: (body) => report([{ client_code: body.client_code, ucc_status: "Active", ucc_remediation: " " }]),
+    clientDetail: (body) => report([{
+      client_code: body.client_code, auth_status: "SUCCESS", first_holder_auth_status: "SUCCESS",
+      first_holder_fatca_exists: "Y", first_holder_elog_exists: "Y", first_holder_aof_exists: "N", bank1_status: "ACTIVE",
+    }]),
     order: echo("transaction_details", () => ({ trxn_order_id: number(), trxn_status: "TRXN SUCCESS", trxn_remark: "" })),
     switchOrder: echo("transaction_details", () => ({ trxn_so_order_id: number(), trxn_si_order_id: number(), trxn_status: "TRXN SUCCESS" })),
     orderCancel: cancelled("CAN SUCCESS"),

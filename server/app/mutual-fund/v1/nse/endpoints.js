@@ -23,7 +23,8 @@ const ENDPOINTS = Object.freeze({
   clientBank: v2("registration/CLIENTBANKDTL"),
   getLink: report("GET_LINK"),
   resendComm: v2("registration/RESEND_COMM"),
-  clientDetail: report("CLIENT_DETAIL_REPORT"),
+  // Verified live on UAT: this is the report that shows authorisation, FATCA and consent.
+  clientDetail: report("CLIENT_AUTHORIZATION"),
   clientMaster: report("client_master_report"),
   // Masters
   masterDownload: report("MASTER_DOWNLOAD"),
