@@ -14,7 +14,7 @@ const source = fileEnv.DB_NAME || 'rewardplanners_db';
 const schema = `rp_test_bulk_${crypto.randomBytes(4).toString('hex')}`;
 if (enabled) process.env.DB_NAME = schema;
 
-test('bulk upload creates draft services, variants with auto codes, fixed and enquiry pricing', { skip: !enabled }, async () => {
+test('category display order is automatic; bulk upload creates draft services, variants with auto codes, fixed and enquiry pricing', { skip: !enabled }, async () => {
   const host = fileEnv.DB_HOST || 'localhost';
   assert.ok(['localhost', '127.0.0.1', '::1'].includes(host), 'local database only');
   assert.notEqual(process.env.NODE_ENV, 'production');
@@ -39,6 +39,15 @@ test('bulk upload creates draft services, variants with auto codes, fixed and en
     const manager = 10;
     await workspace.save('categories', null, { name: 'Tax & Compliance', status: 1, reason: 'bulk test' }, manager);
     await workspace.save('categories', null, { name: 'Legal', status: 1, reason: 'bulk test' }, manager);
+    // Display order is automatic on create, kept on edit, and changed with move up / down.
+    const order = async () => (await db.query("SELECT name, sort_order FROM service_categories ORDER BY sort_order, id"))[0].map(row => [row.name, Number(row.sort_order)]);
+    assert.deepEqual(await order(), [['Tax & Compliance', 1], ['Legal', 2]]);
+    const [[legalRow]] = await db.query("SELECT * FROM service_categories WHERE name='Legal'");
+    await workspace.save('categories', legalRow.id, { name: 'Legal', description: 'Edited', status: 1, reason: 'bulk test', version: JSON.stringify(legalRow) }, manager);
+    assert.deepEqual(await order(), [['Tax & Compliance', 1], ['Legal', 2]], 'editing keeps the order');
+    assert.deepEqual(await workspace.moveCategory(legalRow.id, 'up', manager), { moved: true, position: 1 });
+    assert.deepEqual(await order(), [['Legal', 1], ['Tax & Compliance', 2]]);
+    assert.deepEqual(await workspace.moveCategory(legalRow.id, 'up', manager), { moved: false, position: 1 });
 
     const file = bulk.template('xlsx');
     const result = await bulk.upload({ buffer: file.body, fileName: file.fileName, commit: true }, manager);

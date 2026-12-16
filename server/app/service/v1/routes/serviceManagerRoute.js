@@ -86,6 +86,7 @@ async function save(req,res) {
   }
   res.status(req.params.id?200:201).json({success:true,data});
 }
+router.post('/catalog/categories/:id/move',handle(async(req,res)=>res.json({success:true,data:await workspace.moveCategory(P.id(req.params.id),req.body?.direction,req.user.user_id)})));
 router.post('/catalog/:kind',upload.single('image'),handle(save));
 router.patch('/catalog/:kind/:id',upload.single('image'),handle(save));
 router.delete('/catalog/:kind/:id',handle(async(req,res)=>{

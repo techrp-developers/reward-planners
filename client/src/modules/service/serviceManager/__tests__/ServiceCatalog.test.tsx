@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
-const mocks = vi.hoisted(() => ({ catalogue: vi.fn(), options: vi.fn(), del: vi.fn() }));
-vi.mock('../../../../common/api/api', () => ({ api: { delete: mocks.del, patch: vi.fn(), post: vi.fn(), get: vi.fn() } }));
+const mocks = vi.hoisted(() => ({ catalogue: vi.fn(), options: vi.fn(), del: vi.fn(), post: vi.fn() }));
+vi.mock('../../../../common/api/api', () => ({ api: { delete: mocks.del, patch: vi.fn(), post: mocks.post, get: vi.fn() } }));
 vi.mock('../shared/workspaceApi', async importOriginal => ({
   ...await importOriginal<typeof import('../shared/workspaceApi')>(),
   getCatalogue: mocks.catalogue, catalogueOptions: mocks.options,
@@ -85,4 +85,18 @@ it('a variant can reuse its service image, keep its own, or upload a new one, wi
   expect(screen.getByLabelText(/up to 5 MB/)).toBeTruthy();
   expect(document.querySelector('input[name="use_service_image"]')).toBeNull();
   expect(screen.queryByLabelText(/Change reason/)).toBeNull();
+});
+it('categories are listed in display order and moved with the arrows; the form has no display-order field', async () => {
+  mocks.catalogue.mockResolvedValue({ rows: [{ id: 4, name: 'Tax', status: 1, version: '{}' }, { id: 5, name: 'Legal', status: 1, version: '{}' }], page: 1, limit: 20, total: 2 });
+  mocks.post.mockResolvedValue({ data: { data: { moved: true } } });
+  mount();
+  await screen.findByText('Legal');
+  expect(mocks.catalogue.mock.calls[0][1]).toMatchObject({ sort: 'order' });
+  expect((screen.getByRole('button', { name: 'Move Tax up' }) as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getByRole('button', { name: 'Move Legal down' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Move Legal up' }));
+  await vi.waitFor(() => expect(mocks.post).toHaveBeenCalledWith('/v1/service-manager/catalog/categories/5/move', { direction: 'up' }));
+  fireEvent.click(screen.getByRole('button', { name: /Add category/ }));
+  expect(await screen.findByText(/New categories are added at the end/)).toBeTruthy();
+  expect(screen.queryByRole('spinbutton', { name: /Display order/ })).toBeNull();
 });

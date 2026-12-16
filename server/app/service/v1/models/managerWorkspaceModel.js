@@ -51,6 +51,29 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
     const [[row]] = await conn.execute(`SELECT id,service_scope FROM ${table} WHERE id=? FOR UPDATE`, [parentId]);
     if (!row || row.service_scope !== 'in_house') throw P.invalid('Select a parent from the In-House workspace.');
   }
+  async function nextSortOrder(conn) {
+    const [[row]] = await conn.execute("SELECT COALESCE(MAX(sort_order),0)+1 AS next FROM service_categories WHERE service_scope='in_house'");
+    return Number(row.next);
+  }
+  /** Moves an In-House category one place up or down; the order is renumbered 1..n. */
+  async function moveCategory(id, direction, actor) {
+    if (!['up','down'].includes(direction)) throw P.invalid('Direction must be up or down.');
+    await ready();
+    return transaction(async conn => {
+      const [rows] = await conn.execute("SELECT id, sort_order FROM service_categories WHERE service_scope='in_house' ORDER BY sort_order, id FOR UPDATE");
+      const index = rows.findIndex(row => Number(row.id) === Number(id));
+      if (index < 0) throw P.invalid('Category not found.', 404);
+      const target = direction === 'up' ? index - 1 : index + 1;
+      if (target < 0 || target >= rows.length) return { moved: false, position: index + 1 };
+      const order = [...rows];
+      [order[index], order[target]] = [order[target], order[index]];
+      for (let i = 0; i < order.length; i++) {
+        if (Number(order[i].sort_order) !== i + 1) await conn.execute('UPDATE service_categories SET sort_order=? WHERE id=?', [i + 1, order[i].id]);
+      }
+      await audit(conn, actor, 'categories', Number(id), 'updated', `Moved ${direction} in display order`, { position: index + 1 }, { position: target + 1 });
+      return { moved: true, position: target + 1 };
+    });
+  }
   async function list(kind, query) {
     const e = ENTITIES[kind]; if (!e) throw P.invalid('Unknown catalogue type.');
     const { page, limit } = P.page(query), args = [], conditions = [];
@@ -69,7 +92,8 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       : kind === 'services' ? `, c.name AS category_name, (SELECT COUNT(*) FROM service_variants v WHERE v.service_id=s.id) AS variant_count,
       (SELECT MIN(v.price) FROM service_variants v WHERE v.service_id=s.id AND v.status=1) AS price_from`
       : ', s.name AS service_name, s.service_image AS parent_service_image';
-    const sort = query.sort === 'name' ? `${e.alias}.${kind === 'variants' ? 'variant_name' : 'name'} ASC` : `${e.alias}.id DESC`;
+    const sort = query.sort === 'name' ? `${e.alias}.${kind === 'variants' ? 'variant_name' : 'name'} ASC`
+      : query.sort === 'order' && kind !== 'variants' ? `${e.alias}.sort_order ASC, ${e.alias}.id ASC` : `${e.alias}.id DESC`;
     const epochs=`, UNIX_TIMESTAMP(${e.alias}.created_at) AS created_at_epoch${kind!=='variants'?`,UNIX_TIMESTAMP(${e.alias}.updated_at) AS updated_at_epoch`:''}`;
     const [rows] = await db.execute(`SELECT ${e.alias}.* ${extra} ${epochs} FROM ${e.table} ${e.alias} ${joins} WHERE ${where} ORDER BY ${sort} LIMIT ${limit} OFFSET ${(page-1)*limit}`,args);
     const computed = ['service_count','category_name','variant_count','price_from','service_name','parent_service_image','created_at_epoch','updated_at_epoch'];
@@ -87,13 +111,14 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       const before = recordId ? await record(conn,kind,recordId) : null;
       if (before && body.version !== (masterForm ? serviceMaster.rowVersion(before) : JSON.stringify(before))) throw P.invalid('This record changed. Refresh before saving.',409);
       const data = { status: P.status(body.status ?? before?.status ?? 1) };
-      if (kind === 'categories') Object.assign(data, { name: P.text(body.name,'Category name',100), description: P.text(body.description,'Description',5000,false), sort_order:P.integer(body.sort_order ?? 0) });
+      // Display order is managed from the category list (move up / down): kept on edit, next number on create.
+      if (kind === 'categories') Object.assign(data, { name: P.text(body.name,'Category name',100), description: P.text(body.description,'Description',5000,false), sort_order: body.sort_order != null && body.sort_order !== '' ? P.integer(body.sort_order) : before ? Number(before.sort_order || 0) : await nextSortOrder(conn) });
       if (kind === 'services' && masterForm) {
         Object.assign(data, await serviceMaster.serviceFields(conn, body), { price: '0.00', status: 0, publication_status: 'draft' });
         if (!data.name || !data.category_id) throw P.invalid('Service name and category are required.');
         // New services get a code from their name (e.g. Income Tax Return -> IT001) unless one was given.
         if (!before && !data.service_code) data.service_code = await nextCode(conn, data.name);
-      } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
+      } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? before?.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
       if (kind === 'variants') Object.assign(data, { service_id:P.id(body.service_id), variant_name:P.text(body.variant_name,'Variant name'), title:P.text(body.title,'Title'), short_description:P.text(body.short_description,'Description',5000,false), price:before?.price ?? P.money(body.price ?? '0') });
       if (kind !== 'categories') await parent(conn,kind,data);
       // A variant can reuse its service's image instead of uploading its own.
@@ -331,7 +356,7 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       return {id:savedId,...data};
     });
   }
-  return {ready,list,save,remove,commercial,history,summary,enquiryStatus,documents,saveDocument};
+  return {ready,list,save,remove,commercial,history,summary,enquiryStatus,documents,saveDocument,moveCategory};
 }
 // Bundle enquiries are in-house only when every bundle item is classified in-house.
 function enquiryScope(alias='e') { return `(EXISTS (SELECT 1 FROM services sm_s WHERE sm_s.id=${alias}.service_id AND sm_s.service_scope='in_house') OR

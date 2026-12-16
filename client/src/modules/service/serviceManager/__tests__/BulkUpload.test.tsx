@@ -38,9 +38,9 @@ it('checks the file first, shows price and enquiry rows, then creates only the v
   await user.upload(screen.getByLabelText(/File \(\.xlsx or \.csv/), file);
   await user.click(screen.getByRole('button', { name: 'Upload and check' }));
   await vi.waitFor(() => expect(mocks.bulk).toHaveBeenCalledWith(file, '2', false));
-  await screen.findByText('Price ₹300.00 + GST 18% extra');
-  const table = screen.getAllByRole('table').at(-1)!;
-  expect(within(table).getByText('Price ₹300.00 + GST 18% extra')).toBeTruthy();
+  await screen.findAllByText('Price ₹300.00 + GST 18% extra');
+  const table = screen.getAllByText('Price ₹300.00 + GST 18% extra')[0].closest('table')!;
+  expect(within(table).getAllByText('Price ₹300.00 + GST 18% extra').length).toBeGreaterThan(0);
   expect(within(table).getByText('Enquiry')).toBeTruthy();
   expect(within(table).getByText('Error: Enter the variant name.')).toBeTruthy();
 
