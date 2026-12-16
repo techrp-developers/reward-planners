@@ -83,6 +83,19 @@ export interface AnalyticsData {
 
 export interface CatalogOption { category_id?: number; service_id?: number; banner_id?: number; campaign_id?: number; content_id?: number; banner_image?: string | null; product_count?: number; name?: string; category_name?: string; title?: string; price?: number | null; image_url?: string | null; service_image?: string | null; cover_image?: string | null }
 
+export interface BulkCampaignRow {
+  row_number: number; name: string; module: string; category: string; destination: string; audience: string;
+  title_en: string; body_en: string; send_date: string; send_time: string; timezone: string;
+  recipients: number | null; status: "ready" | "invalid"; errors: string[]; warnings: string[];
+  result?: "scheduled" | "draft" | "failed"; campaign_id?: string;
+}
+export interface BulkCampaignResult {
+  committed: boolean; schedule: boolean;
+  summary: { total: number; ready: number; invalid: number; large: number; large_threshold: number; with_warnings: number;
+    first_send: string | null; last_send: string | null; scheduled: number; drafts: number; failed: number };
+  rows: BulkCampaignRow[];
+}
+
 export const notificationApi = {
   meta: () => unwrap<ManagerMeta>(api.get(`${BASE}/meta`)),
   overview: (params: Record<string, string>) => unwrap<OverviewData>(api.get(`${BASE}/overview`, { params })),
@@ -135,6 +148,20 @@ export const notificationApi = {
   attempts: (id: number, params: Record<string, string | number>) =>
     unwrap<{ available: boolean; rows: AttemptRow[] }>(api.get(`${BASE}/campaigns/${id}/attempts`, { params })),
   diagnostics: (id: number) => unwrap<CampaignDiagnostics>(api.get(`${BASE}/campaigns/${id}/diagnostics`)),
+
+  /** Bulk campaigns from a sheet: template / export download, then check (commit=false) or create. */
+  bulkSheet: async (kind: "template" | "export", format: "xlsx" | "csv") => {
+    const response = await api.get(`${BASE}/campaigns/bulk/${kind}`, { params: { format }, responseType: "blob" });
+    return response.data as Blob;
+  },
+  bulkUpload: (file: File, options: { commit: boolean; schedule: boolean; confirmLarge?: boolean }) => {
+    const form = new FormData();
+    form.append("file", file);
+    form.append("commit", options.commit ? "1" : "0");
+    form.append("schedule", options.schedule ? "1" : "0");
+    if (options.confirmLarge) form.append("confirm_large", "1");
+    return unwrap<BulkCampaignResult>(api.post(`${BASE}/campaigns/bulk/upload`, form, { timeout: 300000 }));
+  },
 };
 
 /** RM -> company assignments: relationship managers only (server-enforced, audited). */

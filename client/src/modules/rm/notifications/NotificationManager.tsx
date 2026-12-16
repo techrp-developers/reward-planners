@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { FiBarChart2, FiBell, FiBriefcase, FiCalendar, FiClock, FiEdit3, FiGrid, FiLayers, FiList, FiSettings } from "react-icons/fi";
+import { FiBarChart2, FiBell, FiBriefcase, FiCalendar, FiClock, FiEdit3, FiGrid, FiLayers, FiList, FiSettings, FiUploadCloud } from "react-icons/fi";
 import { notificationApi } from "./notificationApi";
 import type { ManagerMeta } from "./notificationTypes";
 import { Notice, Spinner } from "./components";
@@ -13,6 +13,7 @@ import CampaignsTab from "./tabs/CampaignsTab";
 import AnalyticsTab from "./tabs/AnalyticsTab";
 import SettingsTab from "./tabs/SettingsTab";
 import CompaniesTab from "./tabs/CompaniesTab";
+import BulkTab from "./tabs/BulkTab";
 import NotificationAccessDenied from "./NotificationAccessDenied";
 import { primaryBtn } from "./components";
 
@@ -21,6 +22,7 @@ const TABS = [
   { key: "history", label: "All Notifications", Icon: FiList },
   { key: "templates", label: "Templates", Icon: FiLayers },
   { key: "compose", label: "Create Notification", Icon: FiEdit3 },
+  { key: "bulk", label: "Bulk Upload", Icon: FiUploadCloud },
   { key: "scheduled", label: "Scheduled", Icon: FiCalendar },
   { key: "campaigns", label: "Campaign History", Icon: FiClock },
   { key: "analytics", label: "Analytics", Icon: FiBarChart2 },
@@ -153,6 +155,7 @@ export default function NotificationManager() {
           {tab === "history" && <HistoryTab meta={meta} />}
           {tab === "templates" && <TemplatesTab meta={meta} nav={nav} />}
           {tab === "compose" && <ComposeTab meta={meta} nav={nav} campaignId={Number(params.get("campaign")) || null} templateId={Number(params.get("template")) || null} />}
+          {tab === "bulk" && <BulkTab meta={meta} nav={nav} />}
           {tab === "scheduled" && <CampaignsTab meta={meta} nav={nav} mode="scheduled" onRefreshMeta={loadMeta} />}
           {tab === "campaigns" && <CampaignsTab meta={meta} nav={nav} mode="history" onRefreshMeta={loadMeta} />}
           {tab === "analytics" && <AnalyticsTab meta={meta} />}

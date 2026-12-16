@@ -70,6 +70,24 @@ router.post("/audience/preview", bind("previewAudience"));
 router.get("/audience/companies", bind("audienceCompanies"));
 router.get("/audience/employees", bind("audienceEmployees"));
 
+// Bulk campaigns from Excel / CSV: template (with dropdowns), export, upload (check, then create + schedule).
+const sheetUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { files: 1, fileSize: 5 * 1024 * 1024 },
+  fileFilter: (_req, file, callback) => {
+    const ok = /\.(xlsx|csv)$/i.test(file.originalname);
+    callback(ok ? null : Object.assign(new Error("Upload the campaigns as an .xlsx or .csv file."), { status: 422 }), ok);
+  },
+});
+const handleSheet = (req, res, next) => sheetUpload.single("file")(req, res, (error) => {
+  if (!error) return next();
+  const message = error.code === "LIMIT_FILE_SIZE" ? "The file must be 5 MB or smaller." : error.message;
+  return res.status(422).json({ success: false, message });
+});
+router.get("/campaigns/bulk/template", bind("bulkTemplate"));
+router.get("/campaigns/bulk/export", bind("bulkExport"));
+router.post("/campaigns/bulk/upload", writeLimit, handleSheet, bind("bulkUpload"));
+
 router.get("/campaigns", bind("listCampaigns"));
 router.post("/campaigns", writeLimit, bind("createCampaign"));
 router.get("/campaigns/:id", bind("getCampaign"));

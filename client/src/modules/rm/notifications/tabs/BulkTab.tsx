@@ -1,0 +1,244 @@
+import { useRef, useState } from "react";
+import { FiDownload, FiUpload } from "react-icons/fi";
+import { toast } from "sonner";
+import { notificationApi, type BulkCampaignResult, type BulkCampaignRow } from "../notificationApi";
+import type { ManagerMeta } from "../notificationTypes";
+import { Card, Metric, Notice, Tag, primaryBtn, secondaryBtn, labelCls } from "../components";
+import { apiErrorMessage } from "../notificationUtils";
+import type { TabNavigation } from "../NotificationManager";
+
+const COLUMN_GUIDE: [string, string][] = [
+  ["Campaign name *", "Your own name, e.g. Weekend shopping offer (customers do not see it)."],
+  ["Module *", "Dropdown: Common / General, Products & E-commerce, Services… (the app category, not the audience)."],
+  ["Category *", "Dropdown: Marketing (employees can opt out), Engagement, or Announcement."],
+  ["Announcement type", "Dropdown, only for Announcement rows."],
+  ["Opens (tap destination)", "Dropdown: the screen that opens on tap. Blank = the module's default screen."],
+  ["Destination ID", "Only when the destination opens one item (product, category, service…)."],
+  ["English title * / English message *", "What the employee sees in the push."],
+  ["Audience", "Dropdown: All companies or My assigned companies. Blank = your default."],
+  ["Send date * / Send time *", "YYYY-MM-DD and HH:MM (24h). One row per send: plan a whole month in one file."],
+  ["Expiry date", "Optional. After this date the campaign is no longer delivered."],
+];
+
+function download(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function rowState(row: BulkCampaignRow, committed: boolean) {
+  if (committed) {
+    if (row.result === "scheduled") return <Tag tone="green">Scheduled</Tag>;
+    if (row.result === "draft") return <Tag tone="blue">Saved as draft</Tag>;
+    if (row.result === "failed") return <Tag tone="red">Failed</Tag>;
+    return <Tag tone="red">Not created</Tag>;
+  }
+  if (row.status === "invalid") return <Tag tone="red">Fix errors</Tag>;
+  if (row.warnings.length) return <Tag tone="amber">Ready, check note</Tag>;
+  return <Tag tone="green">Ready</Tag>;
+}
+
+export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavigation }) {
+  const canSend = meta.permissions.send;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [schedule, setSchedule] = useState(canSend);
+  const [confirmLarge, setConfirmLarge] = useState(false);
+  const [result, setResult] = useState<BulkCampaignResult | null>(null);
+  const [busy, setBusy] = useState<"" | "check" | "create" | "download">("");
+  const [error, setError] = useState("");
+
+  const getSheet = async (kind: "template" | "export", format: "xlsx" | "csv") => {
+    setBusy("download");
+    try {
+      const blob = await notificationApi.bulkSheet(kind, format);
+      download(blob, `notification-campaigns-${kind}.${format}`);
+    } catch (err) {
+      toast.error(apiErrorMessage(err, "The file could not be downloaded."));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const run = async (commit: boolean) => {
+    if (!file) { setError("Choose the filled .xlsx or .csv file first."); return; }
+    setError("");
+    setBusy(commit ? "create" : "check");
+    try {
+      const data = await notificationApi.bulkUpload(file, { commit, schedule, confirmLarge });
+      setResult(data);
+      if (commit) {
+        const { scheduled, drafts, failed } = data.summary;
+        toast.success(`${scheduled} scheduled, ${drafts} saved as draft${failed ? `, ${failed} failed` : ""}.`);
+      }
+    } catch (err) {
+      setError(apiErrorMessage(err, "The file could not be checked."));
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const reset = () => {
+    setFile(null);
+    setResult(null);
+    setConfirmLarge(false);
+    if (fileInput.current) fileInput.current.value = "";
+  };
+
+  const summary = result?.summary;
+  const committed = Boolean(result?.committed);
+  const needsConfirm = Boolean(summary && summary.large > 0 && schedule && !committed);
+
+  return (
+    <div className="space-y-5">
+      <Card
+        title="Bulk upload campaigns"
+        subtitle="Plan many push notifications at once (for example a whole month) in Excel or CSV. Each row becomes one campaign, sent at its own date and time."
+      >
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className={secondaryBtn} disabled={busy !== ""} onClick={() => getSheet("template", "xlsx")}><FiDownload /> Template (.xlsx, with dropdowns)</button>
+          <button type="button" className={secondaryBtn} disabled={busy !== ""} onClick={() => getSheet("template", "csv")}><FiDownload /> Template (.csv)</button>
+          <button type="button" className={secondaryBtn} disabled={busy !== ""} onClick={() => getSheet("export", "xlsx")}><FiDownload /> Export campaigns (.xlsx)</button>
+          <button type="button" className={secondaryBtn} disabled={busy !== ""} onClick={() => getSheet("export", "csv")}><FiDownload /> Export campaigns (.csv)</button>
+        </div>
+        <p className="mt-3 text-xs text-gray-500">
+          The .xlsx template has dropdowns for Module, Category, Announcement type, Opens (tap destination) and Audience, so every value matches the Create Notification form. Times are in {meta.limits.employeeTimezone}.
+        </p>
+        <details className="mt-3 rounded-xl border border-gray-100 bg-gray-50 p-3 text-sm">
+          <summary className="cursor-pointer font-semibold text-gray-700">How to fill each column</summary>
+          <table className="mt-2 w-full text-left text-xs">
+            <tbody>
+              {COLUMN_GUIDE.map(([column, help]) => (
+                <tr key={column} className="border-t border-gray-100"><th className="py-1.5 pr-3 font-semibold text-gray-700">{column}</th><td className="py-1.5 text-gray-600">{help}</td></tr>
+              ))}
+            </tbody>
+          </table>
+        </details>
+      </Card>
+
+      <Card title="Upload and check" subtitle="Nothing is created until you confirm. Every row is checked with the same rules as Create Notification.">
+        <div className="grid gap-4 md:grid-cols-[1fr_auto] md:items-end">
+          <div>
+            <label className={labelCls} htmlFor="bulk-campaign-file">Filled sheet (.xlsx or .csv, up to 500 rows)</label>
+            <input
+              id="bulk-campaign-file" ref={fileInput} type="file" accept=".xlsx,.csv"
+              className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-purple-50 file:px-3 file:py-2 file:font-semibold file:text-[#852BAF]"
+              onChange={(event) => { setFile(event.target.files?.[0] ?? null); setResult(null); setError(""); }}
+            />
+          </div>
+          <button type="button" className={primaryBtn} disabled={!file || busy !== ""} onClick={() => run(false)}>
+            <FiUpload /> {busy === "check" ? "Checking…" : "Upload and check"}
+          </button>
+        </div>
+        <fieldset className="mt-4 space-y-2 text-sm text-gray-700">
+          <legend className={labelCls}>After confirming</legend>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="bulk-mode" checked={schedule} disabled={!canSend || committed} onChange={() => setSchedule(true)} />
+            Schedule each campaign at its send date and time
+          </label>
+          <label className="flex items-center gap-2">
+            <input type="radio" name="bulk-mode" checked={!schedule} disabled={committed} onChange={() => setSchedule(false)} />
+            Save as drafts only (review and schedule them later)
+          </label>
+          {!canSend && <p className="text-xs text-amber-700">Your account cannot send notifications, so campaigns are saved as drafts.</p>}
+        </fieldset>
+        {error && <div className="mt-3"><Notice tone="red">{error}</Notice></div>}
+      </Card>
+
+      {result && summary && (
+        <Card
+          title={committed ? "Upload result" : "Check result"}
+          subtitle={committed
+            ? "Campaigns were created. Scheduled ones send automatically at their time."
+            : summary.invalid
+              ? `${summary.invalid} row(s) need fixing. Fix them in the sheet and upload again, or continue with the ${summary.ready} ready row(s).`
+              : "All rows passed the checks. Confirm to create them."}
+        >
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            {committed ? (
+              <>
+                <Metric label="Scheduled" value={summary.scheduled} tone="bg-emerald-600" />
+                <Metric label="Saved as draft" value={summary.drafts} tone="bg-blue-600" />
+                <Metric label="Failed" value={summary.failed} tone="bg-red-600" />
+                <Metric label="Rows with errors (skipped)" value={summary.invalid} tone="bg-amber-500" />
+              </>
+            ) : (
+              <>
+                <Metric label="Rows in file" value={summary.total} />
+                <Metric label="Ready" value={summary.ready} tone="bg-emerald-600" />
+                <Metric label="With errors" value={summary.invalid} tone="bg-red-600" />
+                <Metric label="Send window" value={summary.first_send ? `${summary.first_send.slice(0, 10)} → ${(summary.last_send ?? "").slice(0, 10)}` : "—"} hint={meta.limits.employeeTimezone} />
+              </>
+            )}
+          </div>
+
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full min-w-[960px] text-left text-sm">
+              <thead className="bg-gray-50 text-xs uppercase text-gray-500">
+                <tr>
+                  <th className="px-3 py-2">Row</th><th className="px-3 py-2">Campaign</th><th className="px-3 py-2">Module / Category</th>
+                  <th className="px-3 py-2">Opens</th><th className="px-3 py-2">Audience</th><th className="px-3 py-2">Send at</th>
+                  <th className="px-3 py-2">Status</th><th className="px-3 py-2">What to check</th>
+                </tr>
+              </thead>
+              <tbody>
+                {result.rows.map((row) => (
+                  <tr key={row.row_number} className={`border-t border-gray-100 align-top ${row.errors.length && !row.result ? "bg-red-50/40" : ""}`}>
+                    <td className="px-3 py-2 text-gray-500">{row.row_number}</td>
+                    <td className="px-3 py-2">
+                      <p className="font-semibold text-gray-900">{row.name || "(no name)"}</p>
+                      <p className="text-xs text-gray-600">{row.title_en}</p>
+                      <p className="line-clamp-2 text-xs text-gray-500">{row.body_en}</p>
+                      {row.campaign_id && <p className="mt-1 text-xs font-semibold text-[#852BAF]">Campaign {row.campaign_id}</p>}
+                    </td>
+                    <td className="px-3 py-2 text-xs text-gray-700">{row.module}<br />{row.category}</td>
+                    <td className="px-3 py-2 text-xs text-gray-700">{row.destination}</td>
+                    <td className="px-3 py-2 text-xs text-gray-700">{row.audience}{row.recipients != null && <><br /><span className="text-gray-500">{row.recipients} employees</span></>}</td>
+                    <td className="px-3 py-2 text-xs text-gray-700 whitespace-nowrap">{row.send_date}<br />{row.send_time}</td>
+                    <td className="px-3 py-2">{rowState(row, committed)}</td>
+                    <td className="px-3 py-2 text-xs">
+                      {row.errors.map((message) => <p key={message} className="text-red-700">• {message}</p>)}
+                      {row.warnings.map((message) => <p key={message} className="text-amber-700">• {message}</p>)}
+                      {!row.errors.length && !row.warnings.length && <span className="text-emerald-700">All checks passed.</span>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {!committed ? (
+            <div className="mt-4 space-y-3">
+              {needsConfirm && (
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input type="checkbox" checked={confirmLarge} onChange={(event) => setConfirmLarge(event.target.checked)} className="mt-1" />
+                  I checked the recipient counts: {summary.large} campaign(s) reach more than {summary.large_threshold} employees.
+                </label>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button" className={primaryBtn}
+                  disabled={!summary.ready || busy !== "" || (needsConfirm && !confirmLarge)}
+                  onClick={() => run(true)}
+                >
+                  {busy === "create" ? "Creating…" : `${schedule ? "Create & schedule" : "Save as draft"} ${summary.ready} campaign(s)${summary.invalid ? `, skip ${summary.invalid} with errors` : ""}`}
+                </button>
+                <button type="button" className={secondaryBtn} disabled={busy !== ""} onClick={reset}>Choose another file</button>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-4 flex flex-wrap gap-2">
+              <button type="button" className={primaryBtn} onClick={() => nav.go("scheduled")}>View scheduled campaigns</button>
+              <button type="button" className={secondaryBtn} onClick={reset}>Upload another file</button>
+            </div>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
