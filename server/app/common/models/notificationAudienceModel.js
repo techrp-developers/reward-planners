@@ -114,6 +114,19 @@ class NotificationAudienceModel {
   }
 
   /** Counts only; no employee data leaves this method. */
+  // Cache a distribution per audience for bulk previews, without returning employee records.
+  async bulkPreferences(audienceType, filter, scope) {
+    const { sql, params } = this.audienceWhere(audienceType, filter, scope);
+    const [rows] = await db.query(
+      `SELECT (np.user_id IS NULL) AS missing, np.marketing_enabled, np.engagement_enabled,
+              np.quiet_hours_start, np.quiet_hours_end, COUNT(*) AS employees
+       FROM customer c LEFT JOIN notification_preferences np ON np.user_id = c.user_id
+       WHERE ${sql}
+       GROUP BY (np.user_id IS NULL), np.marketing_enabled, np.engagement_enabled,
+                np.quiet_hours_start, np.quiet_hours_end`, params);
+    return rows;
+  }
+
   async preview(audienceType, filter, scope) {
     const { sql, params } = this.audienceWhere(audienceType, filter, scope);
     const [[row]] = await db.query(

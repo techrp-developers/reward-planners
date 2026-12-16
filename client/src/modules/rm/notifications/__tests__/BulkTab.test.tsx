@@ -61,10 +61,13 @@ describe("Bulk upload campaigns", () => {
   it("downloads the template with dropdowns", async () => {
     const user = userEvent.setup();
     api.bulkSheet.mockResolvedValue(new Blob(["x"]));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
     render(<BulkTab meta={makeMeta()} nav={{ go: vi.fn() }} />);
     await user.click(screen.getByRole("button", { name: /Template \(\.xlsx/ }));
+    expect(click).toHaveBeenCalledOnce();
+    click.mockRestore();
     expect(api.bulkSheet).toHaveBeenCalledWith("template", "xlsx");
   });
 });

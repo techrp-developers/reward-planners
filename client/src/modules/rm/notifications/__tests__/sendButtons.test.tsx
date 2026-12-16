@@ -76,12 +76,13 @@ describe("helpers", () => {
 });
 
 describe("Live campaign composer", () => {
-  it("defaults to explicit company selection and removes test sending", async () => {
-    renderCompose(ready({ audienceTypes: ["test", "company"] } as Partial<ManagerMeta>));
+  it("defaults to company selection and disables test sending without configured test users", async () => {
+    renderCompose(ready({ testUsers: [], audienceTypes: ["test", "company"] } as Partial<ManagerMeta>));
     const select = await screen.findByRole("combobox", { name: /Send to/ });
     expect((select as HTMLSelectElement).value).toBe("company");
     expect(screen.queryByRole("option", { name: /test/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Send test/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Send test/ }).hasAttribute("disabled")).toBe(true);
+    expect(api.testCampaign).not.toHaveBeenCalled();
     expect(api.testDevices).not.toHaveBeenCalled();
     expect(api.sendCampaign).not.toHaveBeenCalled();
   });
@@ -97,12 +98,12 @@ describe("Send now", () => {
 
   it("stays disabled and says why when everyone in the audience turned the category off", async () => {
     const user = userEvent.setup();
-    api.previewAudience.mockResolvedValue(audience);
+    api.previewAudience.mockResolvedValue({ ...audience, optedOut: 48, noPreferenceRecord: 0 });
     renderCompose(companyMeta());
     await pickCompany(user);
     expect(await screen.findByText(/Every employee in this audience has turned marketing notifications off/)).toBeTruthy();
     expect(screen.getByRole("button", { name: /Send now/ }).hasAttribute("disabled")).toBe(true);
-    expect(screen.getByText(/2 opted out/)).toBeTruthy();
+    expect(screen.getByText(/48 opted out/)).toBeTruthy();
   });
 
   it("stays disabled when eligible employees have no device on the current app build", async () => {

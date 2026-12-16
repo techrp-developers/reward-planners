@@ -480,6 +480,38 @@ async function buildWorkbook({ rows, exportMode = false, scopeGlobal = true, cat
     sheet.getCell(`${itemLetter}${r}`).dataValidation = validation(`INDIRECT(VLOOKUP($${destinationLetter}${r},DestinationMap,2,FALSE))`, true);
   }
 
+  // Excel uses a single company and department per dropdown. Multiple values
+  // fall back to the scope-wide list and are checked on import.
+  const groups = new Map();
+  for (const o of audienceOptions) {
+    const company = itemLabel({ id: o.company_id, name: o.company_name });
+    for (const key of [company + "|", ...(o.department ? ["|" + o.department, company + "|" + o.department] : [])]) {
+      if (!groups.has(key)) groups.set(key, new Set([ALL_DESIGNATIONS]));
+      if (o.designation) groups.get(key).add(o.designation);
+    }
+  }
+  if (groups.size) {
+    let index = 2, start = 2;
+    for (const [key, roles] of groups) {
+      const name = "Roles_" + index;
+      listSheet.getCell("O" + index).value = key;
+      listSheet.getCell("P" + index).value = name;
+      let end = start;
+      for (const role of roles) listSheet.getCell("Q" + end++).value = role;
+      workbook.definedNames.add("Lists!$Q$" + start + ":$Q$" + (end - 1), name);
+      start = end;
+      index++;
+    }
+    workbook.definedNames.add("Lists!$O$2:$P$" + (index - 1), "RoleMap");
+    for (let r = 2; r <= MAX_ROWS + 1; r++) {
+      const company = "$" + letterOf("company") + r;
+      const department = "$" + letterOf("department") + r;
+      const key = `${company}&"|"&IF(${department}="${ALL_DEPARTMENTS}","",${department})`;
+      sheet.getCell(letterOf("designation") + r).dataValidation =
+        validation(`INDIRECT(IFERROR(VLOOKUP(${key},RoleMap,2,FALSE),"List_designation"))`, false);
+    }
+  }
+
   const guide = workbook.addWorksheet("How to fill");
   guide.columns = [{ header: "Column", key: "c", width: 28 }, { header: "How to fill it", key: "h", width: 110 }];
   guide.getRow(1).font = { bold: true };

@@ -134,6 +134,8 @@ test("destination map and named ranges use the right catalog for each row", asyn
   await book.xlsx.load(await Bulk.buildWorkbook({ ...context, rows: [product, service] }));
   const sheet = book.getWorksheet("Campaigns");
   assert.ok(sheet.getCell("F501").dataValidation.formulae[0].includes("$E501,DestinationMap"));
+  assert.ok(sheet.getCell("M2").dataValidation.formulae[0].includes("RoleMap"));
+  assert.ok(book.definedNames.getRanges("RoleMap").ranges.length);
   const map = book.getWorksheet("Lists").getSheetValues().slice(2);
   for (const [row, entity] of [[service, "service"], [product, "product"]]) {
     assert.equal(map.find(cells => cells[11] === row.destination)[12], "Items_" + entity);
@@ -202,7 +204,7 @@ test("preview never writes, duplicate rows are skipped and a retry reuses the sc
   const audience = require("../models/notificationAudienceModel");
   t.mock.method(controller, "bulkOptions", async () => context);
   t.mock.method(audience, "getScope", async () => ({ global: false, companyIds: [7] }));
-  t.mock.method(audience, "preview", async () => ({ total: 2 }));
+  t.mock.method(audience, "bulkPreferences", async () => [{ employees: 2, engagement_enabled: 1, quiet_hours_start: "16:00", quiet_hours_end: "18:00" }]);
   t.mock.method(require("../models/notificationCampaignModel"), "audit", async () => {});
   t.mock.method(require("../models/notificationMediaModel"), "entityStatus", async () => ({ ok: true }));
   const created = new Map();
@@ -227,6 +229,9 @@ test("preview never writes, duplicate rows are skipped and a retry reuses the sc
   const preview = await upload({});
   assert.deepEqual(calls, []);
   assert.equal(preview.data.summary.invalid, 1);
+  assert.match(preview.data.rows[0].warnings.join(), /quiet hours/);
+  assert.equal((await upload({ commit: "1", review: "stale" })).success, false);
+  assert.deepEqual(calls, []);
   for (let i = 0; i < 2; i++) assert.equal((await upload({ commit: "1", review: preview.data.review })).data.summary.scheduled, 1);
   assert.deepEqual(calls, ["createCampaign", "sendCampaign", "createCampaign"]);
 });
