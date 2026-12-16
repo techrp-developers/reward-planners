@@ -55,6 +55,7 @@ router.get('/services/:id/booking-form/versions', handle(async (req, res) => ok(
 router.post('/services/:id/booking-form/versions/:versionId/restore', handle(async (req, res) => ok(res, await booking.restoreFormVersion(P.id(req.params.id), P.id(req.params.versionId), req.body || {}, req.user.user_id))));
 // Document configuration: Draft -> Preview -> Approval -> Publish -> History -> Rollback (20261204_01/02).
 // Publishing affects future bookings only; existing orders keep their frozen requirements.
+router.get('/documents/suggestions', handle(async (req, res) => ok(res, await documents.suggestions(req.query))));
 router.get('/services/:id/documents', handle(async (req, res) => ok(res, await documents.getConfig(P.id(req.params.id)))));
 router.put('/services/:id/documents/draft', handle(async (req, res) => ok(res, await documents.saveDraft(P.id(req.params.id), req.body || {}, req.user.user_id))));
 router.post('/services/:id/documents/preview', handle(async (req, res) => ok(res, await documents.preview(P.id(req.params.id), req.body || {}))));

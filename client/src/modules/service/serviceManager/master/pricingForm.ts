@@ -1,7 +1,7 @@
 import type { PricingMode, RewardRuleCapability, ServiceDetail, Variant } from './masterApi';
 
 /**
- * The simplified variant pricing form: MRP, selling price, GST type and rate, and two
+ * The simplified variant pricing form: MRP (the price), GST type and rate, and two
  * independent reward switches. Values map onto the existing variant columns; the server's
  * pricing engine stays the only source of payable amounts.
  */
@@ -22,10 +22,10 @@ const keep = (value: string | null | undefined) => value == null || value === ''
 
 export function initialPricing(variant: Variant, service: ServiceDetail['service']): PricingValues {
   const own = variant.gst_rate;
-  const effective = own ?? service.gst_rate;
-  // A rate of 0 that the variant or service explicitly configured means no GST is charged;
-  // a missing rate is not treated as "not applicable" (it stays a validation error).
-  const gstType: GstType = effective != null && effective !== '' && Number(effective) === 0 ? 'not_applicable' : Number(variant.price_includes_gst || 0) === 1 ? 'included' : 'extra';
+  const effective = own != null && own !== '' ? own : service.gst_rate;
+  // GST starts switched off ("Add GST" unchecked) when no rate is configured, or when 0% was
+  // explicitly configured; the manager ticks "Add GST" to enter a rate.
+  const gstType: GstType = effective == null || effective === '' || Number(effective) === 0 ? 'not_applicable' : Number(variant.price_includes_gst || 0) === 1 ? 'included' : 'extra';
   return {
     price: blankZero(variant.price), approved_mrp: keep(variant.approved_mrp),
     gst_type: gstType, gst_rate: own != null && own !== '' && Number(own) !== 0 ? String(Number(own)) : '',
@@ -51,6 +51,8 @@ export interface PricingContext {
   capability: RewardRuleCapability | null; initial: PricingValues;
   /** Server-calculated regular payable for the current values, when a preview is available. */
   regularPayable?: string | null;
+  /** True when neither the variant nor the service has a GST rate stored yet. */
+  gstUnset?: boolean;
 }
 
 /** Field-level checks for the values the manager typed. The server repeats every rule on save. */
@@ -58,16 +60,11 @@ export function validatePricing(values: PricingValues, context: PricingContext):
   const errors: PricingErrors = {};
   if (context.mode === 'enquiry_only') return errors;
   const price = values.price.trim();
-  if (!price) errors.price = 'Enter the selling price.';
+  if (!price) errors.price = 'Enter the MRP.';
   else if (!MONEY.test(price)) errors.price = 'Enter an amount in rupees with up to two decimals.';
-  else if (Number(price) <= 0) errors.price = 'The selling price must be greater than ₹0.';
+  else if (Number(price) <= 0) errors.price = 'The MRP must be greater than ₹0.';
 
-  if (context.mrpSupported && values.approved_mrp.trim()) {
-    const mrp = values.approved_mrp.trim();
-    if (!MONEY.test(mrp) || Number(mrp) <= 0) errors.approved_mrp = 'Enter the MRP in rupees, or leave it blank.';
-    else if (context.regularPayable != null && Number(mrp) < Number(context.regularPayable)) errors.approved_mrp = `MRP cannot be lower than the regular payable ₹${context.regularPayable} (GST and fixed fees included).`;
-    else if (mrpChanged(values, context.initial) && !values.mrp_ack) errors.mrp_ack = 'Confirm that this MRP is approved before saving.';
-  }
+  // The MRP entered is the price itself; there is no separate selling price or comparison MRP.
 
   if (context.mode === 'fixed_price' && values.gst_type !== 'not_applicable') {
     const rate = values.gst_rate.trim();
@@ -108,11 +105,13 @@ export function pricingBody(values: PricingValues, context: PricingContext & { p
   const common = { pricing_mode: context.pricingMode || null, reason: 'Updated from Service Master', version: context.version, confirm_live_change: values.confirm_live };
   if (context.mode === 'enquiry_only') return common;
   const body: Record<string, unknown> = { ...common, price: values.price.trim() };
+  // A separate comparison MRP is no longer used: the price entered is the MRP. Clear any old one.
   if (context.mrpSupported) {
-    body.approved_mrp = values.approved_mrp.trim();
-    body.mrp_approval_confirmed = values.mrp_ack;
+    body.approved_mrp = '';
+    body.mrp_approval_confirmed = false;
   }
-  if (context.mode === 'fixed_price' && gstChanged(values, context.initial)) {
+  // "Add GST" left unchecked on a variant with no stored rate records 0% explicitly.
+  if (context.mode === 'fixed_price' && (gstChanged(values, context.initial) || (context.gstUnset && values.gst_type === 'not_applicable'))) {
     body.gst_rate = values.gst_type === 'not_applicable' ? '0' : values.gst_rate.trim();
     if (context.mrpSupported) body.price_includes_gst = values.gst_type === 'included' ? 1 : 0;
   }
@@ -129,7 +128,7 @@ export function pricingBody(values: PricingValues, context: PricingContext & { p
 
 /** Puts a server validation message under the input it is about. */
 export function fieldForMessage(message: string): PricingField {
-  if (/\bMRP\b/i.test(message)) return 'approved_mrp';
+  if (/\bMRP\b/i.test(message)) return 'price';
   if (/financial-policy|authori[sz]|reward-rule|reward configuration/i.test(message)) return 'rewards';
   if (/GST|HSN/i.test(message)) return 'gst_rate';
   if (/reward gain|earn/i.test(message)) return 'earn_value';
@@ -141,5 +140,5 @@ export function fieldForMessage(message: string): PricingField {
 }
 
 export const gstTypeLabel: Record<GstType, string> = { included: 'GST Included', extra: 'GST Extra', not_applicable: 'Not applicable' };
-export const priceLabel = (mode: PricingMode, gst: GstType) => mode === 'legacy' ? 'Selling price (₹, GST included)'
-  : gst === 'included' ? 'Selling price (₹, GST included)' : gst === 'extra' ? 'Selling price (₹, GST added at checkout)' : 'Selling price (₹, no GST)';
+export const priceLabel = (mode: PricingMode, gst: GstType) => mode === 'legacy' || gst === 'included' ? 'MRP (₹, GST included)'
+  : gst === 'extra' ? 'MRP (₹, GST added at checkout)' : 'MRP (₹)';

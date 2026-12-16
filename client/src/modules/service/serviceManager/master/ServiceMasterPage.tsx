@@ -4,7 +4,7 @@ import { FileSpreadsheet, Plus, Search } from 'lucide-react';
 import { api } from '../../../../common/api/api';
 import { inr, workspaceApi, workspaceError } from '../shared/workspaceApi';
 import { Drawer, EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from '../shared/WorkspaceUI';
-import { listMasterServices, masterCategories, modeLabel, publicationAction, type MasterRow, type Variant } from './masterApi';
+import { getMasterService, listMasterServices, masterCategories, modeLabel, publicationAction, type MasterRow, type MasterServiceRow, type Variant } from './masterApi';
 
 import { useDebouncedServiceSearch, useServiceRead } from '../shared/serviceRefresh';
 import { serviceMasterPath } from '../shared/serviceId';
@@ -47,6 +47,20 @@ export default function ServiceMasterPage() {
       setActionError(workspaceError(err));
     }
   };
+  // Publish / Unpublish straight from the list. Publishing loads the service first so its hidden
+  // variants can be included, exactly as on the editor's Preview & publication step.
+  const [statusAction, setStatusAction] = useState<{ action: Action; inactiveVariants: Variant[] } | null>(null);
+  const [statusLoading, setStatusLoading] = useState<number | null>(null);
+  const changeStatus = async (row: MasterServiceRow, next: 'publish' | 'unpublish') => {
+    setActionError(''); setNotice('');
+    const action: Action = { row: { service_id: row.id, service_name: row.name, publication_status: row.publication_status } as MasterRow, action: next };
+    if (next === 'unpublish') { setStatusAction({ action, inactiveVariants: [] }); return; }
+    setStatusLoading(row.id);
+    try {
+      const detail = await getMasterService(row.id);
+      setStatusAction({ action, inactiveVariants: detail.variants.filter(variant => !Number(variant.status)) });
+    } catch (err) { setActionError(workspaceError(err)); } finally { setStatusLoading(null); }
+  };
   const shortcut = params.get('section');
   const section = shortcut === 'variants' || shortcut === 'pricing' ? `?section=${shortcut}` : '';
   const categoryName = categories.find(item => String(item.id) === category)?.name;
@@ -65,12 +79,12 @@ export default function ServiceMasterPage() {
         <div className="sm-actions">
           <select aria-label="Category" value={category} onChange={event => reset(() => setCategory(event.target.value))}><option value="">All categories</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
           <select aria-label="Pricing type" value={mode} onChange={event => reset(() => setMode(event.target.value))}><option value="">All pricing types</option><option value="legacy">Legacy</option><option value="fixed_price">Fixed Price</option><option value="enquiry_only">Enquiry Only</option><option value="mixed">Mixed pricing modes</option></select>
-          <select aria-label="Publication" value={publication} onChange={event => reset(() => setPublication(event.target.value))}><option value="">All statuses</option><option value="draft">Draft</option><option value="published">Published</option><option value="archived">Archived</option></select>
+          <select aria-label="Publication" value={publication} onChange={event => reset(() => setPublication(event.target.value))}><option value="">All statuses</option><option value="published">Published</option><option value="draft">Unpublished</option><option value="archived">Archived</option></select>
         </div>
       </div>
       {error ? <ErrorState message={error} retry={() => void load()} /> : loading ? <LoadingState /> : <>
         <div className="sm-table-wrap"><table className="sm-table">
-          <thead><tr><th>Service</th><th>Category</th><th className="sm-num">Variants</th><th>Pricing mode</th><th className="sm-num">Selling price</th><th>Rewards configured</th><th>Common description</th><th>Status</th><th>Actions</th></tr></thead>
+          <thead><tr><th>Service</th><th>Category</th><th className="sm-num">Variants</th><th>Pricing mode</th><th className="sm-num">MRP</th><th>Rewards configured</th><th>Common description</th><th>Status</th><th>Actions</th></tr></thead>
           <tbody>{data.rows.map(row => <tr key={row.id}>
             <td>{serviceMasterPath(row.id, section) ? <Link to={serviceMasterPath(row.id, section)!}><strong>{row.name}</strong></Link> : <strong>{row.name}</strong>}{row.service_code && <small>{row.service_code}</small>}</td>
             <td>{row.category_name || 'Uncategorised'}</td><td className="sm-num">{row.variant_count}</td>
@@ -78,13 +92,20 @@ export default function ServiceMasterPage() {
             <td className="sm-num">{row.pricing_mode === 'enquiry_only' ? 'Price on Enquiry' : row.price_from == null ? 'Price pending' : `${row.variant_count > 1 ? 'From ' : ''}${inr(row.price_from)}`}</td>
             <td>{row.rewards_configured ? 'Configured' : 'None'}</td>
             <td>{row.has_description ? 'Saved' : 'Missing'}</td>
-            <td><StatusBadge status={row.publication_status} />{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
-            <td><div className="sm-actions">{serviceMasterPath(row.id, section) && <Link className="sm-text-btn" to={serviceMasterPath(row.id, section)!}>Edit</Link>}<button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button></div></td>
+            <td>{row.publication_status === 'archived' ? <StatusBadge status={row.publication_status} />
+              : <select className="sm-status-select" aria-label={`Status of ${row.name}`} value={row.publication_status} disabled={statusLoading === row.id}
+                onChange={event => void changeStatus(row, event.target.value === 'published' ? 'publish' : 'unpublish')}>
+                <option value="published">Published</option><option value="draft">Unpublished</option>
+              </select>}{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
+            <td><div className="sm-actions">{serviceMasterPath(row.id, section) && <Link className="sm-text-btn" to={serviceMasterPath(row.id, section)!}>Edit</Link>}
+              {row.publication_status !== 'published' && <button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button>}</div></td>
           </tr>)}</tbody>
         </table>{!data.rows.length && <EmptyState title="No services match" description="Add a service or adjust the filters." />}</div>
         <Pagination page={page} total={data.total} limit={25} onChange={setPage} />
       </>}
     </section>
+    {statusAction && <PublicationDialog action={statusAction.action} inactiveVariants={statusAction.inactiveVariants} onClose={() => setStatusAction(null)}
+      onDone={message => { setStatusAction(null); setNotice(message); void load(); }} />}
   </div>;
 }
 

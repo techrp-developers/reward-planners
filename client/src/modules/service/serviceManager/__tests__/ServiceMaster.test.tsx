@@ -54,7 +54,8 @@ it('saves a category-prefilled draft before enabling variants, then uses the sam
   expect(mocks.post).toHaveBeenCalledWith('/v1/service-manager/catalog/services', expect.any(FormData));
   expect((mocks.post.mock.calls[0][1] as FormData).get('workspace')).toBe('service_master');
   await user.click(screen.getByRole('button', { name: 'Add variant' }));
-  expect(await screen.findByText(/Format: two letters followed by 3–5 digits \(e\.g\. IT001\)\./)).toBeTruthy();
+  expect(await screen.findByText(/Created from the variant name/)).toBeTruthy();
+  expect((screen.getByRole('textbox', { name: /Variant code/ }) as HTMLInputElement).readOnly).toBe(true);
   await user.click(screen.getByRole('button', { name: 'Basic information' }));
   expect((screen.getByRole('textbox', { name: 'Service name' }) as HTMLInputElement).value).toBe(service.name);
   await user.click(screen.getByRole('button', { name: 'Save changes' }));

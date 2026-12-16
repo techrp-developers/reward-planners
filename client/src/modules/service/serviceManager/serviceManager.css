@@ -562,3 +562,8 @@ details.sm-panel[open] > summary { margin-bottom: var(--sm-space-4); }
 .sc-docs { margin: 0 0 var(--sm-space-2) 18px; }
 .sc-docs small, .sc-doc-summary { color: var(--sm-text-secondary); }
 @media (max-width: 768px) { .sc-scope { min-width: 0; width: 100%; } .sc-row { grid-template-columns: minmax(0, 1fr) auto; } .sc-step { display: none; } }
+
+/* Publish / Unpublish dropdown in the Service Master list */
+.sm-status-select { min-width: 130px; padding: 4px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+/* Read-only common variant description */
+.sm-common-description { margin: 0; padding: var(--sm-space-2, 8px) var(--sm-space-3, 12px); border: 1px dashed currentColor; border-radius: 8px; opacity: .8; white-space: pre-wrap; }

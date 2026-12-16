@@ -339,7 +339,21 @@ function createDocumentVersionModel(db) {
     return { source, variant_id: variantId, answers, documents: effective, excluded, condition_fields: await formFields(db, serviceId) };
   }
 
-  return { getConfig, saveDraft, submit, approve, reject, publish, discard, versions, rollback, preview, liveDocuments, ready };
+  /**
+   * Document names already used by any service (e.g. Aadhaar card, PAN card), most used first.
+   * Reusing one keeps its key, so an applicant's upload is shared across their services.
+   */
+  async function suggestions(query = {}) {
+    const search = P.text(query.search ?? '', 'Search', 100, false);
+    const [rows] = await db.query(`SELECT document_key, MAX(document_name) AS document_name, MAX(document_type) AS document_type, MAX(subject) AS subject,
+        MAX(instructions) AS instructions, COUNT(DISTINCT service_id) AS used_by
+      FROM service_documents WHERE is_active=1 AND document_key IS NOT NULL AND document_key<>'' ${search ? 'AND document_name LIKE ?' : ''}
+      GROUP BY document_key ORDER BY used_by DESC, document_name LIMIT 200`, search ? [`%${search}%`] : []);
+    return rows.map(row => ({ document_key: row.document_key, document_name: row.document_name, document_type: row.document_type || null,
+      subject: SUBJECTS.includes(row.subject) ? row.subject : 'applicant', instructions: row.instructions || null, used_by: Number(row.used_by) }));
+  }
+
+  return { getConfig, saveDraft, submit, approve, reject, publish, discard, versions, rollback, preview, liveDocuments, ready, suggestions };
 }
 
 /** Direct writes to live document rows bypass approval once the workflow exists. */

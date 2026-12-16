@@ -1,5 +1,6 @@
 const P = require('../utils/managerPolicy');
 const { createServiceMasterModel } = require('./serviceMasterModel');
+const { nextCode } = require('../utils/serviceCodes');
 
 const ENTITIES = {
   categories: { table: 'service_categories', alias: 'c', fields: ['name','description','sort_order','status','icon','service_scope'] },
@@ -90,6 +91,8 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       if (kind === 'services' && masterForm) {
         Object.assign(data, await serviceMaster.serviceFields(conn, body), { price: '0.00', status: 0, publication_status: 'draft' });
         if (!data.name || !data.category_id) throw P.invalid('Service name and category are required.');
+        // New services get a code from their name (e.g. Income Tax Return -> IT001) unless one was given.
+        if (!before && !data.service_code) data.service_code = await nextCode(conn, data.name);
       } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
       if (kind === 'variants') Object.assign(data, { service_id:P.id(body.service_id), variant_name:P.text(body.variant_name,'Variant name'), title:P.text(body.title,'Title'), short_description:P.text(body.short_description,'Description',5000,false), price:before?.price ?? P.money(body.price ?? '0') });
       if (kind !== 'categories') await parent(conn,kind,data);
@@ -136,6 +139,16 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
           if (data.variant_code && !/^[A-Z]{2}[0-9]{3,5}$/.test(data.variant_code)) throw P.invalid('Use two letters followed by 3–5 digits for the variant code.');
           keys.push('variant_code');
         }
+        // New variants get a code from their name (e.g. Proprietorship Firm -> PF001) unless one was given.
+        if (!before && !data.variant_code) {
+          data.variant_code = await nextCode(conn, data.variant_name);
+          if (!keys.includes('variant_code')) keys.push('variant_code');
+        }
+        // Most variants share one description: the first variant's. 'common' copies it onto this variant.
+        if (body.description_mode === 'common') {
+          const [[first]] = await conn.execute('SELECT id, short_description FROM service_variants WHERE service_id=? ORDER BY id LIMIT 1', [data.service_id]);
+          if (first && Number(first.id) !== Number(recordId)) data.short_description = first.short_description || '';
+        }
       }
       let savedId=recordId;
       // Editing updates the existing row only; a new row is inserted only when adding.
@@ -148,6 +161,14 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
         if (kind === 'services') {
           const [[created]] = await conn.execute('SELECT * FROM services WHERE id=?', [savedId]);
           if (created && 'publication_status' in created) await conn.execute("UPDATE services SET publication_status='draft', status=0 WHERE id=?", [savedId]);
+        }
+      }
+      // Editing the first variant's description updates every variant still using the common description.
+      if (masterForm && kind === 'variants' && before && (before.short_description || '') !== (data.short_description || '')) {
+        const [[first]] = await conn.execute('SELECT id FROM service_variants WHERE service_id=? ORDER BY id LIMIT 1', [data.service_id]);
+        if (first && Number(first.id) === Number(savedId)) {
+          await conn.execute("UPDATE service_variants SET short_description=? WHERE service_id=? AND id<>? AND (COALESCE(short_description,'')=? OR COALESCE(short_description,'')='')",
+            [data.short_description || '', data.service_id, savedId, before.short_description || '']);
         }
       }
       const [[after]]=await conn.execute(`SELECT * FROM ${e.table} WHERE id=?`,[savedId]);

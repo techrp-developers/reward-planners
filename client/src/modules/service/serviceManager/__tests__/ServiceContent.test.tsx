@@ -82,6 +82,6 @@ it('saving is disabled until the migration is applied; documents open the Docume
   render(<ServiceContentTab serviceId={5} onOpenDocuments={openDocuments} />);
   expect((await screen.findByRole('alert')).textContent).toContain('20261212_02');
   expect((card('FAQs').querySelector('footer button') as HTMLButtonElement).disabled).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Open Documents' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add or edit required documents' }));
   expect(openDocuments).toHaveBeenCalled();
 });

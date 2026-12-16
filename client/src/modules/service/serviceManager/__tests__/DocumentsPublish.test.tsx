@@ -3,10 +3,10 @@ import { cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 /** Required documents: any authorised Service Manager saves and publishes directly (no approval step). */
-const mocks = vi.hoisted(() => ({ config: vi.fn(), save: vi.fn(), action: vi.fn() }));
+const mocks = vi.hoisted(() => ({ config: vi.fn(), save: vi.fn(), action: vi.fn(), suggestions: vi.fn(async () => [] as unknown[]) }));
 vi.mock('../master/masterApi', async importOriginal => ({
   ...await importOriginal<typeof import('../master/masterApi')>(),
-  getDocumentConfig: mocks.config, saveDocumentDraft: mocks.save, documentAction: mocks.action,
+  getDocumentConfig: mocks.config, saveDocumentDraft: mocks.save, documentAction: mocks.action, getDocumentSuggestions: mocks.suggestions,
 }));
 import DocumentsTab from '../master/DocumentsTab';
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
@@ -40,9 +40,25 @@ it('saves unsaved edits first, then publishes that draft with the optional chang
   mocks.save.mockResolvedValue({ draft: { ...draft, token: '9:2:editing' }, warnings: [] });
   mocks.action.mockResolvedValue({ version_no: 1 });
   render(<DocumentsTab serviceId={24} />);
-  await user.click(await screen.findByRole('button', { name: /Start a draft/ }));
+  await user.click(await screen.findByRole('button', { name: 'Add document' }));
+  await user.type(screen.getByRole('combobox', { name: 'Document name' }), 'Aadhaar card');
   await user.type(screen.getByRole('textbox', { name: /Change note/ }), 'Added PAN');
   await user.click(screen.getByRole('button', { name: 'Publish documents' }));
-  expect(mocks.save).toHaveBeenCalledWith(24, { definition: { documents: [] }, token: undefined });
+  expect(mocks.save).toHaveBeenCalledWith(24, { definition: { documents: [expect.objectContaining({ document_name: 'Aadhaar card', document_key: 'aadhaar_card', requirement_type: 'mandatory' })] }, token: undefined });
   expect(mocks.action).toHaveBeenCalledWith(24, 'publish', { token: '9:2:editing', reason: 'Added PAN' });
+});
+
+it('suggests document names used by other services and reuses their key and settings', async () => {
+  const user = userEvent.setup();
+  mocks.suggestions.mockResolvedValueOnce([{ document_key: 'aadhaar', document_name: 'Aadhaar card', document_type: 'identity', subject: 'applicant', instructions: 'Front and back', used_by: 3 }]);
+  mocks.config.mockResolvedValue(config(null));
+  mocks.save.mockResolvedValue({ draft: { ...draft, token: '9:2:editing' }, warnings: [] });
+  mocks.action.mockResolvedValue({ version_no: 1 });
+  const { container } = render(<DocumentsTab serviceId={24} />);
+  await user.click(await screen.findByRole('button', { name: 'Add document' }));
+  await vi.waitFor(() => expect(container.querySelector('datalist option[value="Aadhaar card"]')).toBeTruthy());
+  expect(screen.queryByText(/Stable key/)).toBeNull();
+  await user.type(screen.getByRole('combobox', { name: 'Document name' }), 'Aadhaar card');
+  await user.click(screen.getByRole('button', { name: 'Publish documents' }));
+  expect(mocks.save).toHaveBeenCalledWith(24, { definition: { documents: [expect.objectContaining({ document_key: 'aadhaar', document_type: 'identity', instructions: 'Front and back' })] }, token: undefined });
 });

@@ -20,6 +20,14 @@ export function keyFromLabel(label: string) {
   return key.length >= 2 ? key : '';
 }
 
+/** A key made from the label that is not in `taken`: aadhaar_card, aadhaar_card_2, … */
+export function uniqueKey(label: string, taken: Set<string>, fallback = 'field') {
+  const base = keyFromLabel(label) || fallback;
+  let key = base;
+  for (let n = 2; taken.has(key); n++) key = `${base}_${n}`;
+  return key;
+}
+
 export type FieldErrors = { label?: string; key?: string; options?: string; input_type?: string };
 
 const scopeOf = (field: BookingField) => field.variant_ids?.length ? [...field.variant_ids].sort((a, b) => a - b).join(',') : 'all';
@@ -56,7 +64,7 @@ export function validateEnquiryFields(fields: EnquiryFieldDraft[]): FieldErrors[
     if (!field.label.trim()) errors.label = 'Enter the question customers will see.';
     const name = field.field_name.trim().toLowerCase();
     if (!/^[a-z][a-z0-9_]*$/i.test(field.field_name.trim())) errors.key = 'Use letters, numbers or underscores, starting with a letter.';
-    else if (names.has(name)) errors.key = 'Another field already uses this key. Change the label or the key.';
+    else if (names.has(name)) errors.key = 'Another question is worded the same. Change the wording.';
     names.add(name);
     // Stored choices that cannot be shown as text are kept as they are (sent back unchanged).
     if (field.field_type === 'select' && !(field.originalOptions && field.optionsText === '')) {

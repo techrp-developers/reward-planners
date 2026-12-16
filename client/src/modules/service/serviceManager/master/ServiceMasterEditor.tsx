@@ -12,8 +12,8 @@ import BookingFormTab from './BookingFormTab';
 import DocumentsTab from './DocumentsTab';
 import ServiceContentTab from './ServiceContentTab';
 import VariantPricingForm from './VariantPricingForm';
-import { PRICING_MODES, pricingModeHelp, getMasterService, getRewardRuleCapability, getServiceContent, masterApi, masterCategories, modeLabel, previewPricing, type EnquiryField, type MasterRow, type PricingMode, type PreviewResult, type RewardRuleCapability, type ServiceContent, type ServiceDetail, type Variant } from './masterApi';
-import { fieldIndexOf, hasErrors, keyFromLabel, validateEnquiryFields, type EnquiryFieldDraft } from './formFieldRules';
+import { PRICING_MODES, choosablePricingModes, pricingModeHelp, getMasterService, getRewardRuleCapability, getServiceContent, masterApi, masterCategories, modeLabel, previewPricing, type EnquiryField, type MasterRow, type PricingMode, type PreviewResult, type RewardRuleCapability, type ServiceContent, type ServiceDetail, type Variant } from './masterApi';
+import { fieldIndexOf, hasErrors, uniqueKey, validateEnquiryFields, type EnquiryFieldDraft } from './formFieldRules';
 
 const sections = ['basic', 'variants', 'pricing', 'information', 'documents', 'booking', 'preview'] as const;
 type Section = typeof sections[number];
@@ -189,25 +189,19 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
   return <section className="sm-panel"><form className="sm-form" onChange={() => onDirty(true)} onSubmit={event => void submit(event)}>
     <fieldset><legend>General information</legend>
       <label>Service name<input name="name" required maxLength={255} defaultValue={service?.name} /></label>
-      <label>Service code<input name="service_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={service?.service_code || ''} /></label>
+      <label>Service code<input value={service?.service_code || ''} placeholder="Generated automatically on save" readOnly aria-readonly="true" />
+        <small>Created from the service name, e.g. Income Tax Return → IT001.</small></label>
       <label>Category<select name="category_id" required key={categories.length} defaultValue={service?.category_id || categoryId || ''}><option value="">Select category</option>{categories.filter(c => c.service_scope === 'in_house').map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
       <label>Sub-category<input name="sub_category" maxLength={150} defaultValue={service?.sub_category || ''} /></label>
       {service?.service_image && <img className="sm-image-preview" src={assetUrl(service.service_image)} alt="Current service image" />}
       <label>Service image<input name="image" type="file" accept="image/png,image/jpeg,image/webp" /></label>
     </fieldset>
     <fieldset><legend>Service settings</legend>
-      <label>Default pricing mode<select name="pricing_mode" value={defaultMode} onChange={event => setDefaultMode(event.target.value as PricingMode)}>{PRICING_MODES.map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select>
+      <label>Default pricing mode<select name="pricing_mode" value={defaultMode} onChange={event => setDefaultMode(event.target.value as PricingMode)}>{choosablePricingModes(service?.pricing_mode).map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select>
         <small>{pricingModeHelp(defaultMode)} Variants use this unless they set their own mode.</small></label>
       <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
       <label>Featured<select name="is_featured" defaultValue={service?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label>
     </fieldset>
-    <details className="sm-collapsible"><summary>Provider &amp; delivery <small>Optional</small></summary><fieldset><legend>Provider &amp; delivery</legend>
-      <label>Provider type<input name="provider_type" maxLength={150} defaultValue={service?.provider_type || ''} /></label>
-      <label>Provider name<input name="provider_name" maxLength={150} defaultValue={service?.provider_name || ''} /></label>
-      <label>Customer segment<select name="customer_segment" defaultValue={service?.customer_segment || ''}><option value="">Not set</option><option value="individual">Individual</option><option value="business">Business</option><option value="both">Both</option></select></label>
-      <label>Fee basis<input name="fee_basis" maxLength={100} defaultValue={service?.fee_basis || ''} /></label>
-      <label>Completion time shown to customers<input name="tat_text" maxLength={255} defaultValue={service?.tat_text || ''} /></label>
-    </fieldset></details>
     {service?.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />I confirm any pricing-mode change applies to customers immediately.</label>}
     <input type="hidden" name="reason" value={service ? 'Updated from Service Master' : 'Created draft from Service Master'} />
     {error && <ErrorState message={error} />}
@@ -259,11 +253,12 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
         <td><div className="sm-actions">
           <button className="sm-btn" onClick={() => setEditor(variant)}>Edit</button>
           <button className="sm-btn" onClick={() => openSection('pricing', variant.id)}>Pricing</button>
-          <button className="sm-text-btn" aria-label={`Delete variant ${variant.title}`} disabled={deletingId !== null} onClick={() => void deleteVariant(variant)}>{deletingId === variant.id ? 'Deleting…' : 'Delete'}</button>
+          {!(data.service.publication_status === 'published' && Number(variant.status) === 1) &&
+            <button className="sm-text-btn" aria-label={`Delete variant ${variant.title}`} disabled={deletingId !== null} onClick={() => void deleteVariant(variant)}>{deletingId === variant.id ? 'Deleting…' : 'Delete'}</button>}
         </div></td>
       </tr>)}</tbody>
     </table></div> : <EmptyState title="No variants yet" description="Add a variant to set its price and customize its service page." />}
-    {editor && <VariantForm service={data.service} variant={editor === 'new' ? undefined : editor}
+    {editor && <VariantForm service={data.service} variant={editor === 'new' ? undefined : editor} firstVariant={data.variants[0]}
       onClose={() => setEditor(null)} onSaved={id => {
         setEditor(null);
         if (editor === 'new') openSection('pricing', id);
@@ -273,8 +268,13 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
   </section>;
 }
 
-function VariantForm({ service, variant, onClose, onSaved, onOpenContent }: { service: ServiceDetail['service']; variant?: Variant; onClose: () => void; onSaved: (id: number) => void; onOpenContent: (id: number) => void }) {
+function VariantForm({ service, variant, firstVariant, onClose, onSaved, onOpenContent }: { service: ServiceDetail['service']; variant?: Variant; firstVariant?: Variant; onClose: () => void; onSaved: (id: number) => void; onOpenContent: (id: number) => void }) {
   const [dirty, setDirty] = useState(false), [saving, setSaving] = useState(false), [error, setError] = useState('');
+  // The first variant's description is the common one. Other variants use it unless they have their own text.
+  const isFirst = !firstVariant || firstVariant.id === variant?.id;
+  const commonDescription = firstVariant?.short_description || '';
+  const ownDescription = variant?.short_description || '';
+  const [descriptionMode, setDescriptionMode] = useState<'common' | 'custom'>(() => isFirst || !variant || !ownDescription || ownDescription === commonDescription ? 'common' : 'custom');
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault(); setSaving(true); setError('');
     const body = new FormData(event.currentTarget);
@@ -298,14 +298,25 @@ function VariantForm({ service, variant, onClose, onSaved, onOpenContent }: { se
     <form className="sm-form" onChange={() => setDirty(true)} onSubmit={event => void submit(event)}>
       <label>Variant name<input name="variant_name" required maxLength={255} defaultValue={variant?.variant_name} /></label>
       <label>Customer-facing title <small>Optional. Uses the variant name when blank.</small><input name="title" maxLength={255} defaultValue={variant?.title !== variant?.variant_name ? variant?.title : ''} /></label>
-      <label>Variant code<input name="variant_code" maxLength={20} pattern="[A-Za-z]{2}[0-9]{3,5}" defaultValue={variant?.variant_code || ''} /><small>Format: two letters followed by 3–5 digits (e.g. IT001).</small></label>
-      <label>Short description<textarea name="short_description" rows={3} maxLength={5000} defaultValue={variant?.short_description || ''} /></label>
+      <label>Variant code<input value={variant?.variant_code || ''} placeholder="Generated automatically on save" readOnly aria-readonly="true" /><small>Created from the variant name, e.g. Proprietorship Firm → PF001.</small></label>
+      {isFirst
+        ? <label>Common description <small>Shared by every variant that uses the common description.</small><textarea name="short_description" rows={3} maxLength={5000} defaultValue={ownDescription} /></label>
+        : <div className="sm-field">
+          <span className="sm-field-label" id="variant-description-label">Description</span>
+          <div className="sm-segmented" role="radiogroup" aria-labelledby="variant-description-label">
+            <label><input type="radio" name="description_mode" value="common" checked={descriptionMode === 'common'} onChange={() => setDescriptionMode('common')} />Use common description</label>
+            <label><input type="radio" name="description_mode" value="custom" checked={descriptionMode === 'custom'} onChange={() => setDescriptionMode('custom')} />Custom description</label>
+          </div>
+          {descriptionMode === 'common'
+            ? <><p className="sm-common-description">{commonDescription || 'No common description yet. Add it on the first variant.'}</p><input type="hidden" name="short_description" value={commonDescription} /></>
+            : <textarea aria-label="Custom description" name="short_description" rows={3} maxLength={5000} defaultValue={ownDescription === commonDescription ? '' : ownDescription} />}
+        </div>}
       {variant?.image_url && <img className="sm-image-preview" src={assetUrl(variant.image_url)} alt="Current variant image" />}
       <label>Variant image<input type="file" name="image" accept="image/png,image/jpeg,image/webp" /></label>
       {service.service_image && <label className="sm-checkbox"><input type="checkbox" name="use_service_image" value="1" />Use service image when no file is selected</label>}
       {variant && Boolean(variant.status) && <label>Availability<select name="status" defaultValue={variant.status}><option value="1">{service.publication_status === 'published' ? 'Active' : 'Include when service is published'}</option><option value="0">Hidden</option></select></label>}
-      <p className="sm-help">Pricing mode: {variant?.pricing_mode ? PRICING_MODES.find(mode => mode.value === variant.pricing_mode)?.label : `uses the service default (${PRICING_MODES.find(mode => mode.value === service.pricing_mode)?.label})`}. {variant ? 'Change it under Pricing or Enquiry configuration.' : 'After saving you can keep it or choose Fixed Price, Enquiry Only or Legacy Pricing for this variant.'}</p>
-      {!variant && <p className="sm-help">The variant inherits the common service content, so there is no description or FAQ to enter here. Customise sections later only where this variant differs.</p>}
+      <p className="sm-help">Pricing mode: {variant?.pricing_mode ? PRICING_MODES.find(mode => mode.value === variant.pricing_mode)?.label : `uses the service default (${PRICING_MODES.find(mode => mode.value === service.pricing_mode)?.label})`}. {variant ? 'Change it under Pricing or Enquiry configuration.' : 'After saving you can keep it or choose Fixed Price or Enquiry Only for this variant.'}</p>
+      {!variant && <p className="sm-help">The variant also inherits the common service page content (sections and FAQ). Customise those later only where this variant differs.</p>}
       {error && <ErrorState title="Variant could not be saved" message={error} />}
       <footer>
         {variant && <button type="button" className="sm-btn" onClick={() => { if (!dirty || window.confirm('Discard unsaved changes?')) onOpenContent(variant.id); }}>Edit variant content</button>}
@@ -330,8 +341,8 @@ function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceD
     setFields(current => current.map(field => {
       if (field.key !== key) return field;
       if (patch.label === undefined) return { ...field, ...patch };
-      const field_name = !field.id && (!field.field_name || field.field_name.startsWith('question_') || field.field_name === keyFromLabel(field.label))
-        ? keyFromLabel(patch.label) : field.field_name;
+      // The key is made from the question for new fields; saved fields keep theirs (answers are stored under it).
+      const field_name = field.id ? field.field_name : uniqueKey(patch.label, new Set(current.filter(item => item.key !== key).map(item => item.field_name)), 'question');
       return { ...field, ...patch, field_name };
     }));
     setError(''); setServerFieldErrors([]); onDirty(true);
@@ -364,37 +375,25 @@ function EnquiryForm({ data, onSaved, onDirty, onOpenContent }: { data: ServiceD
     } finally { setSaving(false); }
   };
   return <section className="sm-panel"><form className="sm-form" noValidate onSubmit={event => void submit(event)}>
-    <h2>Enquiry form</h2><p className="sm-help">These additional fields apply to the whole service. Customer name, mobile, email and city are collected automatically.</p>
+    <h2>Enquiry form</h2><p className="sm-help">Add the questions customers answer when they tap Enquire Now. Customer name, mobile, email and city are collected automatically.</p>
     <button type="button" className="sm-text-btn" onClick={onOpenContent}>Edit customer instructions in Service page content</button>
     {fields.map((field, index) => {
       const errors = submitted ? validationErrors[index] : {};
       const serverErrors = serverFieldErrors.filter(item => item.index === index).map(item => item.message);
       const id = (name: string) => `ef-${field.key}-${name}`;
-      const labelError = errors.label || serverErrors.find(message => /label|question/i.test(message));
-      const keyError = errors.key || serverErrors.find(message => /key|field name/i.test(message));
+      const labelError = errors.label || errors.key || serverErrors.find(message => /label|question|key|field name/i.test(message));
       const optionsError = errors.options || serverErrors.find(message => /option|choice/i.test(message));
-      return <fieldset key={field.key}><legend>Field {index + 1}</legend>
+      return <fieldset key={field.key}><legend>Question {index + 1}</legend>
         <FormField label="Question" id={id('label')} error={labelError} required>
           <input id={id('label')} value={field.label} maxLength={255} onChange={event => edit(field.key, { label: event.target.value })} {...errorProps(id('label'), labelError)} />
         </FormField>
-        <details open={Boolean(keyError)}><summary>Field key <small>Created from the question; change only if needed.</small></summary>
-          <FormField label="Field key" id={id('key')} error={keyError} required>
-            <input id={id('key')} value={field.field_name} maxLength={255} pattern="[A-Za-z][A-Za-z0-9_]*" onChange={event => edit(field.key, { field_name: event.target.value })} {...errorProps(id('key'), keyError)} />
-          </FormField>
-        </details>
         <FormField label="Answer type" id={id('type')} required>
           <select id={id('type')} value={field.field_type} onChange={event => edit(field.key, { field_type: event.target.value })}><option value="text">Short text</option><option value="number">Number</option><option value="textarea">Long text</option><option value="select">Dropdown</option></select>
         </FormField>
         {field.field_type === 'select' && <FormField label="Dropdown choices, one per line" id={id('options')} error={optionsError} required>
           <textarea id={id('options')} rows={3} value={field.optionsText} onChange={event => edit(field.key, { optionsText: event.target.value })} {...errorProps(id('options'), optionsError)} />
         </FormField>}
-        <div className="sm-field">
-          <span className="sm-field-label" id={id('required-label')}>Answer is</span>
-          <div className="sm-segmented" role="radiogroup" aria-labelledby={id('required-label')}>
-            <label><input type="radio" name={id('required')} checked={Boolean(field.is_required)} onChange={() => edit(field.key, { is_required: 1 })} />Mandatory</label>
-            <label><input type="radio" name={id('required')} checked={!field.is_required} onChange={() => edit(field.key, { is_required: 0 })} />Optional</label>
-          </div>
-        </div>
+        <label className="sm-checkbox"><input type="checkbox" checked={Boolean(field.is_required)} onChange={event => edit(field.key, { is_required: event.target.checked ? 1 : 0 })} />Answer is required</label>
         {serverErrors.filter(message => !/label|question|key|field name|option|choice/i.test(message)).map(message => <FieldError key={message} id={id('server-error')} message={message} />)}
         <button type="button" className="sm-btn" onClick={() => { setFields(current => current.filter(item => item.key !== field.key)); setError(''); setServerFieldErrors([]); onDirty(true); }}>Remove field</button>
       </fieldset>;
@@ -418,7 +417,7 @@ function CustomerPreview({ service, variant }: { service: ServiceDetail['service
       {image && <img className="sm-image-preview" src={image} alt="" />}
       {enquiry ? <p>Price on Enquiry</p> : bookable && pricing?.customer_display && <dl>
         {pricing.customer_display.mrp_source === 'approved_mrp' && <><dt>Approved MRP</dt><dd>{inr(pricing.customer_display.mrp)}</dd></>}
-        <dt>Selling price</dt><dd>{inr(pricing.customer_display.service_price)}</dd>
+        <dt>MRP</dt><dd>{inr(pricing.customer_display.service_price)}</dd>
         {pricing.customer_display.rp_available && <><dt>RP Price</dt><dd>{inr(pricing.customer_display.rp_price)} with {pricing.customer_display.rp_redeem_coins} coins</dd></>}
         {pricing.customer_display.earn_available && <><dt>Earn</dt><dd>{pricing.customer_display.earn_coins} coins</dd></>}
       </dl>}

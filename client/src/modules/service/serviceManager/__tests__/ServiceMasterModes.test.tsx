@@ -34,7 +34,7 @@ const fixed = { ...base, id: 1, title: 'Consultation call', pricing_mode: 'fixed
 const enquiry = { ...base, id: 2, title: 'Assisted filing', pricing_mode: 'enquiry_only', price: '500.00', version: 'b1', pricing: { pricing_mode: 'enquiry_only' } };
 const detail = { service, variants: [fixed, enquiry], enquiry_fields: [], enquiry_version: 'e1', order_count: 0 };
 const open = (search: string) => render(<MemoryRouter initialEntries={[`/service/master/30?${search}`]}><Routes><Route path="/service/master/:serviceId" element={<ServiceMasterEditor />} /></Routes></MemoryRouter>);
-const price = () => screen.queryByRole('spinbutton', { name: /Selling price/ }) as HTMLInputElement | null;
+const price = () => screen.queryByRole('spinbutton', { name: /^MRP/ }) as HTMLInputElement | null;
 
 it('mixed-mode service: asks for the variant first, then shows only that variant’s pricing or enquiry settings', async () => {
   const user = userEvent.setup();
@@ -63,7 +63,7 @@ it('switching a fixed-price variant to Enquiry Only hides pricing at once, keeps
   mocks.detail.mockResolvedValue({ ...detail, variants: [fixed] });
   mocks.patch.mockResolvedValue({ data: { data: { ...fixed, service_id: 30 } } });
   open('section=pricing&variant_id=1');
-  await user.clear(await screen.findByRole('spinbutton', { name: /Selling price/ }));
+  await user.clear(await screen.findByRole('spinbutton', { name: /^MRP/ }));
   await user.type(price()!, '1200');
   const mode = screen.getByRole('combobox', { name: /Pricing mode/ });
 
@@ -88,22 +88,35 @@ it('switching a fixed-price variant to Enquiry Only hides pricing at once, keeps
   expect(await screen.findByText(/is now set to Enquiry Only/)).toBeTruthy();
 });
 
-it('a variant following the service default can override it, and returns to the default with an empty mode', async () => {
+it('the pricing mode offers only Fixed Price and Enquiry Only; a variant following the service default shows that mode', async () => {
   const user = userEvent.setup();
   const inheriting = { ...fixed, pricing_mode: null };
   mocks.detail.mockResolvedValue({ ...detail, service: { ...service, pricing_mode: 'enquiry_only', show_enquiry: 1 }, variants: [{ ...inheriting, pricing: { pricing_mode: 'enquiry_only' } }] });
   mocks.patch.mockResolvedValue({ data: { data: { service_id: 30 } } });
   open('section=pricing&variant_id=1');
   const mode = await screen.findByRole('combobox', { name: /Pricing mode/ }) as HTMLSelectElement;
-  expect(mode.value).toBe('');
-  expect(within(mode).getByRole('option', { name: 'Use service default (Enquiry Only)' })).toBeTruthy();
+  expect(mode.value).toBe('enquiry_only');
+  expect(within(mode).getAllByRole('option').map(option => option.textContent)).toEqual(['Fixed Price', 'Enquiry Only']);
   expect(price()).toBeNull();
   await user.selectOptions(mode, 'fixed_price');
   expect(price()?.value).toBe('999');
-  await user.selectOptions(mode, '');
+  await user.selectOptions(mode, 'enquiry_only');
   expect(price()).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Save enquiry configuration' }));
-  expect(mocks.patch.mock.calls[0][1]).toMatchObject({ pricing_mode: null });
+  expect(mocks.patch.mock.calls[0][1]).toMatchObject({ pricing_mode: 'enquiry_only' });
+});
+
+it('GST fields appear only after ticking Add GST; leaving it unticked on a variant with no rate saves 0%', async () => {
+  const user = userEvent.setup();
+  mocks.detail.mockResolvedValue({ ...detail, service: { ...service, gst_rate: null }, variants: [{ ...fixed, approved_mrp: '' }] });
+  open('section=pricing&variant_id=1');
+  const addGst = await screen.findByRole('checkbox', { name: 'Add GST' }) as HTMLInputElement;
+  expect(addGst.checked).toBe(false);
+  expect(screen.queryByRole('spinbutton', { name: /^GST rate/ })).toBeNull();
+  await vi.waitFor(() => expect(mocks.preview).toHaveBeenCalledWith(expect.objectContaining({ gst_rate: '0' }), expect.any(AbortSignal)));
+  await user.click(addGst);
+  expect(screen.getByRole('spinbutton', { name: /^GST rate/ })).toBeTruthy();
+  expect(screen.getByRole('radio', { name: 'GST Included' })).toBeTruthy();
 });
 
 it('customer form: enquiry-only variants get only the enquiry form; bookable variants get only the booking form', async () => {
@@ -138,27 +151,26 @@ it('shows field-level pricing errors and only the single server-calculated previ
   mocks.detail.mockResolvedValue({ ...detail, variants: [fixed] });
   open('section=pricing&variant_id=1');
 
-  const sellingPrice = await screen.findByRole('spinbutton', { name: /Selling price/ });
-  expect(screen.getByRole('group', { name: 'Service Pricing' })).toBeTruthy();
-  expect(screen.getByRole('group', { name: 'GST Configuration' })).toBeTruthy();
-  expect(screen.getByRole('group', { name: 'Reward Rules' })).toBeTruthy();
+  const mrp = await screen.findByRole('spinbutton', { name: /^MRP/ }) as HTMLInputElement;
+  expect(mrp.value).toBe('999');
+  expect(screen.queryByText(/Selling price/)).toBeNull();
+  // Order: MRP, then rewards (redeem), then GST.
+  const groups = screen.getAllByRole('group').map(group => group.querySelector('legend')?.textContent);
+  expect(groups.filter(name => ['Service Pricing', 'Reward Rules', 'GST Configuration'].includes(name || ''))).toEqual(['Service Pricing', 'Reward Rules', 'GST Configuration']);
   expect(screen.getByRole('complementary', { name: 'Pricing preview' })).toBeTruthy();
   expect(await screen.findByText('Regular payable')).toBeTruthy();
-  expect(screen.queryByText('Customer See Now')).toBeNull();
 
-  await user.clear(screen.getByRole('spinbutton', { name: /MRP \(₹\)/ }));
-  await user.type(screen.getByRole('spinbutton', { name: /MRP \(₹\)/ }), '100');
-  await user.clear(sellingPrice);
-  await user.type(sellingPrice, '300');
+  await user.clear(mrp);
+  await user.type(mrp, '300');
   await user.click(screen.getByRole('radio', { name: 'GST Included' }));
   await vi.waitFor(() => expect(mocks.preview).toHaveBeenCalledWith(
-    expect.objectContaining({ price: '300', approved_mrp: '100', price_includes_gst: 1 }),
+    expect.objectContaining({ price: '300', approved_mrp: '', price_includes_gst: 1 }),
     expect.any(AbortSignal),
   ));
-  expect(await screen.findByText(/MRP cannot be lower than the regular payable ₹300.00/)).toBeTruthy();
-  expect(screen.queryByText(/MRP cannot be lower than the regular payable ₹1,178.82/)).toBeNull();
 
+  await user.clear(mrp);
   await user.click(screen.getByRole('button', { name: 'Save changes' }));
+  expect(await screen.findByText('Enter the MRP.')).toBeTruthy();
   expect(mocks.patch).not.toHaveBeenCalled();
   expect(screen.getByText('Pricing Preview')).toBeTruthy();
 });

@@ -4,9 +4,9 @@ import { Link } from 'react-router-dom';
 import { api } from '../../../../common/api/api';
 import { inr, workspaceError } from '../shared/workspaceApi';
 import { ErrorState, FieldError, FormField } from '../shared/WorkspaceUI';
-import { PRICING_MODES, feeLabel, masterApi, pricingModeHelp, previewPricing, type PreviewResult, type PricingMode, type RewardRuleCapability, type ServiceDetail, type Variant } from './masterApi';
+import { choosablePricingModes, feeLabel, masterApi, pricingModeHelp, previewPricing, type PreviewResult, type PricingMode, type RewardRuleCapability, type ServiceDetail, type Variant } from './masterApi';
 import {
-  blocksPreview, fieldForMessage, gstTypeLabel, initialPricing, mrpChanged, priceLabel, pricingBody, rewardsChanged, validatePricing,
+  blocksPreview, fieldForMessage, gstTypeLabel, initialPricing, priceLabel, pricingBody, rewardsChanged, validatePricing,
   type GstType, type PricingErrors, type PricingField, type PricingValues, type RewardType,
 } from './pricingForm';
 
@@ -36,7 +36,9 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
   const live = service.publication_status === 'published' && Number(service.status) === 1 && Number(variant.status) === 1;
   const mrpSupported = 'approved_mrp' in variant; // migration 20261205_01 applied
   const canConfigure = Boolean(rewardCapability?.can_configure);
-  const context = { mode, serviceGstRate: service.gst_rate, live, mrpSupported, capability: rewardCapability, initial };
+  const effectiveGst = variant.gst_rate != null && variant.gst_rate !== '' ? variant.gst_rate : service.gst_rate;
+  const gstUnset = effectiveGst == null || effectiveGst === '';
+  const context = { mode, serviceGstRate: service.gst_rate, live, mrpSupported, capability: rewardCapability, initial, gstUnset };
   const inputErrors = validatePricing(values, context);
 
   const set = <K extends keyof PricingValues>(field: K, value: PricingValues[K]) => {
@@ -95,9 +97,8 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
     <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div></div>
     {variant.staged.length > 0 && <div className="sm-notice">An imported pricing change is staged for this variant and applies when the service is published.</div>}
     <div className="sm-field sm-mode-field"><label htmlFor={id('mode')}>Pricing mode</label>
-    <select id={id('mode')} value={pricingMode} onChange={event => { const next = event.target.value as PricingMode | ''; setPricingMode(next); onModeChange(next || service.pricing_mode); setServerErrors({}); onDirty(true); }}>
-      <option value="">Use service default ({PRICING_MODES.find(item => item.value === service.pricing_mode)?.label})</option>
-      {PRICING_MODES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+    <select id={id('mode')} value={mode} onChange={event => { const next = event.target.value as PricingMode; setPricingMode(next); onModeChange(next); setServerErrors({}); onDirty(true); }}>
+      {choosablePricingModes(mode).map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
     </select>
     <small className="sm-help">{pricingModeHelp(mode)}</small></div>
 
@@ -107,32 +108,10 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
       <button type="button" className="sm-btn" onClick={onOpenEnquiry}>Open enquiry form</button>
     </div> : <div className="sm-pricing-layout"><div className="sm-pricing-config">
       <Section title="Service Pricing">
-        {mrpSupported && <FormField label="MRP (₹)" hint="Optional. The approved comparison price, including GST and fixed fees." id={id('approved_mrp')} error={errorFor('approved_mrp')}>
-          <input id={id('approved_mrp')} type="number" min="0" step="0.01" inputMode="decimal" value={values.approved_mrp} onChange={event => set('approved_mrp', event.target.value)} {...invalid('approved_mrp')} />
-        </FormField>}
         <FormField label={priceLabel(mode, values.gst_type)} id={id('price')} error={errorFor('price')} required>
           <input id={id('price')} type="number" min="0" step="0.01" inputMode="decimal" value={values.price} onChange={event => set('price', event.target.value)} {...invalid('price')} />
         </FormField>
-        {mrpSupported && mrpChanged(values, initial) && values.approved_mrp.trim() !== '' && <div className="sm-span">
-          <label className="sm-checkbox"><input type="checkbox" checked={values.mrp_ack} onChange={event => set('mrp_ack', event.target.checked)} {...invalid('mrp_ack')} />This MRP is the approved regular comparison price.</label>
-          <FieldError id={id('mrp_ack-error')} message={errorFor('mrp_ack')} />
-        </div>}
         {hasFees && <p className="sm-help sm-span">Additional fees on this variant: Government fee {feeLabel(variant.govt_fee_type, variant.govt_fee && inr(variant.govt_fee))} · Follow-up fee {feeLabel(variant.follow_up_fee_type, variant.follow_up_fee && inr(variant.follow_up_fee))}. They stay included in the payable. Change them through <Link to="/service/master-import">Pricing import</Link>.</p>}
-      </Section>
-
-      <Section title="GST Configuration">
-        {mode === 'legacy' ? <p className="sm-help sm-span">Legacy pricing: the selling price already includes GST and no GST breakdown is stored. Choose Fixed Price as the pricing mode to set GST here.</p> : <>
-          <div className="sm-span">
-            <span className="sm-field-label" id={id('gst_type-label')}>GST type</span>
-            <div className="sm-segmented" role="radiogroup" aria-labelledby={id('gst_type-label')}>
-              {(['included', 'extra', 'not_applicable'] as GstType[]).map(type => <label key={type}><input type="radio" name={id('gst_type')} value={type} checked={values.gst_type === type} onChange={() => set('gst_type', type)} />{gstTypeLabel[type]}</label>)}
-            </div>
-          </div>
-          {values.gst_type !== 'not_applicable' ? <FormField label="GST rate (%)" id={id('gst_rate')} error={errorFor('gst_rate')} required={!(Number(service.gst_rate) > 0)}
-            hint={Number(service.gst_rate) > 0 ? `Blank uses the service default ${Number(service.gst_rate)}%.` : undefined}>
-            <input id={id('gst_rate')} type="number" min="0" max="100" step="0.01" inputMode="decimal" placeholder={Number(service.gst_rate) > 0 ? String(Number(service.gst_rate)) : ''} value={values.gst_rate} onChange={event => set('gst_rate', event.target.value)} {...invalid('gst_rate')} />
-          </FormField> : <p className="sm-help sm-span">No GST is charged on this variant (0%). Use this only where finance has confirmed GST does not apply.<FieldError id={id('gst_rate-error')} message={errorFor('gst_rate')} /></p>}
-        </>}
       </Section>
 
       <Section title="Reward Rules">
@@ -149,6 +128,22 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
           <FieldError id={id('reward_ack-error')} message={errorFor('reward_ack')} />
         </div>}
         {rewardsOn && rewardCapability && !rewardCapability.operational_rewards_enabled && <p className="sm-help sm-span">Rewards configured. Customer redemption and earning are currently unavailable.</p>}
+      </Section>
+      <Section title="GST Configuration">
+        {mode === 'legacy' ? <p className="sm-help sm-span">Legacy pricing: the MRP already includes GST and no GST breakdown is stored. Choose Fixed Price as the pricing mode to set GST here.</p> : <>
+          <label className="sm-checkbox sm-span"><input type="checkbox" checked={values.gst_type !== 'not_applicable'}
+            onChange={event => set('gst_type', event.target.checked ? (initial.gst_type !== 'not_applicable' ? initial.gst_type : 'included') : 'not_applicable')} />Add GST</label>
+          {values.gst_type !== 'not_applicable' && <div className="sm-span">
+            <span className="sm-field-label" id={id('gst_type-label')}>GST type</span>
+            <div className="sm-segmented" role="radiogroup" aria-labelledby={id('gst_type-label')}>
+              {(['included', 'extra'] as GstType[]).map(type => <label key={type}><input type="radio" name={id('gst_type')} value={type} checked={values.gst_type === type} onChange={() => set('gst_type', type)} />{gstTypeLabel[type]}</label>)}
+            </div>
+          </div>}
+          {values.gst_type !== 'not_applicable' ? <FormField label="GST rate (%)" id={id('gst_rate')} error={errorFor('gst_rate')} required={!(Number(service.gst_rate) > 0)}
+            hint={Number(service.gst_rate) > 0 ? `Blank uses the service default ${Number(service.gst_rate)}%.` : undefined}>
+            <input id={id('gst_rate')} type="number" min="0" max="100" step="0.01" inputMode="decimal" placeholder={Number(service.gst_rate) > 0 ? String(Number(service.gst_rate)) : ''} value={values.gst_rate} onChange={event => set('gst_rate', event.target.value)} {...invalid('gst_rate')} />
+          </FormField> : <p className="sm-help sm-span">No GST is charged on this variant (0%). Use this only where finance has confirmed GST does not apply.<FieldError id={id('gst_rate-error')} message={errorFor('gst_rate')} /></p>}
+        </>}
       </Section>
     </div>
 
@@ -203,22 +198,21 @@ function PricingPreview({ preview, values, mode, busy, error, blocked }: { previ
   const steps = preview?.steps, regular = preview?.without_redemption;
   const rows: [string, string, string?][] = [];
   if (steps && regular) {
-    if (steps.mrp_source === 'approved_mrp' && steps.mrp_shown) rows.push(['MRP', inr(steps.mrp_shown)]);
-    rows.push(['Selling price', inr(regular.professional_fee)]);
+    rows.push(['MRP', inr(regular.professional_fee)]);
     rows.push(['GST', mode === 'legacy' ? 'Included' : values.gst_type === 'not_applicable' || !regular.gst_rate || Number(regular.gst_rate) === 0 ? 'Not applicable'
       : `${inr(regular.gst_amount)} (${Number(regular.gst_rate)}% ${steps.gst_inclusive ? 'included' : 'added'})`]);
     if (regular.govt_fee_type === 'fixed' && Number(regular.govt_fee) > 0) rows.push(['Government fee', inr(regular.govt_fee)]);
     if (regular.follow_up_fee_type === 'fixed' && Number(regular.follow_up_fee) > 0) rows.push(['Follow-up fee', inr(regular.follow_up_fee)]);
     rows.push(['Regular payable', inr(steps.regular_payable)]);
     const redeeming = values.redeem && steps.rp_coins > 0;
-    if (redeeming) { rows.push(['Redeem', `${steps.rp_coins} coins (−${inr(steps.rp_benefit)})`, 'sm-rp']); rows.push(['RP price', inr(steps.rp_price), 'sm-rp']); }
+    if (redeeming) rows.push(['Redeem', `${steps.rp_coins} coins (−${inr(steps.rp_benefit)})`, 'sm-rp']);
     if (values.earn) rows.push(['Earn', `${steps.earn_coins} RP Coins`, 'sm-earn']);
-    rows.push(['Final payable', inr(redeeming ? steps.rp_price : steps.regular_payable), 'sm-final']);
+    rows.push([redeeming ? 'RP price (final)' : 'Final payable', inr(redeeming ? steps.rp_price : steps.regular_payable), 'sm-final']);
   }
   const notes = (preview?.warnings || []).filter(warning => !/^Legacy pricing|^GST is added on top/.test(warning));
   return <div className="sm-preview-card" aria-busy={busy}>
     <div className="sm-preview-head"><strong>Pricing Preview</strong>{busy && <small>Updating…</small>}</div>
-    {blocked && !preview ? <p className="sm-help">Enter a valid selling price{mode === 'fixed_price' ? ' and GST' : ''} to see the preview.</p>
+    {blocked && !preview ? <p className="sm-help">Enter a valid MRP{mode === 'fixed_price' && values.gst_type !== 'not_applicable' ? ' and GST rate' : ''} to see the preview.</p>
       : rows.length ? <dl className="sm-preview">{rows.map(([label, value, tone]) => <div key={label} className={`sm-preview-row ${tone || ''}`}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
         : !error && <p className="sm-help">Calculating…</p>}
     {error && <p className="sm-field-error" role="alert">{error}</p>}

@@ -125,6 +125,8 @@ export const PRICING_MODES: { value: PricingMode; label: string; help: string }[
   { value: 'enquiry_only', label: 'Enquiry Only', help: 'Customer submits requirements for a quotation.' },
   { value: 'legacy', label: 'Legacy Pricing', help: 'Existing GST-inclusive pricing.' },
 ];
+/** Modes a manager can choose: Fixed Price or Enquiry Only. Legacy stays listed only while a record still uses it. */
+export const choosablePricingModes = (current?: PricingMode | null) => PRICING_MODES.filter(mode => mode.value !== 'legacy' || current === 'legacy');
 export const pricingModeHelp = (mode: PricingMode) => PRICING_MODES.find(item => item.value === mode)?.help ?? '';
 export const feeLabel = (type?: FeeType, amount?: string | null) => type === 'fixed' ? amount ?? '—' : type === 'at_actual' ? 'At actual' : type === 'enquiry' ? 'On enquiry' : type === 'none' ? 'Nil' : '—';
 
@@ -186,6 +188,9 @@ export const getDocumentConfig = async (id: number, signal?: AbortSignal) => (aw
 export const saveDocumentDraft = async (id: number, body: { definition: { documents: DocumentDefinitionItem[] }; token?: string }) => (await api.put<{ data: { draft: DocumentVersion; warnings: string[] } }>(`${documentsPath(id)}/draft`, body)).data.data;
 export const documentAction = async (id: number, action: 'submit' | 'approve' | 'send-back' | 'publish' | 'discard', body: { token?: string; note?: string; reason?: string }) => (await api.post<{ data: Record<string, unknown> }>(`${documentsPath(id)}/${action}`, body)).data.data;
 export const previewDocuments = async (id: number, body: { source: 'draft' | 'live'; variant_id: number | null; answers: Record<string, unknown> }) => (await api.post<{ data: DocumentPreview }>(`${documentsPath(id)}/preview`, body)).data.data;
+/** Document names already used by any service (Aadhaar, PAN, …), most used first. */
+export interface DocumentSuggestion { document_key: string; document_name: string; document_type: string | null; subject: 'applicant' | 'order'; instructions: string | null; used_by: number }
+export const getDocumentSuggestions = async (signal?: AbortSignal) => (await api.get<{ data: DocumentSuggestion[] }>(`${masterApi}/documents/suggestions`, { signal })).data.data;
 export const documentVersions = async (id: number) => (await api.get<{ data: (DocumentVersion & { documents: number })[] }>(`${documentsPath(id)}/versions`)).data.data;
 export const rollbackDocuments = async (id: number, versionId: number, body: { reason: string; use?: 'definition' | 'before_publish' }) => (await api.post(`${documentsPath(id)}/versions/${versionId}/rollback`, body)).data.data;
 

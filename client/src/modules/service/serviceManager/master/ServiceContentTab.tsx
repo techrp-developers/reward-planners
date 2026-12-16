@@ -77,7 +77,7 @@ export default function ServiceContentTab({ serviceId, initialVariantId, preview
 
     {card('description')}
     {card('included')}
-    <DocumentsCard data={data} variantId={variant?.id ?? null} onOpenDocuments={onOpenDocuments} />
+    <p className="sm-help">Required documents are not repeated here. <button type="button" className="sm-text-btn" onClick={onOpenDocuments}>Add or edit required documents</button></p>
     {card('journey')}
     {card('important')}
     {card('faq')}
@@ -139,16 +139,6 @@ function SectionCard({ section, data, variantId, variantName, readOnly, serviceI
         {editor(variantData.custom[section] ?? variantData.effective[section], 'Save for this variant')}
         {source === 'custom' && <button type="button" className="sm-btn" disabled={readOnly} onClick={() => void reset()}>Reset to Common Content</button>}
       </>}
-  </Card>;
-}
-
-function DocumentsCard({ data, variantId, onOpenDocuments }: { data: ServiceContent; variantId: number | null; onOpenDocuments: () => void }) {
-  const variantData = variantId == null ? null : data.by_variant[String(variantId)];
-  return <Card title="Required documents" badge={<span className="sc-badge">Managed in Documents</span>}>
-    <p className="sm-help">Documents, their variant scope, conditions and mandatory rules are managed and published in the Documents tab. Content settings here never change them.</p>
-    {variantData ? <DocumentList documents={variantData.documents} />
-      : data.variants.map(v => <p key={v.id} className="sc-doc-summary"><strong>{v.title || v.name}</strong>: {data.by_variant[String(v.id)]?.documents.length ?? 0} document(s)</p>)}
-    <button type="button" className="sm-btn" onClick={onOpenDocuments}>Open Documents</button>
   </Card>;
 }
 
