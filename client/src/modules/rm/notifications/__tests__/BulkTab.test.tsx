@@ -68,3 +68,31 @@ describe("Bulk upload campaigns", () => {
     expect(api.bulkSheet).toHaveBeenCalledWith("template", "xlsx");
   });
 });
+
+it("filters items and roles and requires a recheck before scheduling edits", async () => {
+  const user = userEvent.setup();
+  api.bulkUpload.mockResolvedValue({
+    committed: false, summary: summary({ large: 0, invalid: 0 }),
+    rows: [row({ input: { destination: "Service details", company: "Acme [#7]", department: "Sales" } })],
+    options: {
+      lists: { destinations: [{ label: "Service details", entity: "service", needsItem: true }], modules: [], categories: [], announcementTypes: [], audiences: [] },
+      catalog: { service: [{ id: 3, name: "Licence" }], product: [{ id: 4, name: "Watch" }] },
+      audienceOptions: [
+        { company_id: 7, company_name: "Acme", department: "Sales", designation: "Lead" },
+        { company_id: 7, company_name: "Acme", department: "HR", designation: "Recruiter" },
+      ],
+    },
+  });
+  render(<BulkTab meta={makeMeta()} nav={{ go: vi.fn() }} />);
+  await user.upload(screen.getByLabelText(/Filled sheet/), new File(["x"], "test.csv"));
+  await user.click(screen.getByRole("button", { name: /Upload and check/ }));
+  await user.click(await screen.findByRole("button", { name: "Edit" }));
+  const item = screen.getByLabelText("Destination Item Name") as HTMLInputElement;
+  expect(Array.from(item.list!.options, o => o.value)).toEqual(["Licence [#3]"]);
+  expect(Array.from((screen.getByLabelText("Designation") as HTMLInputElement).list!.options, o => o.value)).toEqual(["All designations", "Lead"]);
+  await user.type(item, "Licence [[#3]");
+  expect((screen.getByLabelText("Destination ID") as HTMLInputElement).value).toBe("3");
+  expect((screen.getByRole("button", { name: /Create & schedule/ }) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(screen.getByRole("button", { name: /Recheck edits and/ }));
+  expect(api.bulkUpload.mock.calls.at(-1)?.[1]).toMatchObject({ commit: false, edits: { 2: { destination_id: "3" } } });
+});

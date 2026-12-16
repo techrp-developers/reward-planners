@@ -133,10 +133,10 @@ class NotificationMediaModel {
     return rows.map((row) => ({ ...row, image_url: getPublicUrl(row.image_url) }));
   }
 
-  async listOfferCampaigns() {
+  async listOfferCampaigns({ all = false } = {}) {
     const [rows] = await db.query(
       `SELECT c.campaign_id, c.title, c.campaign_type, c.banner_image, c.end_at
-       FROM campaigns c WHERE ${OFFER_CAMPAIGN_ACTIVE} ORDER BY c.display_order, c.campaign_id DESC LIMIT 100`,
+       FROM campaigns c WHERE ${OFFER_CAMPAIGN_ACTIVE} ORDER BY c.display_order, c.campaign_id DESC ${all ? "" : "LIMIT 100"}`,
     );
     const counted = await Promise.all(rows.map(async (row) => ({
       ...row, banner_image: getPublicUrl(row.banner_image), product_count: await offerCampaignProductCount(row.campaign_id),
@@ -150,6 +150,51 @@ class NotificationMediaModel {
       content_id: entry.content_id, title: entry.title, zone: entry.zone, end_at: entry.end_at,
       image_url: entry.image_url ? getPublicUrl(entry.image_url) : null,
     }));
+  }
+
+  /**
+   * Every item a campaign may open today, per destination entity, as { id, name }:
+   * the bulk sheet's dropdowns and its import check. Same rules as entityStatus.
+   */
+  async bulkCatalog() {
+    const [products] = await db.query(
+      `SELECT p.product_id AS id, p.product_name AS name FROM eproducts p WHERE ${PRODUCT_LISTED}
+       AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.product_id AND v.is_visible = 1 AND v.stock > 0)
+       AND EXISTS (SELECT 1 FROM product_variants v WHERE v.product_id = p.product_id AND v.is_visible = 1 AND v.sale_price IS NOT NULL)
+       ORDER BY p.product_name, p.product_id`,
+    );
+    const [services] = await db.query("SELECT id, name FROM services WHERE status = 1 ORDER BY name, id");
+    const serviceCategories = (await this.listServiceCategories()).map((row) => ({ id: row.category_id, name: row.name }));
+    const categories = (await this.listCategories()).map((row) => ({ id: row.category_id, name: row.category_name }));
+    const offers = (await this.listOfferCampaigns({ all: true })).map((row) => ({ id: row.campaign_id, name: row.title }));
+    const banners = [];
+    for (let page = 1; ; page++) {
+      const { entries, total } = await ContentZoneModel.getEntries({ module: "product", status: "active", pageSize: 100, page });
+      for (const entry of entries) {
+        if (PROMO_ZONES.includes(entry.zone)) banners.push({ id: entry.content_id, name: entry.title });
+      }
+      if (page * 100 >= total) break;
+    }
+    const clean = (rows) => rows.map((row) => ({ id: Number(row.id), name: String(row.name || "").trim() || `#${row.id}` }));
+    return { service_category: clean(serviceCategories), product: clean(products), category: clean(categories), service: clean(services), offer_campaign: clean(offers), promo_content: clean(banners) };
+  }
+
+  /** Names of catalog items whatever their status (exports of old campaigns): Map id -> { name, active }. */
+  async catalogNames(entity, ids) {
+    const unique = [...new Set(ids.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))];
+    if (!unique.length) return new Map();
+    const marks = unique.map(() => "?").join(",");
+    const queries = {
+      service_category: `SELECT id, name, status AS active FROM service_categories WHERE id IN (${marks})`,
+      promo_content: `SELECT content_id AS id, title AS name FROM content_zone_entries WHERE content_id IN (${marks})`,
+      product: `SELECT product_id AS id, product_name AS name, (status = 'approved' AND is_visible = 1 AND is_deleted = 0) AS active FROM eproducts WHERE product_id IN (${marks})`,
+      category: `SELECT category_id AS id, category_name AS name, (status = 1 AND is_visible_in_ui = 1) AS active FROM categories WHERE category_id IN (${marks})`,
+      service: `SELECT id, name, (status = 1) AS active FROM services WHERE id IN (${marks})`,
+      offer_campaign: `SELECT campaign_id AS id, title AS name, (status = 'active') AS active FROM campaigns WHERE campaign_id IN (${marks})`,
+    };
+    if (!queries[entity]) return new Map();
+    const [rows] = await db.query(queries[entity], unique);
+    return new Map(rows.map((row) => [Number(row.id), { name: row.name, active: Boolean(Number(row.active)) }]));
   }
 
   /**

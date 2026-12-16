@@ -99,6 +99,17 @@ class NotificationAudienceModel {
     }
     if (audienceType === "all_companies" && !scope.global) where.push("1 = 0");
 
+    // Optional narrowing by the employee record's department / designation
+    // (company_users.department / company_users.role). Never widens the audience.
+    const departments = (filter.departments || []).filter(Boolean);
+    const designations = (filter.designations || []).filter(Boolean);
+    if (departments.length || designations.length) {
+      const parts = ["cu.id = c.company_user_id", "cu.company_id = c.company_id", "cu.status = 1"];
+      if (departments.length) { parts.push(`TRIM(cu.department) IN (${departments.map(() => "?").join(",")})`); params.push(...departments); }
+      if (designations.length) { parts.push(`TRIM(cu.role) IN (${designations.map(() => "?").join(",")})`); params.push(...designations); }
+      where.push(`EXISTS (SELECT 1 FROM company_users cu WHERE ${parts.join(" AND ")})`);
+    }
+
     return { sql: where.join(" AND "), params };
   }
 
@@ -256,6 +267,29 @@ class NotificationAudienceModel {
       scoped.params,
     );
     return rows.map((row) => ({ ...row, active_employees: Number(row.active_employees || 0) }));
+  }
+
+  /**
+   * Company / department / designation combinations among active employees in
+   * the scope, with counts: the Excel dropdowns and the import check use them.
+   */
+  async audienceOptions(scope) {
+    const scoped = this.scopeFilter(scope);
+    const [rows] = await db.query(
+      `
+      SELECT c.company_id, co.company_name,
+             NULLIF(TRIM(cu.department), '') AS department, NULLIF(TRIM(cu.role), '') AS designation,
+             COUNT(*) AS employees
+      FROM customer c
+      INNER JOIN companies co ON co.company_id = c.company_id AND co.status = 1
+      INNER JOIN company_users cu ON cu.id = c.company_user_id AND cu.company_id = c.company_id AND cu.status = 1
+      WHERE c.status = 1 AND c.deleted_at IS NULL AND ${scoped.sql}
+      GROUP BY c.company_id, co.company_name, NULLIF(TRIM(cu.department), ''), NULLIF(TRIM(cu.role), '')
+      ORDER BY co.company_name, department, designation
+      `,
+      scoped.params,
+    );
+    return rows.map((row) => ({ ...row, company_id: Number(row.company_id), employees: Number(row.employees || 0) }));
   }
 
   async searchEmployees(scope, { search = "", companyId = null, limit = 25 } = {}) {

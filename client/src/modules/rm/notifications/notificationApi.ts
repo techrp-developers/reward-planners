@@ -83,13 +83,23 @@ export interface AnalyticsData {
 
 export interface CatalogOption { category_id?: number; service_id?: number; banner_id?: number; campaign_id?: number; content_id?: number; banner_image?: string | null; product_count?: number; name?: string; category_name?: string; title?: string; price?: number | null; image_url?: string | null; service_image?: string | null; cover_image?: string | null }
 
+export type BulkEdits = Record<number, Record<string, string>>;
+export interface BulkOptions {
+  catalog: Record<string, { id: number; name: string }[]>;
+  audienceOptions: { company_id: number; company_name: string; department: string | null; designation: string | null }[];
+  lists: Record<string, { label: string; key?: string; entity?: string; needsItem?: boolean }[]>;
+}
 export interface BulkCampaignRow {
+  input?: Record<string, string>;
+  destination_item?: string; destination_id?: string; company?: string; department?: string; designation?: string;
+  expiry_date?: string; expiry_time?: string;
   row_number: number; name: string; module: string; category: string; destination: string; audience: string;
   title_en: string; body_en: string; send_date: string; send_time: string; timezone: string;
   recipients: number | null; status: "ready" | "invalid"; errors: string[]; warnings: string[];
   result?: "scheduled" | "draft" | "failed"; campaign_id?: string;
 }
 export interface BulkCampaignResult {
+  review?: string; options?: BulkOptions;
   committed: boolean; schedule: boolean;
   summary: { total: number; ready: number; invalid: number; large: number; large_threshold: number; with_warnings: number;
     first_send: string | null; last_send: string | null; scheduled: number; drafts: number; failed: number };
@@ -154,11 +164,13 @@ export const notificationApi = {
     const response = await api.get(`${BASE}/campaigns/bulk/${kind}`, { params: { format }, responseType: "blob" });
     return response.data as Blob;
   },
-  bulkUpload: (file: File, options: { commit: boolean; schedule: boolean; confirmLarge?: boolean }) => {
+  bulkUpload: (file: File, options: { commit: boolean; schedule: boolean; confirmLarge?: boolean; edits?: BulkEdits; review?: string }) => {
     const form = new FormData();
     form.append("file", file);
     form.append("commit", options.commit ? "1" : "0");
     form.append("schedule", options.schedule ? "1" : "0");
+    if (options.edits) form.append("edits", JSON.stringify(options.edits));
+    if (options.review) form.append("review", options.review);
     if (options.confirmLarge) form.append("confirm_large", "1");
     return unwrap<BulkCampaignResult>(api.post(`${BASE}/campaigns/bulk/upload`, form, { timeout: 300000 }));
   },

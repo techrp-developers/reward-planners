@@ -1544,13 +1544,18 @@ class RmNotificationController {
     return out;
   }
 
-  sendSheet(res, format, rows, { exportMode = false, scopeGlobal = true, fileName }) {
+  async bulkOptions(scope) {
+    const [catalog, audienceOptions] = await Promise.all([MediaModel.bulkCatalog(), AudienceModel.audienceOptions(scope)]);
+    return { catalog, audienceOptions, scopeGlobal: scope.global };
+  }
+
+  sendSheet(res, format, rows, { catalog, audienceOptions, exportMode = false, scopeGlobal = true, fileName }) {
     if (format === "csv") {
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}.csv"`);
       return res.send(Bulk.toCsv(rows, exportMode));
     }
-    return Bulk.buildWorkbook({ rows, exportMode, scopeGlobal }).then((buffer) => {
+    return Bulk.buildWorkbook({ catalog, audienceOptions, rows, exportMode, scopeGlobal }).then((buffer) => {
       res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
       res.setHeader("Content-Disposition", `attachment; filename="${fileName}.xlsx"`);
       return res.send(buffer);
@@ -1560,8 +1565,9 @@ class RmNotificationController {
   async bulkTemplate(req, res) {
     try {
       const scope = await AudienceModel.getScope(req.user);
-      const rows = Bulk.EXAMPLES(Bulk.exampleDate()).map((row) => ({ announcement_type: "", destination_id: "", audience: "", expiry_date: "", ...row }));
-      return await this.sendSheet(res, req.query.format === "csv" ? "csv" : "xlsx", rows, { scopeGlobal: scope.global, fileName: "notification-campaigns-template" });
+      const options = await this.bulkOptions(scope);
+      const rows = Bulk.examples(Bulk.exampleDate(), options.catalog);
+      return await this.sendSheet(res, req.query.format === "csv" ? "csv" : "xlsx", rows, { ...options, fileName: "notification-campaigns-template" });
     } catch (error) {
       return handleError(res, error, "bulk template");
     }
@@ -1575,10 +1581,20 @@ class RmNotificationController {
       const rows = [];
       for (let page = 1; page <= 20; page++) {
         const result = await CampaignModel.list(req.user, { statuses, page, limit: 100 });
-        rows.push(...result.rows.map(Bulk.campaignToRow));
+        rows.push(...result.rows);
         if (rows.length >= Number(result.total) || !result.rows.length) break;
       }
-      return await this.sendSheet(res, req.query.format === "csv" ? "csv" : "xlsx", rows, { exportMode: true, scopeGlobal: scope.global, fileName: "notification-campaigns-export" });
+      const options = await this.bulkOptions(scope);
+      const companies = new Map(options.audienceOptions.map((o) => [o.company_id, o.company_name]));
+      const names = {};
+      for (const entity of Object.keys(Bulk.ENTITY_LISTS)) {
+        const ids = rows.filter((row) => getDestination(row.destination_type)?.entity === entity).map((row) => row.destination_id);
+        names[entity] = await MediaModel.catalogNames(entity, ids);
+        const active = new Set(options.catalog[entity].map((item) => item.id));
+        for (const [id, entry] of names[entity]) entry.active = active.has(id);
+      }
+      const exported = rows.map((row) => Bulk.campaignToRow(row, { companies, names }));
+      return await this.sendSheet(res, req.query.format === "csv" ? "csv" : "xlsx", exported, { exportMode: true, ...options, fileName: "notification-campaigns-export" });
     } catch (error) {
       return handleError(res, error, "bulk export");
     }
@@ -1599,31 +1615,46 @@ class RmNotificationController {
       if (sheetRows.length > Bulk.MAX_ROWS) return res.status(422).json({ success: false, message: `Upload at most ${Bulk.MAX_ROWS} campaigns at a time.` });
 
       const scope = await AudienceModel.getScope(req.user);
+      if (req.body.edits) {
+        let edits;
+        try { edits = JSON.parse(req.body.edits); } catch { return res.status(422).json({ success: false, message: "Invalid edits." }); }
+        for (const row of sheetRows) {
+          const patch = edits?.[row.row_number];
+          for (const [key] of Bulk.COLUMNS) if (typeof patch?.[key] === "string") row[key] = patch[key].trim();
+        }
+      }
+      const options = await this.bulkOptions(scope);
       const audienceTotals = new Map();
       const seen = new Set();
       const now = new Date();
       const rows = [];
       for (const sheetRow of sheetRows) {
-        const { body, value, errors, labels } = Bulk.rowToBody(sheetRow, { scopeGlobal: scope.global, now });
+        const { body, value, errors, labels } = Bulk.rowToBody(sheetRow, { ...options, now });
         const warnings = [];
         if (!errors.length) {
           const permission = checkAudiencePermission(value.audience_type, value.audience_filter, scope);
           if (!permission.allowed) errors.push(permission.reason);
         }
         if (!errors.length) errors.push(...(await validateRichContent(value)).errors);
-        const key = `${body.name.toLowerCase()}|${body.send_date}|${body.send_time}`;
+        const key = `${body.name.toLowerCase()}|${value.scheduled_at?.getTime()}`;
         if (!errors.length && seen.has(key)) errors.push("The same campaign name, date and time appear twice in the file.");
-        seen.add(key);
+        if (!errors.length) seen.add(key);
         let recipients = null;
         if (!errors.length) {
-          if (!audienceTotals.has(value.audience_type)) {
-            audienceTotals.set(value.audience_type, (await AudienceModel.preview(value.audience_type, value.audience_filter, scope)).total);
+          const audienceKey = JSON.stringify([value.audience_type, value.audience_filter]);
+          if (!audienceTotals.has(audienceKey)) {
+            audienceTotals.set(audienceKey, await AudienceModel.preview(value.audience_type, value.audience_filter, scope));
           }
-          recipients = audienceTotals.get(value.audience_type);
+          const preview = audienceTotals.get(audienceKey);
+          recipients = preview.total;
+          const consented = preview[value.category + "Consented"];
+          if (consented < recipients) warnings.push(consented + " employees currently allow this category.");
           if (!recipients) errors.push("This audience has no active employees.");
           else if (recipients > LARGE_SEND_THRESHOLD) warnings.push(`Reaches ${recipients} employees.`);
         }
         rows.push({
+          input: Bulk.rowInput(sheetRow), ...labels,
+          expiry_date: body.expiry_date || "", expiry_time: body.expiry_date ? body.expiry_time || "23:59" : "",
           row_number: sheetRow.row_number, name: body.name, module: labels.module, category: labels.category, category_value: body.category,
           destination: labels.destination || "Module default screen", audience: labels.audience, title_en: body.title_en, body_en: body.body_en,
           send_date: body.send_date, send_time: body.send_time, timezone: body.timezone, recipients,
@@ -1657,7 +1688,15 @@ class RmNotificationController {
         failed: rows.filter((row) => row.result === "failed").length,
       });
       const publicRows = () => rows.map(({ body, category_value, ...row }) => row);
-      if (!commit) return res.json({ success: true, data: { committed: false, schedule, summary: summary(), rows: publicRows() } });
+      const review = crypto.createHash("sha256").update(JSON.stringify(ready.map((r) => [r.body, r.recipients]))).digest("hex");
+      if (!commit) {
+        const lists = Bulk.lists();
+        lists.audiences = lists.audiences.filter(({ value }) => value === "company" || value === (scope.global ? "all_companies" : "assigned_companies"));
+        return res.json({ success: true, data: { committed: false, schedule, summary: summary(), rows: publicRows(), options: { ...options, lists }, review } });
+      }
+      if (req.body.review && req.body.review !== review) {
+        return res.status(409).json({ success: false, message: "Ready rows or recipient counts changed. Check the file again before confirming." });
+      }
 
       if (schedule && !canSendNotifications(req.user)) {
         return deny(req, res, { action: "bulk_schedule", reason: "Your account is not allowed to send notifications. Upload them as drafts instead." });

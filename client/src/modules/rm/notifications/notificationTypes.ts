@@ -106,7 +106,7 @@ export interface Template {
   permissions?: { edit: boolean; publish: boolean; approveTranslations: boolean; owned: boolean; systemEvent?: boolean } | null;
 }
 
-export interface AudienceFilter { user_ids?: number[]; company_ids?: number[]; module?: string | null }
+export interface AudienceFilter { departments?: string[]; designations?: string[]; user_ids?: number[]; company_ids?: number[]; module?: string | null }
 
 /* ---------- RM company assignments (/v1/rm/assignments) ---------- */
 export interface AssignmentCompany {

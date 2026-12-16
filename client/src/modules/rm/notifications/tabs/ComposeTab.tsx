@@ -33,6 +33,8 @@ interface FormState {
   audience_type: AudienceType;
   user_ids: number[];
   company_ids: number[];
+  departments?: string[];
+  designations?: string[];
   audience_module: string;
   delivery_mode: DeliveryMode;
   send_date: string; send_time: string; timezone: string;
@@ -78,6 +80,7 @@ function fromCampaign(meta: ManagerMeta, campaign: Campaign): FormState {
     catalog_product_ids: (campaign.catalog_product_ids || []).map(Number), media: campaign.media || {},
     audience_type: campaign.audience_type,
     user_ids: campaign.audience_filter?.user_ids || [], company_ids: campaign.audience_filter?.company_ids || [],
+    departments: campaign.audience_filter?.departments, designations: campaign.audience_filter?.designations,
     audience_module: meta.modules.find((option) => option.module === campaign.audience_filter?.module && !option.screen)?.value || "",
     delivery_mode: campaign.delivery_mode, send_date: send.date, send_time: send.time || "09:00", timezone: campaign.timezone,
     recurrence_type: campaign.recurrence_type, end_date: end.date, max_occurrences: campaign.max_occurrences ? String(campaign.max_occurrences) : "",
@@ -96,7 +99,7 @@ function toInput(form: FormState): CampaignInput {
     destination_type: form.destination_type || null, destination_id: form.destination_id || null,
     catalog_product_ids: form.content_type === "catalog" ? form.catalog_product_ids : [],
     audience_type: form.audience_type,
-    audience_filter: { user_ids: form.user_ids, company_ids: form.company_ids, module: form.audience_module || null },
+    audience_filter: { departments: form.departments, designations: form.designations, user_ids: form.user_ids, company_ids: form.company_ids, module: form.audience_module || null },
     delivery_mode: form.delivery_mode, timezone: form.timezone,
     send_date: form.delivery_mode === "now" ? undefined : form.send_date, send_time: form.delivery_mode === "now" ? undefined : form.send_time,
     recurrence_type: form.delivery_mode === "recurring" ? form.recurrence_type : "none",
@@ -255,14 +258,14 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
 
   // The scope is part of the key: a changed assignment invalidates the preview.
   // `active` discards a slower, older response so it cannot overwrite a newer one.
-  const audienceKey = JSON.stringify([form.audience_type, form.user_ids, form.company_ids, form.audience_module, form.category, scopeKey]);
+  const audienceKey = JSON.stringify([form.audience_type, form.user_ids, form.company_ids, form.audience_module, form.departments, form.designations, form.category, scopeKey]);
   useEffect(() => {
     let active = true;
     setAudience(null);
     const timer = window.setTimeout(() => {
       notificationApi.previewAudience({
         audience_type: form.audience_type,
-        audience_filter: { user_ids: form.user_ids, company_ids: form.company_ids, module: form.audience_module || null },
+        audience_filter: { departments: form.departments, designations: form.designations, user_ids: form.user_ids, company_ids: form.company_ids, module: form.audience_module || null },
         category: form.category,
       }).then((result) => { if (active) setAudience(result); })
         .catch((error) => { if (active) setAudience({ allowed: false, reason: apiErrorMessage(error) }); });
@@ -671,6 +674,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
         </Card>
 
         <Card title="4. Audience" subtitle="Choose the companies or employees to notify. Your company assignments are enforced by the server.">
+          {Boolean(form.departments?.length || form.designations?.length) && <p className="mb-3 text-sm">Departments: {form.departments?.join(", ") || "All"} / Designations: {form.designations?.join(", ") || "All"}</p>}
           <div className="space-y-4 p-5">
             <label className="block"><span className={labelCls}>Send to</span>
               <select className={inputCls} disabled={!editable} value={form.audience_type} onChange={(event) => setForm((current) => ({ ...current, audience_type: event.target.value as AudienceType, user_ids: [], company_ids: [] }))}>

@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { FiDownload, FiUpload } from "react-icons/fi";
 import { toast } from "sonner";
-import { notificationApi, type BulkCampaignResult, type BulkCampaignRow } from "../notificationApi";
+import { notificationApi, type BulkOptions, type BulkEdits, type BulkCampaignResult, type BulkCampaignRow } from "../notificationApi";
 import type { ManagerMeta } from "../notificationTypes";
 import { Card, Metric, Notice, Tag, primaryBtn, secondaryBtn, labelCls } from "../components";
 import { apiErrorMessage } from "../notificationUtils";
@@ -13,12 +13,63 @@ const COLUMN_GUIDE: [string, string][] = [
   ["Category *", "Dropdown: Marketing (employees can opt out), Engagement, or Announcement."],
   ["Announcement type", "Dropdown, only for Announcement rows."],
   ["Opens (tap destination)", "Dropdown: the screen that opens on tap. Blank = the module's default screen."],
-  ["Destination ID", "Only when the destination opens one item (product, category, service…)."],
+  ["Destination Item Name / ID", "Choose an item by name after selecting Opens. Leave ID blank for automatic lookup. Leave both blank for Home and other screens without items."],
   ["English title * / English message *", "What the employee sees in the push."],
-  ["Audience", "Dropdown: All companies or My assigned companies. Blank = your default."],
+  ["Audience / Company", "Choose Selected companies and pick a company, or leave both blank for your default audience."],
+  ["Department / Designation", "Blank means everyone in scope. Separate multiple selections with semicolons. The preview filters choices by company and department."],
   ["Send date * / Send time *", "YYYY-MM-DD and HH:MM (24h). One row per send: plan a whole month in one file."],
-  ["Expiry date", "Optional. After this date the campaign is no longer delivered."],
+  ["Expiry date / time", "Optional. Date alone expires at 23:59 in the row timezone. Allow at least 10 minutes after sending."],
+  ["Timezone", "Defaults to Asia/Kolkata. Schedule more than five minutes ahead."],
 ];
+
+function RowEditor({ row, options, patch, change }: {
+  row: BulkCampaignRow; options: BulkOptions; patch?: Record<string, string>; change: (values: Record<string, string>) => void;
+}) {
+  const values = { ...row.input, ...patch };
+  const { lists, catalog, audienceOptions } = options;
+  const split = (key: string) => (values[key] || "").toLowerCase().split(";").map(v => v.trim()).filter(Boolean);
+  const companies = split("company");
+  const departments = split("department").filter(v => v !== "all departments");
+  const companyLabel = (o: BulkOptions["audienceOptions"][number]) => o.company_name + " [#" + o.company_id + "]";
+  const pool = audienceOptions.filter(o => !companies.length || companies.includes(companyLabel(o).toLowerCase()) || companies.includes(o.company_name.toLowerCase()));
+  const roles = pool.filter(o => !departments.length || departments.includes(o.department?.toLowerCase() || ""));
+  const labels = (key: string) => lists[key].map(o => o.label);
+  const destination = lists.destinations.find(d => [d.label, d.key].some(v => v?.toLowerCase() === values.destination?.toLowerCase()));
+  const items = destination?.needsItem && destination.entity ? catalog[destination.entity] || [] : [];
+  const itemLabel = (item: typeof items[number]) => item.name + " [#" + item.id + "]";
+  const field = (key: string, title: string, choices?: (string | null)[]) => {
+    const id = "bulk-" + row.row_number + "-" + key;
+    const selected = values[key] || "";
+    const suggestions = choices && [...new Set(choices.filter(Boolean))].slice();
+    return <label className="block text-xs font-medium text-gray-700" key={key}>{title}
+      <input className="mt-1 block w-full rounded border bg-white p-2" value={selected} list={choices ? id : undefined}
+        readOnly={key === "destination_id"} placeholder={key === "timezone" ? "Asia/Kolkata" : undefined}
+        onChange={event => {
+          const value = event.target.value;
+          const next: Record<string, string> = { [key]: value };
+          if (key === "destination") { next.destination_item = ""; next.destination_id = ""; }
+          if (key === "destination_item") next.destination_id = String(items.find(item => itemLabel(item) === value)?.id ?? "");
+          if (key === "company" && value) next.audience = "Selected companies";
+          change(next);
+        }} />
+      {suggestions && <datalist id={id}>{suggestions.map(option => <option key={option} value={option || ""} />)}</datalist>}
+    </label>;
+  };
+  return <div className="grid grid-cols-4 gap-3 bg-gray-50 p-4">
+    {field("name", "Campaign name")}{field("module", "Module", labels("modules"))}
+    {field("category", "Category", labels("categories"))}{field("announcement_type", "Announcement type", labels("announcementTypes"))}
+    {field("destination", "Opens", labels("destinations"))}
+    {field("destination_item", "Destination Item Name", items.map(itemLabel))}
+    {field("destination_id", "Destination ID")}
+    <button type="button" className={secondaryBtn} onClick={() => change({ destination_item: "", destination_id: "" })}>Clear item and ID</button>
+    {field("audience", "Audience", labels("audiences"))}{field("company", "Company", audienceOptions.map(companyLabel))}
+    {field("department", "Department", ["All departments", ...pool.map(o => o.department)])}
+    {field("designation", "Designation", ["All designations", ...roles.map(o => o.designation)])}
+    {field("send_date", "Send date")}{field("send_time", "Send time")}{field("expiry_date", "Expiry date")}{field("expiry_time", "Expiry time")}
+    {field("timezone", "Timezone")}{field("title_en", "English title")}
+    <label className="col-span-2 text-xs">English message<textarea className="block w-full rounded border p-2" value={values.body_en || ""} onChange={e => change({ body_en: e.target.value })} /></label>
+  </div>;
+}
 
 function download(blob: Blob, name: string) {
   const url = URL.createObjectURL(blob);
@@ -46,6 +97,10 @@ function rowState(row: BulkCampaignRow, committed: boolean) {
 export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavigation }) {
   const canSend = meta.permissions.send;
   const fileInput = useRef<HTMLInputElement>(null);
+  const [editing, setEditing] = useState<number | null>(null);
+  const [edits, setEdits] = useState<BulkEdits>({});
+  const [dirty, setDirty] = useState(false);
+  const clearReview = () => { setEditing(null); setEdits({}); setDirty(false); setConfirmLarge(false); };
   const [file, setFile] = useState<File | null>(null);
   const [schedule, setSchedule] = useState(canSend);
   const [confirmLarge, setConfirmLarge] = useState(false);
@@ -70,7 +125,10 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
     setError("");
     setBusy(commit ? "create" : "check");
     try {
-      const data = await notificationApi.bulkUpload(file, { commit, schedule, confirmLarge });
+      const data = await notificationApi.bulkUpload(file, { commit, schedule, confirmLarge,
+        ...(Object.keys(edits).length ? { edits } : {}), ...(commit && result?.review ? { review: result.review } : {}),
+      });
+      setDirty(false); setConfirmLarge(false); setEditing(null);
       setResult(data);
       if (commit) {
         const { scheduled, drafts, failed } = data.summary;
@@ -84,7 +142,7 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
   };
 
   const reset = () => {
-    setFile(null);
+    clearReview(); setFile(null);
     setResult(null);
     setConfirmLarge(false);
     if (fileInput.current) fileInput.current.value = "";
@@ -107,7 +165,7 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
           <button type="button" className={secondaryBtn} disabled={busy !== ""} onClick={() => getSheet("export", "csv")}><FiDownload /> Export campaigns (.csv)</button>
         </div>
         <p className="mt-3 text-xs text-gray-500">
-          The .xlsx template has dropdowns for Module, Category, Announcement type, Opens (tap destination) and Audience, so every value matches the Create Notification form. Times are in {meta.limits.employeeTimezone}.
+          Excel lists are a snapshot of the catalog and your employee audience. Choose Opens, then an item by name. Upload checks the ID and audience again. Consent, quiet hours and daily limits apply at delivery.
         </p>
         <details className="mt-3 rounded-xl border border-gray-100 bg-gray-50 p-3 text-sm">
           <summary className="cursor-pointer font-semibold text-gray-700">How to fill each column</summary>
@@ -126,9 +184,9 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
           <div>
             <label className={labelCls} htmlFor="bulk-campaign-file">Filled sheet (.xlsx or .csv, up to 500 rows)</label>
             <input
-              id="bulk-campaign-file" ref={fileInput} type="file" accept=".xlsx,.csv"
+              disabled={!!busy} id="bulk-campaign-file" ref={fileInput} type="file" accept=".xlsx,.csv"
               className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-lg file:border-0 file:bg-purple-50 file:px-3 file:py-2 file:font-semibold file:text-[#852BAF]"
-              onChange={(event) => { setFile(event.target.files?.[0] ?? null); setResult(null); setError(""); }}
+              onChange={(event) => { clearReview(); setFile(event.target.files?.[0] ?? null); setResult(null); setError(""); }}
             />
           </div>
           <button type="button" className={primaryBtn} disabled={!file || busy !== ""} onClick={() => run(false)}>
@@ -156,7 +214,7 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
           subtitle={committed
             ? "Campaigns were created. Scheduled ones send automatically at their time."
             : summary.invalid
-              ? `${summary.invalid} row(s) need fixing. Fix them in the sheet and upload again, or continue with the ${summary.ready} ready row(s).`
+              ? `${summary.invalid} row(s) need fixing. Edit them below and recheck, or continue with the ${summary.ready} ready row(s).`
               : "All rows passed the checks. Confirm to create them."}
         >
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -182,14 +240,15 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
               <thead className="bg-gray-50 text-xs uppercase text-gray-500">
                 <tr>
                   <th className="px-3 py-2">Row</th><th className="px-3 py-2">Campaign</th><th className="px-3 py-2">Module / Category</th>
-                  <th className="px-3 py-2">Opens</th><th className="px-3 py-2">Audience</th><th className="px-3 py-2">Send at</th>
+                  <th className="px-3 py-2">Opens</th><th className="px-3 py-2">Audience</th><th className="px-3 py-2">Send / Expiry</th>
                   <th className="px-3 py-2">Status</th><th className="px-3 py-2">What to check</th>
                 </tr>
               </thead>
               <tbody>
                 {result.rows.map((row) => (
-                  <tr key={row.row_number} className={`border-t border-gray-100 align-top ${row.errors.length && !row.result ? "bg-red-50/40" : ""}`}>
-                    <td className="px-3 py-2 text-gray-500">{row.row_number}</td>
+                  <Fragment key={row.row_number}><tr className={`border-t border-gray-100 align-top ${row.errors.length && !row.result ? "bg-red-50/40" : ""}`}>
+                    <td className="px-3 py-2 text-gray-500">{row.row_number}
+                      {result.options && !committed && <button type="button" disabled={!!busy} className="block font-semibold text-purple-800" onClick={() => setEditing(editing === row.row_number ? null : row.row_number)}>{editing === row.row_number ? "Close" : "Edit"}</button>}</td>
                     <td className="px-3 py-2">
                       <p className="font-semibold text-gray-900">{row.name || "(no name)"}</p>
                       <p className="text-xs text-gray-600">{row.title_en}</p>
@@ -197,16 +256,23 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
                       {row.campaign_id && <p className="mt-1 text-xs font-semibold text-[#852BAF]">Campaign {row.campaign_id}</p>}
                     </td>
                     <td className="px-3 py-2 text-xs text-gray-700">{row.module}<br />{row.category}</td>
-                    <td className="px-3 py-2 text-xs text-gray-700">{row.destination}</td>
-                    <td className="px-3 py-2 text-xs text-gray-700">{row.audience}{row.recipients != null && <><br /><span className="text-gray-500">{row.recipients} employees</span></>}</td>
-                    <td className="px-3 py-2 text-xs text-gray-700 whitespace-nowrap">{row.send_date}<br />{row.send_time}</td>
-                    <td className="px-3 py-2">{rowState(row, committed)}</td>
+                    <td className="px-3 py-2 text-xs text-gray-700">{row.destination}<br />{row.destination_item || row.input?.destination_item} {(row.destination_id || row.input?.destination_id) && <strong>ID {row.destination_id || row.input?.destination_id}</strong>}</td>
+                    <td className="px-3 py-2 text-xs text-gray-700">{row.audience}<br />{row.company || row.input?.company}<br />{row.department}<br />{row.designation}{row.recipients != null && <><br /><span className="text-gray-500">{row.recipients} employees</span></>}</td>
+                    <td className="px-3 py-2 text-xs text-gray-700 whitespace-nowrap">Send {row.send_date} {row.send_time}<br />{row.expiry_date && <>Expires {row.expiry_date} {row.expiry_time}<br /></>}{row.timezone}</td>
+                    <td className="px-3 py-2">{dirty && edits[row.row_number] ? "Recheck edits" : rowState(row, committed)}</td>
                     <td className="px-3 py-2 text-xs">
                       {row.errors.map((message) => <p key={message} className="text-red-700">• {message}</p>)}
                       {row.warnings.map((message) => <p key={message} className="text-amber-700">• {message}</p>)}
                       {!row.errors.length && !row.warnings.length && <span className="text-emerald-700">All checks passed.</span>}
                     </td>
                   </tr>
+                  {!committed && result.options && editing === row.row_number && <tr><td colSpan={8}>
+                    <fieldset disabled={!!busy}><RowEditor row={row} options={result.options} patch={edits[row.row_number]} change={values => {
+                      setEdits(old => ({ ...old, [row.row_number]: { ...old[row.row_number], ...values } }));
+                      setDirty(true); setConfirmLarge(false);
+                    }} /></fieldset>
+                  </td></tr>}
+                  </Fragment>
                 ))}
               </tbody>
             </table>
@@ -214,7 +280,8 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
 
           {!committed ? (
             <div className="mt-4 space-y-3">
-              {needsConfirm && (
+              {dirty && <button className={primaryBtn} disabled={!!busy} onClick={() => run(false)}>Recheck edits and refresh counts</button>}
+              {!dirty && needsConfirm && (
                 <label className="flex items-start gap-2 text-sm text-gray-700">
                   <input type="checkbox" checked={confirmLarge} onChange={(event) => setConfirmLarge(event.target.checked)} className="mt-1" />
                   I checked the recipient counts: {summary.large} campaign(s) reach more than {summary.large_threshold} employees.
@@ -223,7 +290,7 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
               <div className="flex flex-wrap gap-2">
                 <button
                   type="button" className={primaryBtn}
-                  disabled={!summary.ready || busy !== "" || (needsConfirm && !confirmLarge)}
+                  disabled={dirty || !summary.ready || busy !== "" || (needsConfirm && !confirmLarge)}
                   onClick={() => run(true)}
                 >
                   {busy === "create" ? "Creating…" : `${schedule ? "Create & schedule" : "Save as draft"} ${summary.ready} campaign(s)${summary.invalid ? `, skip ${summary.invalid} with errors` : ""}`}

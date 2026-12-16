@@ -174,6 +174,12 @@ function toIdList(value, max) {
   return [...new Set(value.map(Number).filter((id) => Number.isSafeInteger(id) && id > 0))].slice(0, max);
 }
 
+// Department / designation names as stored on the employee record (company_users).
+function toTextList(value, max) {
+  const list = Array.isArray(value) ? value : [];
+  return [...new Set(list.map((item) => String(item ?? "").trim()).filter((item) => item && item.length <= 100))].slice(0, max);
+}
+
 function parseApprovedLanguages(value) {
   const list = Array.isArray(value) ? value : String(value || "").split(",");
   return [...new Set(list.map((item) => String(item).trim()).filter((lang) => lang === "hi" || lang === "mr"))];
@@ -275,6 +281,8 @@ function validateCampaignInput(body = {}, { now = new Date() } = {}) {
     user_ids: toIdList(filter.user_ids, MAX_SELECTED_USERS),
     company_ids: toIdList(filter.company_ids, MAX_COMPANIES),
     module: MODULE_BY_VALUE[filter.module]?.module || null,
+    departments: toTextList(filter.departments, 50),
+    designations: toTextList(filter.designations, 50),
   };
   if (["individual"].includes(value.audience_type) && value.audience_filter.user_ids.length !== 1) {
     errors.push("Select exactly one employee.");
