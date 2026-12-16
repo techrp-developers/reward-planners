@@ -73,7 +73,7 @@ async function completeRefund(refundId, gatewayRefund) {
         [row.order_id, row.order_id],
       );
     }
-    if (row.order_item_id) {
+    if (row.order_item_id && row.refund_key?.includes("cancel_refund")) {
       await conn.query(
         `UPDATE ecommerce_item_cancellations
          SET refund_status = 'completed'

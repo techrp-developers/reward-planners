@@ -321,6 +321,27 @@ async function streamOrderInvoices(res, orderId, userId = null) {
   return archive.finalize();
 }
 
+async function runReturnAction(req, res, method, message) {
+  const requestId = Number(req.params.requestId);
+  if (!Number.isInteger(requestId) || requestId <= 0) {
+    return res.status(400).json({ success: false, message: "Invalid request id" });
+  }
+  try {
+    const returnService = require("../../../../services/returns/returnService");
+    await returnService[method]({ requestId, userId: req.user?.user_id });
+    return res.json({ success: true, message });
+  } catch (error) {
+    if (error.code === "RETURN_REQUEST_NOT_FOUND") {
+      return res.status(404).json({ success: false, message: error.message });
+    }
+    if (/^(RETURN_|COURIER_)/.test(error.code || "")) {
+      return res.status(409).json({ success: false, code: error.code, message: error.message });
+    }
+    console.error(`Return ${method} failed:`, error.message);
+    return res.status(500).json({ success: false, message: "Unable to update your request" });
+  }
+}
+
 class OrderController {
   // Get order history
   async getOrderHistory(req, res) {
@@ -756,7 +777,9 @@ class OrderController {
         userId: req.user?.user_id,
         orderItemId: Number(req.params.orderItemId),
       });
-      return res.json({ success: true, data });
+      const tracking = await require("../../../../services/returns/returnService")
+        .history(data.request_id);
+      return res.json({ success: true, data: { ...data, ...tracking } });
     } catch (error) {
       if (error.message === "RETURN_REQUEST_NOT_FOUND") {
         return res.status(404).json({
@@ -784,6 +807,14 @@ class OrderController {
         message: "Unable to fetch return/replacement requests",
       });
     }
+  }
+
+  async cancelReturnRequest(req, res) {
+    return runReturnAction(req, res, "cancelRequest", "Request cancelled");
+  }
+
+  async retryReturnAttempt(req, res) {
+    return runReturnAction(req, res, "retryAttempt", "The courier will try again");
   }
 
   // Cancellation Details

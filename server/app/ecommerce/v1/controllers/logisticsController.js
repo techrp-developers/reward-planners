@@ -366,6 +366,34 @@ class LogisticsController {
   }
 
   // ==========================
+  // FAILED DELIVERY (NDR)
+  // ==========================
+  async resolveNdrHandler(req, res) {
+    try {
+      const shipmentId = Number(req.params.shipmentId);
+      const [[owned]] = await db.query(
+        `SELECT os.id FROM order_shipments os
+         JOIN eorders o ON o.order_id = os.order_id
+         WHERE os.id = ? AND o.user_id = ? LIMIT 1`,
+        [shipmentId, req.user?.user_id],
+      );
+      if (!owned) {
+        return res.status(404).json({ success: false, message: "Shipment not found" });
+      }
+
+      const { action, new_address_id } = req.body;
+      await courierService.resolveNDR({ shipmentId, action, new_address_id });
+      return res.json({ success: true, message: "Your request was sent to the courier" });
+    } catch (err) {
+      console.error("[resolveNdrHandler]", err.message);
+      if (["NO_ACTIVE_NDR", "INVALID_ADDRESS", "PINCODE_CHANGE_NOT_ALLOWED"].includes(err.code)) {
+        return res.status(409).json({ success: false, code: err.code, message: err.message });
+      }
+      return res.status(500).json({ success: false, message: "Unable to update the delivery" });
+    }
+  }
+
+  // ==========================
   // CANCEL SHIPMENT
   // ==========================
   async cancelShipmentHandler(req, res) {

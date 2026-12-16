@@ -1,16 +1,7 @@
-const db = require("../../../../config/database");
 const fs = require("fs");
 const path = require("path");
 const ServiceCategoryModel = require("../models/serviceCategoryModel");
-const { UPLOAD_BASE } = require("../../../../config/path");
-const sharp = require("sharp");
 const { uploadToR2 } = require("../../../../utils/r2upload");
-
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
 
 class ServiceCatalogController {
   // Find all categories

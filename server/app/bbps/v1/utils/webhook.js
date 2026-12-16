@@ -166,6 +166,8 @@ async function processEvent(req) {
           reference_id: txn.id,
           action_url: `/bbps/transactions/${txn.id}`,
           priority: "high",
+          // One notification per failed attempt, even if the webhook is redelivered.
+          ...(payment.id ? { idempotency_key: `bbps-payment-failed:${payment.id}` } : {}),
         },
         "bbps webhook failed notification",
       );

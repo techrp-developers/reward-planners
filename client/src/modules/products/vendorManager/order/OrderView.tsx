@@ -84,6 +84,7 @@ const OrderView: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [downloadingInvoice, setDownloadingInvoice] = useState(false);
+  const [fixing, setFixing] = useState(false);
 
   const fetchOrderDetails = useCallback(async () => {
     try {
@@ -146,6 +147,29 @@ const OrderView: React.FC = () => {
     }
   };
 
+  const runFix = async (path: string, body: Record<string, string>) => {
+    try {
+      setFixing(true);
+      await api.post(`/logistics/shipments/${path}`, body);
+      await fetchOrderDetails();
+    } catch (err) {
+      const message = (err as { response?: { data?: { message?: string } } }).response?.data?.message;
+      window.alert(message || "Could not update the shipment.");
+    } finally {
+      setFixing(false);
+    }
+  };
+
+  const replaceTracking = (shipmentId: number) => {
+    const awb = window.prompt("Enter the new Ekart tracking number:")?.trim();
+    if (awb) runFix(`${shipmentId}/replace-tracking`, { awb });
+  };
+
+  const markDelivered = (shipmentId: number) => {
+    const note = window.prompt("This marks the parcel delivered and notifies the customer. How was it delivered?")?.trim();
+    if (note) runFix(`${shipmentId}/mark-delivered`, { note });
+  };
+
   if (loading) return <p className="py-14 text-center text-sm text-gray-500">Loading order...</p>;
   if (error) return <p className="rounded-xl border border-red-100 bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">{error}</p>;
   if (!data) return null;
@@ -158,6 +182,9 @@ const OrderView: React.FC = () => {
       cancelled:  "bg-red-100    text-red-800    border-red-200",
       processing: "bg-blue-100   text-blue-800   border-blue-200",
       shipped:    "bg-indigo-100 text-indigo-800 border-indigo-200",
+      partially_shipped: "bg-indigo-100 text-indigo-800 border-indigo-200",
+      delivery_failed: "bg-orange-100 text-orange-800 border-orange-200",
+      rto:        "bg-rose-100   text-rose-800   border-rose-200",
     };
     const cls = map[status.toLowerCase()] ?? "bg-gray-100 text-gray-700 border-gray-200";
     return `inline-flex items-center px-2.5 py-1 rounded-full border text-xs font-semibold capitalize ${cls}`;
@@ -199,7 +226,7 @@ const OrderView: React.FC = () => {
         <div>
           <span className="text-xs text-gray-400 font-medium uppercase tracking-wide">Status</span>
           <div className="mt-2">
-            <span className={getStatusBadge(data.order.status)}>{data.order.status}</span>
+            <span className={getStatusBadge(data.order.status)}>{data.order.status.replaceAll("_", " ")}</span>
           </div>
         </div>
         <div>
@@ -229,6 +256,30 @@ const OrderView: React.FC = () => {
     </div>
 
     <OrderStatusTimeline shipments={data.shipments || []} />
+
+    {/* MANUAL FULFILMENT FIXES */}
+    {data.order.status !== "cancelled" && (data.shipments || [])
+      .filter((s) => s.shipment_id && !["delivered", "rto"].includes(s.shipping_status))
+      .map((s) => (
+        <div key={s.shipment_id} className="my-5 rounded-2xl border border-amber-200 bg-amber-50/60 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-extrabold text-gray-900">
+                {s.vendor_name ? `${s.vendor_name} · ` : ""}Shipment {s.awb_number || `#${s.shipment_id}`} · <span className="capitalize">{s.shipping_status.replaceAll("_", " ")}</span>
+              </h3>
+              <p className="mt-1 text-xs text-gray-500">
+                {s.shipping_status === "cancelled"
+                  ? "This parcel was cancelled at the courier. If it was shipped another way, attach the new tracking number or mark it delivered."
+                  : "Use these if tracking is stuck or the parcel was delivered outside the courier."}
+              </p>
+            </div>
+            <div className="flex gap-2">
+              <button type="button" disabled={fixing} onClick={() => replaceTracking(s.shipment_id!)} className="rounded-lg border border-purple-200 bg-white px-3 py-2 text-xs font-bold text-[#852BAF] hover:border-[#852BAF] disabled:opacity-60">Replace tracking no.</button>
+              <button type="button" disabled={fixing} onClick={() => markDelivered(s.shipment_id!)} className="rounded-lg bg-[#852BAF] px-3 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-60">Mark delivered</button>
+            </div>
+          </div>
+        </div>
+      ))}
 
     {/* FINANCIAL BREAKDOWN */}
     <div className="my-5 overflow-hidden rounded-3xl border border-purple-100 bg-white shadow-[0_14px_45px_rgba(67,31,91,0.08)]">

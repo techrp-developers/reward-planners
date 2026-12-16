@@ -1,11 +1,32 @@
 const db = require("../config/database");
 const { validateDiscount } = require('../utils/contentDiscount');
 const { contentTargetIds } = require('../utils/contentNavigation');
+const { liveServiceSql } = require('../app/service/v1/utils/serviceMasterSchema');
 const {
   motionFields,
   motionValues,
   validateMotion,
 } = require("../utils/contentMotion");
+
+// Entries used by a Dynamic Splash Screen campaign belong to the splash
+// manager: they are shown through /content/splashscreens/resolved only, so
+// they never take over their CMS zone, block its schedule or appear in the
+// ordinary content lists. Until the splash tables exist nothing is excluded.
+const NOT_SPLASH_LINKED = `NOT EXISTS (SELECT 1 FROM cms_splashscreen_placements sp WHERE sp.content_id = content_zone_entries.content_id)
+  AND NOT EXISTS (SELECT 1 FROM cms_splashscreen_defaults sd WHERE sd.default_content_id = content_zone_entries.content_id)`;
+let splashTablesSeen = false;
+let splashTablesCheckedAt = 0;
+async function splashExclusion() {
+  if (!splashTablesSeen && Date.now() - splashTablesCheckedAt > 60_000) {
+    splashTablesCheckedAt = Date.now();
+    const [[row]] = await db.query(
+      `SELECT COUNT(*) AS n FROM information_schema.tables
+       WHERE table_schema = DATABASE() AND table_name IN ('cms_splashscreen_placements', 'cms_splashscreen_defaults')`,
+    );
+    splashTablesSeen = Number(row.n) === 2;
+  }
+  return splashTablesSeen ? NOT_SPLASH_LINKED : null;
+}
 
 const MODULES = [
   "product",
@@ -13,6 +34,7 @@ const MODULES = [
   "payment",
   "dineout",
   "mobile_dashboard",
+  "bus_booking",
 ];
 const ZONES = [
   "navbar_background",
@@ -240,6 +262,8 @@ class ContentZoneModel {
       where.push("title LIKE ?");
       params.push(`%${search}%`);
     }
+    const notSplash = await splashExclusion();
+    if (notSplash) where.push(notSplash);
 
     const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
 
@@ -337,6 +361,7 @@ class ContentZoneModel {
     zone,
     { allowDefaultFallback = true } = {},
   ) {
+    const notSplash = await splashExclusion();
     const [rows] = await db.query(
       `
       SELECT *
@@ -347,6 +372,7 @@ class ContentZoneModel {
         AND is_default = 0
         AND (start_at IS NULL OR start_at <= NOW())
         AND (end_at IS NULL OR end_at >= NOW())
+        ${notSplash ? `AND ${notSplash}` : ""}
       ORDER BY priority DESC, created_at DESC
       LIMIT 1
       `,
@@ -532,7 +558,7 @@ class ContentZoneModel {
     if (!['service', 'service_category'].includes(entry.target_type)) return [];
     let ids = contentTargetIds(entry);
     if (entry.target_type === 'service_category') {
-      const [services] = await db.query('SELECT id FROM services WHERE category_id = ? AND status = 1 ORDER BY sort_order, id', [entry.target_id]);
+      const [services] = await db.query(`SELECT id FROM services s WHERE s.category_id = ? AND ${await liveServiceSql(db, 's')} ORDER BY s.sort_order, s.id`, [entry.target_id]);
       ids = services.map(service => Number(service.id));
     }
     if (!ids.length) return [];
@@ -540,7 +566,7 @@ class ContentZoneModel {
     const [rows] = await db.query(
       `SELECT s.*, c.name AS category_name FROM services s
        JOIN service_categories c ON c.id = s.category_id
-       WHERE s.status = 1 AND c.status = 1 AND s.id IN (${placeholders})
+       WHERE ${await liveServiceSql(db, 's')} AND c.status = 1 AND s.id IN (${placeholders})
        ORDER BY FIELD(s.id, ${placeholders})`,
       [...ids, ...ids],
     );
@@ -824,6 +850,15 @@ class ContentZoneModel {
 
   /** Other published, non-default entries in the same module+zone whose window overlaps. */
   async findConflicts(contentModule, zone, startAt, endAt, excludeId = null) {
+    // A splash campaign never competes for its zone, so it has nothing to conflict with.
+    const notSplash = await splashExclusion();
+    if (notSplash && excludeId) {
+      const [[linked]] = await db.query(
+        `SELECT NOT (${NOT_SPLASH_LINKED}) AS linked FROM content_zone_entries WHERE content_id = ?`,
+        [excludeId],
+      );
+      if (Number(linked?.linked)) return [];
+    }
     const params = [
       contentModule,
       zone,
@@ -846,6 +881,7 @@ class ContentZoneModel {
       sql += ` AND content_id != ?`;
       params.push(excludeId);
     }
+    if (notSplash) sql += ` AND ${notSplash}`;
 
     const [rows] = await db.query(sql, params);
 
@@ -978,6 +1014,8 @@ class ContentZoneModel {
               ? JSON.stringify(parseTargetIds(data[key]))
               : null,
           );
+        // An empty date clears it (e.g. removing an end date = no expiry).
+        else if (key === "start_at" || key === "end_at") values.push(data[key] === "" ? null : data[key]);
         else values.push(data[key]);
       }
     }

@@ -306,18 +306,29 @@ class VariantController {
 
   // async reorder variant images
   async reorderVariantImages(req, res) {
-    const { images } = req.body;
+    try {
+      const variantId = Number(req.params.variantId);
+      const { images } = req.body;
 
-    for (const img of images) {
-      await db.execute(
-        `UPDATE product_variant_images 
-       SET sort_order = ? 
-       WHERE image_id = ?`,
-        [img.sort_order, img.image_id],
-      );
+      if (!Array.isArray(images)) {
+        return res.status(400).json({ success: false, message: "images must be an array" });
+      }
+
+      for (const img of images) {
+        // Scoped to the variant in the URL, whose ownership the route checked.
+        await db.execute(
+          `UPDATE product_variant_images
+         SET sort_order = ?
+         WHERE image_id = ? AND variant_id = ?`,
+          [img.sort_order, img.image_id, variantId],
+        );
+      }
+
+      return res.json({ success: true });
+    } catch (err) {
+      console.error("REORDER VARIANT IMAGES ERROR:", err);
+      return res.status(500).json({ success: false, message: "Failed to reorder images" });
     }
-
-    res.json({ success: true });
   }
 }
 module.exports = new VariantController();

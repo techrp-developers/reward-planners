@@ -11,7 +11,9 @@ const { sendOpsAlert } = require("../../../../services/alertService");
 const { sendEcommerceOrderPlacedEmails } = require("../../../../services/mailBuilder/ecommerceOrderPlaced");
 const { runNonBlocking } = require("../../../../utils/nonBlocking");
 const { notifyNewEcommerceOrder } = require("../../../../services/whatsapp/adminNotificationService");
+const { notifyVendorsNewEcommerceOrder } = require("../../../../services/whatsapp/vendorOrderNotification");
 const { notifyUser } = require("../../../common/utils/notification");
+const { resolvePaymentReminder } = require("../../../../services/Todo/checkoutAbandonment");
 const RefundService = require("../controllers/paymentController");
 const {
   consumeWalletReservation,
@@ -90,18 +92,24 @@ async function loadBookingContext(orderId, vendorId) {
   const [items] = await db.query(
     `
     SELECT 
+      oi.order_item_id,
       oi.quantity,
       oi.price,
       oi.final_price,
       oi.reward_discount,
       p.product_name,
       p.hsn_sac_code,
-      v.sku
+      v.sku,
+      v.weight,
+      v.length,
+      v.breadth,
+      v.height
     FROM eorder_items oi
     JOIN eproducts p ON oi.product_id = p.product_id
     JOIN product_variants v ON oi.variant_id = v.variant_id
     WHERE oi.order_id = ?
       AND p.vendor_id = ?
+      AND oi.fulfillment_status <> 'cancelled'
     `,
     [orderId, vendorId],
   );
@@ -491,6 +499,10 @@ async function processShipmentsAfterPayment(orderId) {
           orderId,
           shipment.vendor_id,
         );
+
+        if (!bookingContext.items.length) {
+          throw new Error("No active items left to ship");
+        }
 
         // 4 Call booking API
         const bookingResponse = await courierService.bookShipment(
@@ -956,6 +968,9 @@ async function processEvent(req) {
         [order_id],
       );
 
+      // A "payment incomplete" reminder for this order no longer needs action.
+      await resolvePaymentReminder(conn, "ecommerce", order_id, "paid");
+
       await conn.commit();
 
       notifyUser(
@@ -1009,6 +1024,11 @@ async function processEvent(req) {
       runNonBlocking(
         () => sendEcommerceOrderPlacedEmails(order_id),
         "order placed recipient emails",
+      );
+
+      runNonBlocking(
+        () => notifyVendorsNewEcommerceOrder(order_id),
+        "vendor ecommerce order WhatsApp",
       );
 
       console.log("Ecommerce payment success", {
@@ -1156,6 +1176,7 @@ async function processEvent(req) {
 }
 
 module.exports = {
+  loadBookingContext,
   processEvent,
   processShipmentsAfterPayment,
 };

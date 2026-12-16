@@ -1,6 +1,7 @@
 const { randomUUID } = require('crypto');
 const db = require('../../../../config/database');
 const policy = require('../quizPolicy');
+const { liveQuestions } = require('../quizSchedule');
 const parseJSON = value => typeof value === 'string' ? JSON.parse(value) : value;
 
 // Lock one player row for every mutation: concurrent requests cannot double-score
@@ -17,15 +18,24 @@ async function mutate(req, res, operation) {
     const wasCompleted = state?.status === 'completed';
     const now = Date.now();
     if (operation === 'start') {
-      if (!state || state.status === 'completed') {
-        const [rows] = await connection.query('SELECT id, question, options, correct_index FROM quiz_questions WHERE active = 1 ORDER BY RAND() LIMIT 5');
+      const live = await liveQuestions(connection, now);
+      const scheduleId = live[0]?.schedule_id ?? null;
+      // An unfinished round is resumed, unless a scheduled quiz it does not belong to has gone live.
+      const replaced = scheduleId !== null && state?.scheduleId !== scheduleId;
+      if (!state || state.status === 'completed' || replaced) {
+        let rows = live;
+        if (!rows.length) {
+          // Scheduled questions stay out of the random pool so they are never seen early.
+          [rows] = await connection.query(
+            'SELECT id, question, options, correct_index FROM quiz_questions WHERE active = 1 AND schedule_id IS NULL ORDER BY RAND() LIMIT 5');
+        }
         if (rows.length < policy.RULES.questionCount) {
           const error = new Error('Not enough quiz questions are available yet.');
           error.status = 503;
           throw error;
         }
         state = {
-          id: randomUUID(), status: 'playing', index: 0, score: 0, correctCount: 0, wrongCount: 0,
+          id: randomUUID(), scheduleId, status: 'playing', index: 0, score: 0, correctCount: 0, wrongCount: 0,
           attempts: [], selected: null, feedback: null,
           deadline: now + policy.RULES.secondsPerQuestion * 1000,
           questions: rows.map(row => ({ id: row.id, question: row.question, options: parseJSON(row.options), correctIndex: row.correct_index })),

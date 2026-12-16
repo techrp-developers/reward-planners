@@ -1,3 +1,4 @@
+const maintenanceStatus = require("../../../utils/maintenanceStatus");
 const GlobalModel = require("../models/globalModel");
 const AuthModel = require("../models/authModel");
 const db = require("../../../config/database");
@@ -47,14 +48,15 @@ class GlobalController {
       SELECT
         maintenance_mode,
         drain_mode,
-        maintenance_start_at
+        maintenance_start_at,
+        maintenance_end_at
       FROM app_settings
       LIMIT 1
     `);
 
       return res.json({
         success: true,
-        data: rows[0],
+        data: maintenanceStatus(rows[0]),
       });
     } catch (error) {
       throw error;
@@ -339,3 +341,4 @@ class GlobalController {
   }
 }
 module.exports = new GlobalController();
+  

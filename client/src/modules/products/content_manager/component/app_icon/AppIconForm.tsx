@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { appIconError, saveAppIconCampaign, type AppIconCampaign, type AppIconPlatform } from "../../api/AppIconApi";
 import { appIconLocalInput, overlappingAppIcons } from "../../utils/appIcons";
 
-const ICON_KEYS = ["default", "diwali", "eid", "christmas", "holi", "independence_day", "navratri", "dasera"];
+const ICON_KEYS = ["default", "diwali", "eid", "christmas", "holi", "independence_day", "navratri", "dasera", "new_year"];
 
 const field = "mt-1 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-900 outline-none focus:border-purple-400 focus:ring-2 focus:ring-purple-100";
 interface Props { campaign?: AppIconCampaign; campaigns: AppIconCampaign[]; onClose: () => void; onSaved: () => void }

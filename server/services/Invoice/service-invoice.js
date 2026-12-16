@@ -64,12 +64,17 @@ async function generateInvoice(parentOrderId) {
   );
   const total = Math.max(0, subtotal - rewardDiscount);
 
+  // Service Master GST lines are invoiced from the immutable order snapshot,
+  // never from the current catalogue price.
+  const tax = gstTotals(orders);
+
   // Older cached PDFs may have the correct net total but not contain the
   // reward-discount row. Reuse the cache only for invoices without rewards.
   if (
     existingInvoice &&
     String(existingInvoice.invoice_url || "").endsWith("-branded.pdf") &&
     rewardDiscount === 0 &&
+    !tax &&
     Number(existingInvoice.total_amount) === total
   ) {
     return {
@@ -225,11 +230,30 @@ async function generateInvoice(parentOrderId) {
     const rowBg =
       index % 2 === 0 ? "#FFFFFF" : "#F8FAFC";
     const offer = orderOffer(order, order.price);
+    const gstLine = order.pricing_mode === "fixed_price" && order.gst_amount != null;
+    const rowHeight = gstLine ? 50 : 38;
 
     // Row Background
     doc
-      .rect(50, position, 500, 38)
+      .rect(50, position, 500, rowHeight)
       .fillAndStroke(rowBg, borderColor);
+
+    if (gstLine) {
+      // Amount column shows what was charged for the line (after redeemed coins).
+      doc
+        .fillColor(secondaryColor)
+        .font("Helvetica")
+        .fontSize(8)
+        .text(
+          `${order.variant_code || ""} HSN/SAC ${order.hsn_sac || "-"} · Taxable Rs. ${Number(order.taxable_amount).toFixed(2)} · GST ${Number(order.gst_rate).toFixed(2)}% Rs. ${Number(order.gst_amount).toFixed(2)}` +
+            (Number(order.govt_fee_amount) > 0 ? ` · Govt fee Rs. ${Number(order.govt_fee_amount).toFixed(2)}` : "") +
+            (Number(order.follow_up_fee_amount) > 0 ? ` · Follow-up Rs. ${Number(order.follow_up_fee_amount).toFixed(2)}` : "") +
+            (Number(order.has_additional_fees) === 1 ? " · Additional fees at actuals, billed separately" : ""),
+          120,
+          position + 36,
+          { width: 420, lineBreak: false }
+        );
+    }
 
     // Row Data
     doc
@@ -239,7 +263,7 @@ async function generateInvoice(parentOrderId) {
       .text(index + 1, 70, position + 13)
       .text(order.service_name, 120, position + (offer ? 7 : 13))
       .text(
-        `Rs. ${Number(order.price).toFixed(2)}`,
+        `Rs. ${Number(gstLine ? order.final_payable_amount : order.price).toFixed(2)}`,
         450,
         position + 13
       );
@@ -256,7 +280,7 @@ async function generateInvoice(parentOrderId) {
         );
     }
 
-    position += 38;
+    position += rowHeight;
   });
 
   // --------------------------------------------------
@@ -265,8 +289,34 @@ async function generateInvoice(parentOrderId) {
 
   position += 25;
 
+  if (tax) {
+    // GST summary (left) — figures come from order-time snapshots.
+    const lines = [
+      ["Taxable value", tax.taxable],
+      ...(tax.split
+        ? [["CGST", tax.cgst], ["SGST", tax.sgst], ["IGST", tax.igst]].filter(([, value]) => value > 0)
+        : [["GST", tax.gst]]),
+      ...(tax.govt > 0 ? [["Govt / statutory fees", tax.govt]] : []),
+      ...(tax.followUp > 0 ? [["Follow-up fees (incl. GST)", tax.followUp]] : []),
+      ...(tax.redeemed > 0 ? [["Reward redemption (in taxable value)", -tax.redeemed]] : []),
+    ];
+    doc.roundedRect(50, position, 240, 30 + lines.length * 18, 8).fillAndStroke(lightBg, borderColor);
+    doc.fillColor(primaryColor).font("Helvetica-Bold").fontSize(10).text("Tax summary", 62, position + 10);
+    doc.font("Helvetica").fontSize(9);
+    lines.forEach(([label, value], i) => {
+      doc.fillColor(secondaryColor).text(label, 62, position + 28 + i * 18)
+        .text(`${value < 0 ? "- " : ""}Rs. ${Math.abs(value).toFixed(2)}`, 190, position + 28 + i * 18, { align: "right", width: 90 });
+    });
+    const meta = [process.env.SERVICE_SUPPLIER_GSTIN ? `Supplier GSTIN: ${process.env.SERVICE_SUPPLIER_GSTIN}` : null, tax.placeOfSupply ? `Place of supply: ${tax.placeOfSupply}` : null].filter(Boolean).join("   ");
+    if (meta) doc.fontSize(8).fillColor(secondaryColor).text(meta, 50, position + 34 + lines.length * 18, { width: 240 });
+  }
+
+  // GST lines are listed at their charged amount; only legacy lines carry a separate reward discount.
+  const shownSubtotal = tax ? tax.shownSubtotal : subtotal;
+  const shownDiscount = tax ? tax.legacyRewardDiscount : rewardDiscount;
+
   doc
-    .roundedRect(300, position, 250, rewardDiscount > 0 ? 105 : 75, 8)
+    .roundedRect(300, position, 250, shownDiscount > 0 ? 105 : 75, 8)
     .fillAndStroke(lightBg, borderColor);
 
   doc
@@ -274,21 +324,21 @@ async function generateInvoice(parentOrderId) {
     .font("Helvetica")
     .fontSize(11)
     .text("Subtotal", 320, position + 15)
-    .text(`Rs. ${subtotal.toFixed(2)}`, 430, position + 15, { align: "right", width: 100 });
+    .text(`Rs. ${shownSubtotal.toFixed(2)}`, 430, position + 15, { align: "right", width: 100 });
 
-  if (rewardDiscount > 0) {
+  if (shownDiscount > 0) {
     doc
       .fillColor(successColor)
       .text("Reward Discount", 320, position + 38)
-      .text(`- Rs. ${rewardDiscount.toFixed(2)}`, 430, position + 38, { align: "right", width: 100 });
+      .text(`- Rs. ${shownDiscount.toFixed(2)}`, 430, position + 38, { align: "right", width: 100 });
   }
 
   doc
     .fillColor(successColor)
     .font("Helvetica-Bold")
     .fontSize(18)
-    .text("Total", 320, position + (rewardDiscount > 0 ? 70 : 42))
-    .text(`Rs. ${Number(total).toFixed(2)}`, 420, position + (rewardDiscount > 0 ? 70 : 42), { align: "right", width: 110 });
+    .text("Total", 320, position + (shownDiscount > 0 ? 70 : 42))
+    .text(`Rs. ${Number(total).toFixed(2)}`, 420, position + (shownDiscount > 0 ? 70 : 42), { align: "right", width: 110 });
 
   // --------------------------------------------------
   // FOOTER
@@ -355,6 +405,16 @@ async function generateInvoice(parentOrderId) {
       [parentOrderId, invoiceNumber, fileName, total]
     );
   }
+  if (tax) {
+    await db.execute(
+      `UPDATE service_invoices SET taxable_amount = ?, gst_amount = ?, cgst_amount = ?, sgst_amount = ?, igst_amount = ?,
+         govt_fee_amount = ?, follow_up_fee_amount = ?, supplier_gstin = ?, place_of_supply = ?, tax_breakdown = ?
+       WHERE parent_order_id = ?`,
+      [tax.taxable.toFixed(2), tax.gst.toFixed(2), tax.split ? tax.cgst.toFixed(2) : null, tax.split ? tax.sgst.toFixed(2) : null,
+        tax.split ? tax.igst.toFixed(2) : null, tax.govt.toFixed(2), tax.followUp.toFixed(2), process.env.SERVICE_SUPPLIER_GSTIN || null,
+        tax.placeOfSupply, JSON.stringify(tax.lines), parentOrderId]
+    );
+  }
 
   // --------------------------------------------------
   // RETURN RESPONSE
@@ -370,6 +430,42 @@ async function generateInvoice(parentOrderId) {
   };
 }
 
+/**
+ * Totals for Service Master GST lines (pricing_mode = fixed_price), read only from
+ * the order snapshot. Returns null when the invoice has no GST lines.
+ * Amounts are summed in paise to avoid floating-point drift.
+ */
+function gstTotals(orders) {
+  const gstLines = orders.filter((order) => order.pricing_mode === "fixed_price" && order.gst_amount != null);
+  if (!gstLines.length) return null;
+  const paise = (value) => Math.round(Number(value || 0) * 100);
+  const sum = (rows, key) => rows.reduce((total, row) => total + paise(row[key]), 0) / 100;
+  const split = gstLines.every((order) => order.cgst_amount != null || order.igst_amount != null);
+  const legacy = orders.filter((order) => !gstLines.includes(order));
+  const snapshotOf = (order) => { try { return JSON.parse(order.pricing_snapshot || "{}"); } catch { return {}; } };
+  return {
+    taxable: sum(gstLines, "taxable_amount"),
+    gst: sum(gstLines, "gst_amount"),
+    cgst: sum(gstLines, "cgst_amount"),
+    sgst: sum(gstLines, "sgst_amount"),
+    igst: sum(gstLines, "igst_amount"),
+    split,
+    govt: sum(gstLines, "govt_fee_amount"),
+    followUp: sum(gstLines, "follow_up_fee_amount"),
+    redeemed: sum(gstLines, "reward_coins_used"),
+    shownSubtotal: (gstLines.reduce((t, o) => t + paise(o.final_payable_amount), 0) + legacy.reduce((t, o) => t + paise(o.price), 0)) / 100,
+    legacyRewardDiscount: sum(legacy, "reward_coins_used"),
+    placeOfSupply: snapshotOf(gstLines[0]).customer_state || null,
+    lines: gstLines.map((order) => ({
+      order_id: order.id, variant_code: order.variant_code, hsn_sac: order.hsn_sac, taxable_amount: order.taxable_amount,
+      gst_rate: order.gst_rate, gst_amount: order.gst_amount, cgst_amount: order.cgst_amount, sgst_amount: order.sgst_amount,
+      igst_amount: order.igst_amount, govt_fee_amount: order.govt_fee_amount, follow_up_fee_amount: order.follow_up_fee_amount,
+      final_payable_amount: order.final_payable_amount, has_additional_fees: order.has_additional_fees,
+    })),
+  };
+}
+
 module.exports = {
   generateInvoice,
+  gstTotals,
 };

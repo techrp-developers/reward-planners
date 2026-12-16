@@ -1,3 +1,4 @@
+import ProductSectionPicker from "../components/ProductSectionPicker";
 import React, { useState, useEffect, useRef } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { api } from "../../../common/api/api";
@@ -163,6 +164,7 @@ const initialProductData: ProductData = {
 export default function ProductListingDynamic() {
   const [product, setProduct] = useState<ProductData>(initialProductData);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [sectionIds, setSectionIds] = useState<number[] | undefined>(undefined);
   const [categories, setCategories] = useState<Category[]>([]);
   const [subCategories, setSubCategories] = useState<SubCategory[]>([]);
   const [subSubCategories, setSubSubCategories] = useState<SubSubCategory[]>(
@@ -536,7 +538,9 @@ export default function ProductListingDynamic() {
       if (product.productImages.length === 0)
         throw new Error("Cover image is required");
 
+      if (sectionIds === undefined) throw new Error("Please wait for sections to load, or retry loading them.");
       const formData = new FormData();
+      formData.append("section_ids", JSON.stringify(sectionIds));
       if (product.categoryId)
         formData.append("category_id", product.categoryId.toString());
       if (product.subCategoryId)
@@ -615,6 +619,7 @@ export default function ProductListingDynamic() {
       setManualOriginal(null);
       setPreparedManually(false);
       setProduct(initialProductData);
+      setSectionIds([]);
       setDocFiles({});
       setRequiredDocs([]);
       if (product.productVideo) URL.revokeObjectURL(product.productVideo.url);
@@ -755,6 +760,7 @@ export default function ProductListingDynamic() {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
+          <ProductSectionPicker value={sectionIds} onChange={setSectionIds} disabled={isSubmitting} />
         {/* ── CATEGORY SELECTION ── */}
         <section
           className="bg-white rounded-2xl p-6 sm:p-8 border border-gray-100 shadow-sm"

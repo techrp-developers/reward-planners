@@ -4,6 +4,7 @@ const db = require("../../../../config/database");
 const {
   DELIVERY_PREFERENCES,
 } = require("../../../../services/courier/courierPolicy");
+const { parseCartItemIds } = require("../utils/cartSelection");
 
 const isValidDeliveryPreference = (value) =>
   value === undefined ||
@@ -54,6 +55,8 @@ class CheckoutController {
         });
       }
 
+      const cartItemIds = parseCartItemIds(req.body?.cart_item_ids);
+
       const orderId = await CheckoutModel.checkoutCart(
         userId,
         companyId,
@@ -62,6 +65,7 @@ class CheckoutController {
         expectedTotal,
         expectedRedeemable,
         req.body?.delivery_preference,
+        cartItemIds,
       );
 
       return res.json({
@@ -71,6 +75,12 @@ class CheckoutController {
       });
     } catch (error) {
       console.error("Checkout cart error:", error);
+
+      if (error.message === "INVALID_CART_SELECTION") {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid cart_item_ids" });
+      }
 
       if (error.message === "CART_EMPTY") {
         return res
@@ -100,7 +110,7 @@ class CheckoutController {
       }
 
       if (
-        ["WALLET_BALANCE_CHANGED", "CHECKOUT_CHANGED", "FLASH_SALE_LIMIT_EXCEEDED"].includes(error.message)
+        ["WALLET_BALANCE_CHANGED", "CHECKOUT_CHANGED", "CART_SELECTION_CHANGED", "FLASH_SALE_LIMIT_EXCEEDED"].includes(error.message)
       ) {
         return res.status(409).json({
           success: false,
@@ -320,11 +330,14 @@ class CheckoutController {
         });
       }
 
+      const cartItemIds = parseCartItemIds(req.query.cart_item_ids);
+
       const checkoutData = await CheckoutModel.getCheckoutCart(
         userId,
         use_rewards === "true",
         addressId,
         delivery_preference,
+        cartItemIds,
       );
 
       return res.json({
@@ -334,6 +347,19 @@ class CheckoutController {
       });
     } catch (error) {
       console.error("Checkout cart fetch error:", error);
+
+      if (error.message === "INVALID_CART_SELECTION") {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid cart_item_ids" });
+      }
+
+      if (error.message === "CART_SELECTION_CHANGED") {
+        return res.status(409).json({
+          success: false,
+          message: "Selected items are no longer in your cart. Please review your cart.",
+        });
+      }
 
       if (error.message === "CART_EMPTY") {
         return res.status(400).json({

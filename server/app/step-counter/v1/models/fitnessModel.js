@@ -62,7 +62,7 @@ class FitnessModel {
 
   async getTodaySteps(customerId, date) {
     const [rows] = await db.execute(
-      `SELECT * FROM fitness_steps WHERE user_id = ? AND step_date = ?`,
+      `SELECT step_id, steps FROM fitness_steps WHERE user_id = ? AND step_date = ?`,
       [customerId, date],
     );
     return rows[0];
@@ -77,7 +77,7 @@ class FitnessModel {
   async getRecentlyUpdatedStepsForDates(customerId, dates, recencyMinutes, conn = db) {
     const placeholders = dates.map(() => "?").join(", ");
     const [rows] = await conn.execute(
-      `SELECT * FROM fitness_steps
+      `SELECT step_date FROM fitness_steps
        WHERE user_id = ? AND step_date IN (${placeholders})
        AND updated_at >= DATE_SUB(NOW(), INTERVAL ? MINUTE)
        ORDER BY updated_at DESC LIMIT 1`,
@@ -88,7 +88,8 @@ class FitnessModel {
 
   async getGoal(customerId) {
     const [rows] = await db.execute(
-      `SELECT * FROM fitness_goals WHERE user_id = ? ORDER BY goal_id DESC LIMIT 1`,
+      `SELECT goal_id, daily_steps, daily_active_minutes, start_date
+       FROM fitness_goals WHERE user_id = ? ORDER BY goal_id DESC LIMIT 1`,
       [customerId],
     );
     return rows[0];

@@ -1,5 +1,6 @@
 const cron = require("node-cron");
 const db = require("../../config/database");
+const maintenanceStatus = require("../../utils/maintenanceStatus");
 const { cronPing, checkCronHealth } = require("../../services/cronMonitor");
 
 cron.schedule("* * * * *", async () => {
@@ -24,10 +25,8 @@ cron.schedule("* * * * *", async () => {
     // START MAINTENANCE
     // ===============================
     if (
-      settings.drain_mode &&
-      !settings.maintenance_mode &&
-      settings.maintenance_start_at &&
-      now >= new Date(settings.maintenance_start_at)
+      Number(settings.maintenance_mode) !== 1 &&
+      maintenanceStatus(settings, now.getTime()).maintenance_mode === 1
     ) {
       await db.execute(
         `
@@ -45,7 +44,6 @@ cron.schedule("* * * * *", async () => {
     // END MAINTENANCE
     // ===============================
     if (
-      settings.maintenance_mode &&
       settings.maintenance_end_at &&
       now >= new Date(settings.maintenance_end_at)
     ) {

@@ -1,12 +1,5 @@
 const db = require("../../../../config/database");
 
-// helper function
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
-
 class ServiceBundleModel {
   async getBundleItems(bundleId) {
     const [rows] = await db.execute(

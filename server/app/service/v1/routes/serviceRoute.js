@@ -1,5 +1,6 @@
 const express = require("express");
 const router = express.Router();
+const {managedCatalogueOnly}=require('../middlewares/managerScope');
 const ServiceController = require("../controllers/serviceController");
 const upload = require("../../../../middleware/mediaUpload/serviceCategoryUpload");
 const {
@@ -38,6 +39,7 @@ router.post(
   "/create-service",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managedCatalogueOnly,
   upload.single("service_image"),
   ServiceController.createService,
 );
@@ -47,6 +49,7 @@ router.put(
   "/update/:id",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managedCatalogueOnly,
   upload.single("service_image"),
   ServiceController.updateService,
 );
@@ -56,6 +59,7 @@ router.delete(
   "/remove/:id",
   authenticateToken,
   authorizeRoles("vendor_manager", "service_manager", "admin"),
+  managedCatalogueOnly,
   ServiceController.deleteService,
 );
 
@@ -66,16 +70,29 @@ router.post("/feedback", auth, ServiceController.submitFeedback);
 
 // Api for advertisement
 router.get("/home", ServiceController.getHomeSections);
+router.get("/home/sections/:sectionKey", ServiceController.getHomeSectionItems);
 
 // Related
 router.get("/related/:serviceId", ServiceController.getRelatedServices);
+
+// Support contact, trust statistics and wallet capabilities (replaces the app's static supportConfig)
+router.get("/support-config", ServiceController.getSupportConfig);
+
+// Home sections are managed through Service Manager → Home Screen Management
+// (draft → validate → publish). Direct writes here would bypass validation and be
+// overwritten on the next publish, so they are refused. Audit 2026-12-02: no caller
+// in the dashboard, the mobile app or other local projects. Reads remain available.
+function homeLayoutManaged(req, res) {
+  console.warn(`[service home] blocked legacy write ${req.method} ${req.originalUrl} by user ${req.user?.user_id}`);
+  res.status(409).json({ success: false, code: "HOME_LAYOUT_MANAGED", message: "Home sections are managed in Service Manager → Home Screen Management. Edit the draft there and publish it." });
+}
 
 // Admin create home section(banners,quick services etc)
 router.post(
   "/home-sections",
   authenticateToken,
   authorizeRoles("vendor_manager", "admin"),
-  ServiceController.createHomeSection,
+  homeLayoutManaged,
 );
 
 // Admin home section details
@@ -91,7 +108,7 @@ router.put(
   "/home-sections/:id",
   authenticateToken,
   authorizeRoles("vendor_manager", "admin"),
-  ServiceController.updateHomeSection,
+  homeLayoutManaged,
 );
 
 // Admin home section delete
@@ -99,7 +116,7 @@ router.delete(
   "/home-sections/:id",
   authenticateToken,
   authorizeRoles("vendor_manager", "admin"),
-  ServiceController.deleteHomeSection,
+  homeLayoutManaged,
 );
 
 // ===========================Add items to sections======================================================
@@ -108,7 +125,7 @@ router.post(
   "/home-sections/:sectionId/items",
   authenticateToken,
   authorizeRoles("vendor_manager", "admin"),
-  ServiceController.addSectionItem,
+  homeLayoutManaged,
 );
 
 // Admin Get section items
@@ -124,7 +141,7 @@ router.delete(
   "/home-section-items/:id",
   authenticateToken,
   authorizeRoles("vendor_manager", "admin"),
-  ServiceController.deleteSectionItem,
+  homeLayoutManaged,
 );
 
 // ===============================Admin related api's====================================================================

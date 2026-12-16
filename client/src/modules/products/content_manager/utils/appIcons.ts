@@ -1,6 +1,6 @@
 import type { AppIconCampaign } from "../api/AppIconApi";
 
-export const ANDROID_KEYS_WITH_ARTWORK: readonly string[] = ["default", "diwali", "navratri", "dasera"];
+export const ANDROID_KEYS_WITH_ARTWORK: readonly string[] = ["default", "diwali", "navratri", "dasera", "new_year"];
 
 export function parseAppIconDate(value: string): Date {
   const iso = value.replace(" ", "T");

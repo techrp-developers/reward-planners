@@ -1,5 +1,54 @@
 const db = require("../config/database");
 
+// Product lists look up rewards once per product, all at the same moment.
+// Lookups made in the same tick are collected here and answered by one query.
+let pendingRewardLookups = [];
+
+function flushRewardLookups(model) {
+  const lookups = pendingRewardLookups;
+  pendingRewardLookups = [];
+
+  if (lookups.length === 1) {
+    const [only] = lookups;
+    model.queryProductRewards(only.item).then(only.resolve, only.reject);
+    return;
+  }
+
+  model.fetchCandidateRules(lookups.map((lookup) => lookup.item)).then(
+    (rows) => {
+      for (const { item, resolve } of lookups) {
+        resolve(
+          rows.filter(
+            (row) =>
+              ruleTargetsItem(row, item) && ruleCoversAmount(row, item.orderAmount),
+          ),
+        );
+      }
+    },
+    (error) => lookups.forEach((lookup) => lookup.reject(error)),
+  );
+}
+
+// Same targeting match as the WHERE clause of the single-item query.
+function ruleTargetsItem(row, item) {
+  const is = (column, id) => column != null && Number(column) === Number(id);
+  return (
+    (is(row.variant_id, item.variantId) && is(row.product_id, item.productId)) ||
+    (is(row.product_id, item.productId) && row.variant_id == null) ||
+    is(row.subcategory_id, item.subcategoryId) ||
+    is(row.category_id, item.categoryId) ||
+    (row.product_id == null && row.variant_id == null && row.category_id == null && row.subcategory_id == null)
+  );
+}
+
+// Same price band as the single-item query (a max of 0 or NULL is unbounded).
+function ruleCoversAmount(row, orderAmount) {
+  if (row.min_order_amount == null) return false;
+  const amount = Number(orderAmount);
+  const max = row.max_order_amount == null ? 0 : Number(row.max_order_amount);
+  return amount >= Number(row.min_order_amount) && (max === 0 || amount <= max);
+}
+
 class RewardModel {
   // check logs
   async checkEventLog(conn, user_id, source_type, reference_id) {
@@ -179,6 +228,25 @@ class RewardModel {
   ) {
     if (!isDiscountEligible) return [];
 
+    return new Promise((resolve, reject) => {
+      pendingRewardLookups.push({
+        item: {
+          productId: product_id,
+          variantId: variant_id,
+          categoryId: category_id,
+          subcategoryId: subcategory_id,
+          orderAmount: order_amount,
+        },
+        resolve,
+        reject,
+      });
+      if (pendingRewardLookups.length === 1) {
+        process.nextTick(flushRewardLookups, this);
+      }
+    });
+  }
+
+  async queryProductRewards({ productId, variantId, categoryId, subcategoryId, orderAmount }) {
     const [rows] = await db.execute(
       `
     SELECT
@@ -221,41 +289,26 @@ class RewardModel {
       rr.priority ASC
     `,
       [
-        variant_id || 0,
-        product_id || 0,
-        product_id || 0,
-        subcategory_id || 0,
-        category_id || 0,
-        order_amount,
-        order_amount,
+        variantId || 0,
+        productId || 0,
+        productId || 0,
+        subcategoryId || 0,
+        categoryId || 0,
+        orderAmount,
+        orderAmount,
       ],
     );
 
     return rows;
   }
 
-  // Batched sibling of getProductRewards — for a whole PAGE of items (e.g.
-  // AllProductsPage) instead of one. Fetches every specificity-matching
-  // mapping+rule row for the WHOLE batch in a single query, deliberately
-  // omitting the per-item order_amount price-band filter (each item has its
-  // own price) — callers must still run each item's candidate rules through
-  // resolveRedemption/calculateReward (server/app/ecommerce/v1/utils/
-  // rewardCalculate.js), which already do that price-band/active/redemption-
-  // capability filtering in pure JS given a rules array. This avoids N
-  // round trips without touching that filtering logic at all — same rules,
-  // same math, just fetched once instead of once per item.
-  //
-  // items: [{ productId, variantId, categoryId, subcategoryId, isDiscountEligible }]
-  // Returns a Map<string, row[]> keyed by `${productId}:${variantId}` —
-  // callers look up their own item's candidate rules by that key.
-  async getProductRewardsBatch(items) {
-    const eligible = items.filter((item) => item.isDiscountEligible && item.productId != null);
-    if (!eligible.length) return new Map();
-
-    const productIds = [...new Set(eligible.map((item) => item.productId))];
-    const variantIds = [...new Set(eligible.map((item) => item.variantId).filter((id) => id != null))];
-    const categoryIds = [...new Set(eligible.map((item) => item.categoryId).filter((id) => id != null))];
-    const subcategoryIds = [...new Set(eligible.map((item) => item.subcategoryId).filter((id) => id != null))];
+  // Every active mapping that targets any of the items, in one query, in the
+  // same order as the single-item query. Price bands are not applied here.
+  async fetchCandidateRules(items) {
+    const productIds = [...new Set(items.map((item) => item.productId).filter((id) => id != null))];
+    const variantIds = [...new Set(items.map((item) => item.variantId).filter((id) => id != null))];
+    const categoryIds = [...new Set(items.map((item) => item.categoryId).filter((id) => id != null))];
+    const subcategoryIds = [...new Set(items.map((item) => item.subcategoryId).filter((id) => id != null))];
 
     const inClause = (column, ids) => `${column} IN (${ids.map(() => "?").join(",")})`;
 
@@ -265,12 +318,14 @@ class RewardModel {
     const conditions = [];
     const params = [];
 
-    if (variantIds.length) {
+    if (variantIds.length && productIds.length) {
       conditions.push(`(${inClause("prs.variant_id", variantIds)} AND ${inClause("prs.product_id", productIds)})`);
       params.push(...variantIds, ...productIds);
     }
-    conditions.push(`(${inClause("prs.product_id", productIds)} AND prs.variant_id IS NULL)`);
-    params.push(...productIds);
+    if (productIds.length) {
+      conditions.push(`(${inClause("prs.product_id", productIds)} AND prs.variant_id IS NULL)`);
+      params.push(...productIds);
+    }
 
     if (subcategoryIds.length) {
       conditions.push(inClause("prs.subcategory_id", subcategoryIds));
@@ -304,9 +359,38 @@ class RewardModel {
     WHERE prs.is_active = 1
       AND rr.is_active = 1
       AND (${conditions.join(" OR ")})
+    ORDER BY
+      target_rank,
+      rr.min_order_amount DESC,
+      COALESCE(rr.max_order_amount, 999999999) ASC,
+      prs.priority ASC,
+      rr.priority ASC
     `,
       params,
     );
+
+    return rows;
+  }
+
+  // Batched sibling of getProductRewards — for a whole PAGE of items (e.g.
+  // AllProductsPage) instead of one. Fetches every specificity-matching
+  // mapping+rule row for the WHOLE batch in a single query, deliberately
+  // omitting the per-item order_amount price-band filter (each item has its
+  // own price) — callers must still run each item's candidate rules through
+  // resolveRedemption/calculateReward (server/app/ecommerce/v1/utils/
+  // rewardCalculate.js), which already do that price-band/active/redemption-
+  // capability filtering in pure JS given a rules array. This avoids N
+  // round trips without touching that filtering logic at all — same rules,
+  // same math, just fetched once instead of once per item.
+  //
+  // items: [{ productId, variantId, categoryId, subcategoryId, isDiscountEligible }]
+  // Returns a Map<string, row[]> keyed by `${productId}:${variantId}` —
+  // callers look up their own item's candidate rules by that key.
+  async getProductRewardsBatch(items) {
+    const eligible = items.filter((item) => item.isDiscountEligible && item.productId != null);
+    if (!eligible.length) return new Map();
+
+    const rows = await this.fetchCandidateRules(eligible);
 
     // Group into per-item candidate lists by re-checking each row against
     // every item's own specificity chain — same logical match the single-

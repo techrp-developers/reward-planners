@@ -44,6 +44,6 @@ test("overlap excludes other platforms, disabled campaigns, and the edited row",
 });
 
 test("Android artwork gates keys that are not bundled yet", () => {
-  for (const key of ["default", "diwali", "navratri", "dasera"]) assert.ok(helpers.ANDROID_KEYS_WITH_ARTWORK.includes(key));
+  for (const key of ["default", "diwali", "navratri", "dasera", "new_year"]) assert.ok(helpers.ANDROID_KEYS_WITH_ARTWORK.includes(key));
   for (const key of ["eid", "christmas", "holi", "independence_day"]) assert.ok(!helpers.ANDROID_KEYS_WITH_ARTWORK.includes(key));
 });

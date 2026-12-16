@@ -24,8 +24,11 @@ const clientOnboardingOtpRoutes = require("./clientOnboardingOtpRoutes");
 const clientOnboardingReviewRoutes = require("./clientOnboardingReviewRoutes");
 const supportTicketRoutes = require("./supportTicketRoutes");
 const pollRoutes = require("./pollRoutes");
+const quizScheduleRoutes = require("./quizScheduleRoutes");
+const { adminRouter: externalServicesAdmin } = require("../app/ExternalServices/CleaningResto");
 
 // dashboard Routes
+router.use("/manager/app-settings", require("./appSettingsRoute"));
 // Expose app-global endpoints when this router is mounted at /api/crm.
 router.use("/v1/global", require("../app/common/routes/globalRoute"));
 // BBPS operator logos are managed from the vendor manager portal.
@@ -36,6 +39,7 @@ router.use("/auth", authRoutes);
 router.use("/vendor", vendorRoutes);
 router.use("/manager", managerRoutes);
 router.use("/product", productRoutes);
+router.use("/store-sections", require("./storeSectionRoutes"));
 router.use("/variant", variantRoutes);
 router.use("/category", categoryRoutes);
 router.use("/warehouse", wareHouseRoutes);
@@ -48,13 +52,19 @@ router.use("/reward", rewardRoutes);
 router.use("/logistics", logisticRoutes);
 router.use("/company", companyRoutes);
 router.use("/maintenance", maintenanceRoutes);
-router.use("/campaign", campaignRoutes);
-router.use("/content", contentRoutes);
+// Campaign and Vendor Manager CMS changes alter the public Service Home response.
+const { invalidateOnWrite: clearServiceHome } = require("../app/service/v1/utils/serviceHomeCache");
+router.use("/campaign", clearServiceHome("campaign"), campaignRoutes);
+router.use("/content", clearServiceHome("cms content"), contentRoutes);
 router.use("/employees", employeeRoutes);
+router.use("/corporate-gifting", require("./corporateGiftingRoutes"));
+router.use("/celebrations", require("./celebrationRoutes"));
 router.use("/company-wallet", companyWalletRoutes);
 router.use("/client-onboarding/otp", clientOnboardingOtpRoutes);
 router.use("/client-onboarding/reviews", clientOnboardingReviewRoutes);
 router.use("/manager", supportTicketRoutes);
 router.use("/polls", pollRoutes);
+router.use("/quiz-schedules", quizScheduleRoutes);
+router.use("/admin/external-services", externalServicesAdmin);
 
 module.exports = router;

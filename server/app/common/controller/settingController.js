@@ -1,3 +1,4 @@
+const maintenanceStatus = require("../../../utils/maintenanceStatus");
 const db = require("../../../config/database");
 
 class SettingController {
@@ -30,7 +31,7 @@ class SettingController {
 
       return res.status(200).json({
         success: true,
-        data: settings,
+        data: maintenanceStatus(settings),
       });
     } catch (error) {
       console.error("Error fetching app settings:", error);

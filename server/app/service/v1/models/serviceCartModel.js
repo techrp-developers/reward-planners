@@ -1,3 +1,4 @@
+const ServiceMoney=require("../utils/serviceMoney");
 const db = require("../../../../config/database");
 const {
   getBestServiceOffers,
@@ -5,6 +6,8 @@ const {
   getBestBundleOffer,
   splitBundleOffer,
 } = require("../utils/serviceOffers");
+const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
+const { activeDocumentsSql } = require("../utils/serviceReadinessSchema");
 
 // helper function
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
@@ -72,7 +75,20 @@ class ServiceCartModel {
   }
 
   // get cart items, priced live (pass the checkout transaction's connection)
-  async getCart(cartId, conn = db) {
+  // selectedIds (optional): only those lines. A bundle is one unit, so choosing
+  // any line of a bundle brings in the rest of that bundle's lines.
+  async getCart(cartId, conn = db, selectedIds = null) {
+    const marks = selectedIds ? selectedIds.map(() => "?").join(",") : "";
+    const selectionSql = selectedIds
+      ? `AND (ci.id IN (${marks}) OR ci.bundle_id IN (
+           SELECT sel.bundle_id FROM service_cart_items sel
+           WHERE sel.cart_id = ? AND sel.bundle_id IS NOT NULL
+             AND sel.id IN (${marks})))`
+      : "";
+    const selectionParams = selectedIds
+      ? [...selectedIds, cartId, ...selectedIds]
+      : [];
+
     const [rows] = await conn.execute(
       `
       SELECT 
@@ -120,12 +136,25 @@ class ServiceCartModel {
       LEFT JOIN service_bundle_items bi ON bi.bundle_id = ci.bundle_id
         AND bi.service_id = ci.service_id
         AND bi.variant_id = ci.variant_id
-      LEFT JOIN service_documents sd ON sd.service_id = s.id
+      LEFT JOIN service_documents sd ON sd.service_id = s.id${await activeDocumentsSql(conn, "sd")}
 
       WHERE ci.cart_id = ?
+      ${selectionSql}
+      ${conn!==db?'FOR UPDATE':''}
       `,
-      [cartId],
+      [cartId, ...selectionParams],
     );
+
+    // every selected line must still be in this user's cart
+    if (selectedIds) {
+      const found = new Set(rows.map((row) => Number(row.id)));
+      if (selectedIds.some((id) => !found.has(id))) {
+        throw Object.assign(
+          new Error("Selected items are no longer in your cart. Please review your cart."),
+          { status: 409 },
+        );
+      }
+    }
 
     const itemMap = {};
     const bundles = {};
@@ -148,6 +177,10 @@ class ServiceCartModel {
           id: item.id,
           quantity: item.quantity,
           price,
+          // Price recorded when the line was added; compared below to flag changes.
+          stored_price: item.price === null ? null : Number(item.price),
+          // Offer price is a professional fee (excl. GST) for fixed-price variants.
+          offer_fee: isOffer ? offer.price : null,
           is_offer: isOffer,
           promotional_content_id: isOffer ? offer.contentId : null,
           flash_sale_campaign_id: isOffer ? offer.campaignId : null,
@@ -202,6 +235,14 @@ class ServiceCartModel {
       }
     });
 
+    // Service Master pricing: GST-priced standalone lines, inclusive bundle fallbacks.
+    const lines = Object.values(itemMap);
+    await priceStandaloneLines(lines.filter((line) => !line.bundle_id), conn, { onEnquiry: "flag" });
+    await bundleIndividualPrices(lines.filter((line) => line.bundle_id), conn, "variant_id", "individual_price", { onEnquiry: "flag" });
+    for (const line of lines) {
+      if (!line.bundle_id) line.price_changed = line.stored_price !== null && line.stored_price !== Number(line.price);
+    }
+
     //  Group into bundles
     const individual_items = [];
 
@@ -245,7 +286,7 @@ class ServiceCartModel {
       const bundleOffer = shouldApplyBundlePrice
         ? await getBestBundleOffer(
           bundle.bundle_id,
-          prices.reduce((sum, price) => sum + price, 0),
+          Number(ServiceMoney.sum(prices)),
           conn,
         )
         : null;
@@ -253,7 +294,7 @@ class ServiceCartModel {
       const offerParts = offerTotal === null ? [] : splitBundleOffer(prices, offerTotal);
       bundle.is_offer = offerTotal !== null;
       bundle.content_id = bundleOffer ? bundleOffer.contentId : null;
-      bundle.regular_bundle_total = prices.reduce((sum, price) => sum + price, 0);
+      bundle.regular_bundle_total = Number(ServiceMoney.sum(prices));
 
       bundle.items.forEach((item, index) => {
         const price = offerTotal !== null
@@ -266,7 +307,7 @@ class ServiceCartModel {
         item.promotional_content_id = bundle.content_id;
         item.rewards = serviceOfferRewards(item.price, item, offerTotal !== null);
         if (offerTotal !== null) item.can_redeem_reward = 0;
-        bundle.bundle_total += item.price * (item.quantity || 1);
+        bundle.bundle_total = Number(ServiceMoney.sum([bundle.bundle_total,ServiceMoney.line(item.price,item.quantity||1)]));
       });
     }
 
@@ -312,6 +353,15 @@ class ServiceCartModel {
       `DELETE FROM service_cart_items 
      WHERE cart_id = ? AND bundle_id = ?`,
       [cartId, bundleId],
+    );
+  }
+
+  // remove specific lines (the ones just checked out)
+  async removeItems(cartId, itemIds, conn = db) {
+    if (!itemIds.length) return;
+    await conn.execute(
+      `DELETE FROM service_cart_items WHERE cart_id = ? AND id IN (${itemIds.map(() => "?").join(",")})`,
+      [cartId, ...itemIds],
     );
   }
 

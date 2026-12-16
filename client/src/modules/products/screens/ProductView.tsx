@@ -1,3 +1,4 @@
+import ProductSectionsDisplay, { type ProductSection } from "../components/ProductSectionsDisplay";
 import { useState, useEffect } from "react";
 import type { ChangeEvent } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -134,6 +135,7 @@ type ProductVariant = {
 };
 
 interface ProductView {
+  sections?: ProductSection[];
   productId?: number | string;
   productName?: string;
   brandName?: string;
@@ -235,6 +237,7 @@ export default function ReviewProductPage() {
         description: raw.description ?? "",
         shortDescription: raw.short_description ?? raw.shortDescription ?? "",
         brandDescription: raw.brand_description ?? raw.brandDescription ?? "",
+        sections: Array.isArray(raw.sections) ? raw.sections : [],
         categoryId: raw.category_id ?? raw.categoryId ?? null,
         subCategoryId: raw.subcategory_id ?? raw.subCategoryId ?? null,
         subSubCategoryId:
@@ -465,6 +468,7 @@ export default function ReviewProductPage() {
               title="Category Selection"
               description="Category, sub-category and type"
             />
+            <ProductSectionsDisplay sections={product.sections} />
 
             <div className="grid grid-cols-1 gap-6 md:grid-cols-3">
               <div>

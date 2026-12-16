@@ -1,4 +1,5 @@
 const CartModel = require("../models/cartModel");
+const { parseCartItemIds } = require("../utils/cartSelection");
 
 const db = require("../../../../config/database");
 const fs = require("fs");
@@ -48,13 +49,32 @@ class CartController {
 
       const useRewards = req.query.use_rewards === "true";
 
-      const summary = await CartModel.getCartSummary(userId, useRewards);
+      const cartItemIds = parseCartItemIds(req.query.cart_item_ids);
+
+      const summary = await CartModel.getCartSummary(
+        userId,
+        useRewards,
+        cartItemIds,
+      );
 
       return res.json({
         success: true,
         data: summary,
       });
     } catch (err) {
+      if (err.message === "INVALID_CART_SELECTION") {
+        return res
+          .status(400)
+          .json({ success: false, message: "Invalid cart_item_ids" });
+      }
+
+      if (err.message === "CART_SELECTION_CHANGED") {
+        return res.status(409).json({
+          success: false,
+          message: "Selected items are no longer in your cart. Please review your cart.",
+        });
+      }
+
       return res.status(500).json({
         success: false,
         message: err.message,

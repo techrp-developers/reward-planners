@@ -41,4 +41,20 @@ router.post(
   logisticsController.cancelShipmentHandler,
 );
 
+// Failed delivery: the customer chooses retry, new address or cancel
+router.post(
+  "/ndr/:shipmentId",
+  auth,
+  checkoutLimiter,
+  validateResolveNDR,
+  logisticsController.resolveNdrHandler,
+);
+
+router.get(
+  "/pincode/:pincode",
+  auth,
+  generalLimiter,
+  require("../../../../controllers/courierToolsController").pincode,
+);
+
 module.exports = router;

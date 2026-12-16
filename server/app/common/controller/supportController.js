@@ -11,9 +11,19 @@ const cleanupUploadedAttachment = (file) => {
   fs.promises.unlink(file.path).catch(() => {});
 };
 
+// The table layout only changes with a migration, so it is reread every few
+// minutes instead of on every request.
+const COLUMN_CACHE_MS = 5 * 60 * 1000;
+let supportTicketColumns = null;
+
 async function getSupportTicketColumnSet() {
+  if (supportTicketColumns && supportTicketColumns.expiresAt > Date.now()) {
+    return supportTicketColumns.names;
+  }
   const [columns] = await db.execute("SHOW COLUMNS FROM support_tickets");
-  return new Set(columns.map((column) => column.Field));
+  const names = new Set(columns.map((column) => column.Field));
+  supportTicketColumns = { names, expiresAt: Date.now() + COLUMN_CACHE_MS };
+  return names;
 }
 
 class SupportController {

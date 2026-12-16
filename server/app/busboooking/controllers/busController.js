@@ -296,13 +296,12 @@ const searchBuses = async (req, res) => {
 
         /*
         |--------------------------------------------------------------------------
-        | Journey Time Validation
+        | Past Journey Date Validation
         |--------------------------------------------------------------------------
         */
 
 
-        const effectiveJourneyTime = journeyTime && isValidTime(journeyTime) ? journeyTime : "00:00";
-        if (journeyTime && !isValidTime(journeyTime)) {
+        if (journeyDate < getTodayDate()) {
 
 
             return res
@@ -323,6 +322,37 @@ const searchBuses = async (req, res) => {
         |--------------------------------------------------------------------------
         */
 
+        // Check the provider setup before any database work. This is a
+        // server deployment problem, so answer 503 and log the key names;
+        // clients only see them outside production (never the values).
+        const missingConfig =
+            getMissingSearchConfig();
+
+        if (missingConfig.length > 0) {
+
+            console.error(
+                "[BusBooking][Search] Provider not configured; missing env:",
+                missingConfig.join(", ")
+            );
+
+            return res
+                .status(503)
+                .json({
+
+                    success: false,
+
+                    code:
+                        "BUS_PROVIDER_NOT_CONFIGURED",
+
+                    message:
+                        "Bus booking provider configuration is missing",
+
+                    ...(String(process.env.NODE_ENV).toLowerCase() !== "production"
+                        ? { missingConfig }
+                        : {})
+                });
+        }
+
         const sourceCity =
             await getOptionalCityDetails(
                 fromCityCode
@@ -338,24 +368,6 @@ const searchBuses = async (req, res) => {
                 success: false,
                 message: "Source or destination city code is not present in the current bus city list",
             });
-        }
-
-        const missingConfig =
-            getMissingSearchConfig();
-
-        if (missingConfig.length > 0) {
-
-            return res
-                .status(500)
-                .json({
-
-                    success: false,
-
-                    message:
-                        "Bus booking provider configuration is missing",
-
-                    missingConfig
-                });
         }
 
 
@@ -446,7 +458,6 @@ const searchBuses = async (req, res) => {
                         sourceCity: sourceCity?.city_name || String(sourceCityCode),
                         destinationCity: destinationCity?.city_name || String(destinationCityCode),
                         journeyDate,
-                        journeyTime: effectiveJourneyTime,
                     }
                 });
             }
@@ -849,7 +860,8 @@ const getSeatLayout = async (req, res) => {
         |--------------------------------------------------------------------------
         */
 
-        const cacheKey = `${normalizedTraceId}:${normalizedResultIndex}`;
+        // Different pickup/drop-off pairs can return different seat layouts.
+        const cacheKey = JSON.stringify(requestBody);
         const cached = seatLayoutCache.get(cacheKey);
         if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
             return res.status(200).json(cached.data);
@@ -1651,7 +1663,7 @@ const blockSeat =
           message: validatedBlock.error,
         });
       }
-      const validatedPassengers = validatedBlock.value.Passengers;
+      const normalizedPassengers = validatedBlock.value.Passengers;
 
 
       /*
@@ -1764,64 +1776,6 @@ const blockSeat =
               "Passengers are required",
           });
       }
-
-
-      /*
-      |--------------------------------------------------------------------------
-      | Normalize Passenger Contact Data
-      |--------------------------------------------------------------------------
-      |
-      | Passenger Email is optional.
-      |
-      | If frontend sends a top-level email, reuse it for passengers that do not
-      | include their own Email field.
-      |
-      |--------------------------------------------------------------------------
-      */
-
-      const fallbackEmail =
-        typeof email === "string" &&
-        email.trim()
-          ? email.trim()
-          : null;
-
-
-      const normalizedPassengers =
-        passengers.map(
-          (passenger) => {
-            const phoneDigits =
-              String(
-                passenger?.PhoneNo ||
-                ""
-              )
-                .replace(/\D/g, "")
-                .trim();
-
-            const generatedPassengerEmail =
-              phoneDigits
-                ? `busbooking+${phoneDigits}@rewardplanners.com`
-                : "busbooking@rewardplanners.com";
-
-            const passengerEmail =
-              typeof passenger?.Email === "string" &&
-              passenger.Email.trim()
-                ? passenger.Email.trim()
-                : (
-                    fallbackEmail ||
-                    generatedPassengerEmail
-                  );
-
-            return {
-              ...passenger,
-              Email:
-                passengerEmail,
-              IdType:
-                passenger?.IdType || "PanCard",
-              IdNumber:
-                passenger?.IdNumber || "ABCDE1234F",
-            };
-          }
-        );
 
 
       /*

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FiRefreshCw, FiXCircle } from "react-icons/fi";
 import { api } from "../../../common/api/api";
 import { useServiceOperationsRoutes } from "../../service/serviceManager/shared/useModuleRoutes";
+import { operationsInterval, useServiceRead } from "../../service/serviceManager/shared/serviceRefresh";
 
 interface ServiceCancellationRequestItem {
   service_order_id: number;
@@ -32,34 +33,17 @@ const statuses = ["requested", "approved", "rejected", "all"] as const;
 export default function ServiceCancellationRequest() {
   const operationRoutes = useServiceOperationsRoutes();
   const navigate = useNavigate();
-  const [requests, setRequests] = useState<ServiceCancellationRequestItem[]>([]);
   const [status, setStatus] = useState<(typeof statuses)[number]>("requested");
   const [page, setPage] = useState(1);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const fetchRequests = useCallback(async () => {
-    try {
-      setLoading(true);
-      setError(null);
-      const response = await api.get<ServiceCancellationListResponse>(
-        "/order/service-cancellation-requests",
-        { params: { status, page, limit: 20 } },
-      );
-      setRequests(response.data.requests || []);
-      setTotalPages(Math.max(1, response.data.totalPages || 1));
-    } catch (requestError) {
-      console.error("Unable to fetch service cancellations", requestError);
-      setError("Unable to load service cancellation requests.");
-    } finally {
-      setLoading(false);
-    }
-  }, [page, status]);
-
-  useEffect(() => {
-    fetchRequests();
-  }, [fetchRequests]);
+  const query = useServiceRead("cancellations", { status, page }, async signal => (await api.get<ServiceCancellationListResponse>(
+    "/order/service-cancellation-requests",
+    { params: { status, page, limit: 20 }, signal },
+  )).data, { poll: operationsInterval, keepPrevious: true });
+  const requests = query.data?.requests || [];
+  const totalPages = Math.max(1, query.data?.totalPages || 1);
+  const loading = query.isPending;
+  const error = !query.data && query.error ? "Unable to load service cancellation requests." : null;
+  const fetchRequests = () => { void query.refetch({ cancelRefetch: false }); };
 
   const formatCurrency = (amount: number) =>
     new Intl.NumberFormat("en-IN", {
@@ -97,7 +81,7 @@ export default function ServiceCancellationRequest() {
             disabled={loading}
             className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-purple-200 px-4 py-2 text-sm font-semibold text-[#852BAF] hover:bg-purple-50 disabled:opacity-50"
           >
-            <FiRefreshCw className={loading ? "animate-spin" : ""} /> Refresh
+            <FiRefreshCw className={query.isFetching ? "animate-spin" : ""} /> Refresh
           </button>
         </div>
 

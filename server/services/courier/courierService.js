@@ -126,6 +126,8 @@ async function cancelAtCourier(awb) {
 }
 
 async function cancelShipment(shipmentId) {
+  // Loaded on use: quoting must not pull in payments and notifications.
+  const settlements = require("./shipmentSettlement");
   const conn = await db.getConnection();
 
   try {
@@ -155,6 +157,7 @@ async function cancelShipment(shipmentId) {
     ) {
       throw new Error("Cancellation not allowed at current shipment stage");
     }
+    await settlements.assertShipmentSettleable(conn, shipment);
 
     // ==========================
     // 3. CALL COURIER API
@@ -167,7 +170,8 @@ async function cancelShipment(shipmentId) {
         shipment.awb_number,
       );
 
-      if (!cancelResponse.status) {
+      const reason = cancelResponse.error?.message || cancelResponse.error || "";
+      if (!cancelResponse.status && !/already\s+cancel/i.test(String(reason))) {
         const error = new Error("Courier cancel failed");
         error.code = "COURIER_CANCELLATION_FAILED";
         error.courierMessage =
@@ -189,7 +193,11 @@ async function cancelShipment(shipmentId) {
       [shipmentId],
     );
 
+    const settlement = await settlements.settleCancelledShipment(conn, shipment);
+
     await conn.commit();
+
+    await settlements.refundCancelledShipment(shipment, settlement);
 
     return shipment.order_id;
   } catch (err) {
@@ -289,7 +297,9 @@ async function resolveNDR({ shipmentId, action, new_address_id, notes }) {
     }
 
     if (!shipment.is_ndr_active) {
-      throw new Error("No active NDR for this shipment");
+      const error = new Error("No active NDR for this shipment");
+      error.code = "NO_ACTIVE_NDR";
+      throw error;
     }
 
     // ==========================
@@ -313,7 +323,24 @@ async function resolveNDR({ shipmentId, action, new_address_id, notes }) {
 
       address = addrRows[0];
 
-      if (!address) throw new Error("Invalid address");
+      if (!address) {
+        const error = new Error("Invalid address");
+        error.code = "INVALID_ADDRESS";
+        throw error;
+      }
+
+      // A re-attempt cannot reroute a parcel to another pincode.
+      const [[original]] = await conn.query(
+        `SELECT ca.zipcode FROM eorders eo
+         JOIN customer_addresses ca ON ca.address_id = eo.address_id
+         WHERE eo.order_id = ?`,
+        [shipment.order_id],
+      );
+      if (original && String(original.zipcode) !== String(address.zipcode)) {
+        const error = new Error("The new address must be in the same pincode");
+        error.code = "PINCODE_CHANGE_NOT_ALLOWED";
+        throw error;
+      }
     }
 
     // ==========================

@@ -1,6 +1,7 @@
 const express = require("express");
 const multer = require("multer");
 const employeeController = require("../controllers/employeeController");
+const dataAccessController = require("../controllers/dataAccessController");
 const { authenticateToken, authorizeRoles } = require("../middleware/auth");
 
 const router = express.Router();
@@ -91,6 +92,16 @@ router.delete(
   "/departments",
   ...guard,
   employeeController.deleteDepartment.bind(employeeController),
+);
+
+// Which employee fields the company allows us to fetch from its HRMS.
+// Only company HR can change them. Must stay above "/:id".
+router.get("/data-access", ...guard, dataAccessController.get);
+router.put(
+  "/data-access",
+  authenticateToken,
+  authorizeRoles("hr"),
+  dataAccessController.update,
 );
 
 // Bulk upload employee records

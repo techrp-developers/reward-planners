@@ -269,17 +269,35 @@ class ReviewController {
 
       const totalRatings = summary[0].rating_count || 0;
 
-      // 2 Rating breakdown
-      const [distribution] = await db.execute(
-        `
-      SELECT rating, COUNT(*) AS count
-      FROM product_reviews
-      WHERE product_id = ?
-      AND status = 'approved'
-      GROUP BY rating
-      `,
-        [product_id],
-      );
+      // These reads are independent once the product has been found.
+      const [[distribution], [mediaGallery], reviews] = await Promise.all([
+        db.execute(
+          `SELECT rating, COUNT(*) AS count
+           FROM product_reviews
+           WHERE product_id = ?
+             AND status = 'approved'
+           GROUP BY rating`,
+          [product_id],
+        ),
+        db.execute(
+          `SELECT prm.media_url, prm.media_type
+           FROM product_review_media prm
+           JOIN product_reviews pr ON pr.review_id = prm.review_id
+           WHERE pr.product_id = ?
+             AND pr.status = 'approved'
+           ORDER BY prm.created_at DESC
+           LIMIT 20`,
+          [product_id],
+        ),
+        ReviewModel.getProductReviews(
+          product_id,
+          userId,
+          sort,
+          rating,
+          limit,
+          offset,
+        ),
+      ]);
 
       const ratingBreakdown = {
         5: { count: 0, percent: 0 },
@@ -298,31 +316,6 @@ class ReviewController {
           percent: percent,
         };
       });
-
-      // 2.5 Media
-      const [mediaGallery] = await db.execute(
-        `
-          SELECT prm.media_url, prm.media_type
-          FROM product_review_media prm
-          JOIN product_reviews pr 
-          ON pr.review_id = prm.review_id
-          WHERE pr.product_id = ?
-          AND pr.status = 'approved'
-          ORDER BY prm.created_at DESC
-          LIMIT 20
-          `,
-        [product_id],
-      );
-
-      // 3 Reviews
-      const reviews = await ReviewModel.getProductReviews(
-        product_id,
-        userId,
-        sort,
-        rating,
-        limit,
-        offset,
-      );
 
       //  4 Get review media
       const reviewIds = reviews.map((r) => r.review_id);

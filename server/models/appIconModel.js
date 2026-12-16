@@ -1,6 +1,6 @@
 const db = require("../config/database");
 
-const ICON_KEYS = ["default", "diwali", "eid", "christmas", "holi", "independence_day", "navratri", "dasera"];
+const ICON_KEYS = ["default", "diwali", "eid", "christmas", "holi", "independence_day", "navratri", "dasera", "new_year"];
 const ANDROID_ICON_KEYS = ICON_KEYS;
 const PLATFORMS = ["ios", "android"];
 
