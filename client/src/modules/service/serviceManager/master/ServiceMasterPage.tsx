@@ -67,7 +67,7 @@ export default function ServiceMasterPage() {
   return <div className="sm-workspace">
     <PageHeader eyebrow="In-House Services" title={categoryName || 'Service Master'} description={categoryName ? 'Services in this category' : 'Manage services, variants, pricing and customer forms.'}>
       {categoryName && <Link className="sm-btn" to="/service/catalog/categories">All categories</Link>}
-      <Link className="sm-btn" to="/service/master-import"><FileSpreadsheet size={15} />Bulk import</Link>
+      <Link className="sm-btn" to={`/service/master-import${category ? `?category_id=${category}` : ''}`}><FileSpreadsheet size={15} />Bulk upload</Link>
       <Link className="sm-btn sm-primary" to={`/service/master/new${category ? `?category_id=${category}` : ''}`}><Plus size={15} />Add service</Link>
     </PageHeader>
     <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />

@@ -230,3 +230,21 @@ export const getServiceContent = async (id: number, signal?: AbortSignal) => (aw
 export const saveServiceContent = async <K extends ContentSection>(id: number, section: K, body: { scope: 'common' | number; value: ContentValues[K]; reason?: string }) => (await api.put(`${masterApi}/services/${id}/content/${section}`, body)).data.data;
 /** Removes the variant's custom content for the section so it inherits common content again. */
 export const resetServiceContent = async (id: number, section: ContentSection, variantId: number) => (await api.post(`${masterApi}/services/${id}/content/${section}/reset`, { variant_id: variantId })).data.data;
+
+// ---------------------------------------------------------------- Simple bulk upload (one row per variant)
+export interface BulkRow {
+  row_number: number; category: string; category_id: number | null; service: string; variant: string; pricing_mode: 'fixed_price' | 'enquiry_only' | null;
+  price: string | null; gst_rate: string | null; gst_included: boolean | null; description: string; errors: string[]; warnings: string[];
+  status: 'new_service' | 'new_variant' | 'exists' | 'invalid'; result?: 'created' | 'failed'; service_code?: string | null; variant_code?: string | null;
+}
+export interface BulkResult {
+  committed: boolean; rows: BulkRow[];
+  summary: { total: number; new_services: number; new_variants: number; existing: number; invalid: number; enquiry: number; created?: number; failed?: number };
+}
+export const bulkUpload = async (file: File, categoryId: string, commit: boolean) => {
+  const form = new FormData();
+  form.append('file', file);
+  if (categoryId) form.append('category_id', categoryId);
+  form.append('commit', commit ? '1' : '0');
+  return (await api.post<{ data: BulkResult }>(`${masterApi}/bulk/upload`, form)).data.data;
+};

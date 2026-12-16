@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Download, FileUp, RefreshCw } from 'lucide-react';
 import { api } from '../../../../common/api/api';
 import { dateLabel, inr, workspaceError, type PageData } from '../shared/workspaceApi';
 import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination, StatusBadge } from '../shared/WorkspaceUI';
-import { downloadFile, masterApi, type ImportEntry, type ImportSummary } from './masterApi';
+import { bulkUpload, downloadFile, masterApi, masterCategories, type BulkResult, type BulkRow, type ImportEntry, type ImportSummary } from './masterApi';
+import { useServiceRead } from '../shared/serviceRefresh';
 
 interface Validation { batch_id: number; mode: string; summary: ImportSummary; rows: ImportEntry[]; }
 interface Batch { id: number; file_name: string; mode: string; status: string; summary: ImportSummary | null; created_at: string; committed_at: string | null; actor_name: string | null; }
@@ -37,10 +38,13 @@ export default function ServiceImportPage() {
   const s = validation?.summary;
 
   return <div className="sm-workspace">
-    <PageHeader eyebrow="In-House Services" title="Bulk import & price update" description="Upload the Service Master (.xlsx with Service pricing and Service information tabs, or a pricing-only .csv). Rows match on Service ID.">
-      <button className="sm-btn" onClick={() => void downloadFile(`${masterApi}/import/template`, 'service-master-template.xlsx').catch(err => setError(workspaceError(err)))}><Download size={15} />Download template</button>
+    <PageHeader eyebrow="In-House Services" title="Bulk upload services" description="Add many services and variants at once from an Excel (.xlsx) or .csv file. Codes are created automatically.">
       <Link className="sm-btn" to="/service/master">Service Master</Link>
     </PageHeader>
+    <BulkUpload />
+    <details className="sm-panel">
+    <summary><strong>Advanced: full Service Master sheet</strong> <small>Update prices and content of existing services by Service ID</small></summary>
+    <div className="sm-toolbar"><span /><button className="sm-btn" onClick={() => void downloadFile(`${masterApi}/import/template`, 'service-master-template.xlsx').catch(err => setError(workspaceError(err)))}><Download size={15} />Download full template</button></div>
     <div className="sm-notice">Steps: upload → the server validates every row and recalculates every payable amount → review → confirm. New services are created as drafts. Price changes for live services are staged and apply only when you publish each service. Nothing is published automatically.</div>
     {notice && <p role="status" className="sm-notice">{notice}</p>}
     {error && <ErrorState message={error} />}
@@ -80,11 +84,87 @@ export default function ServiceImportPage() {
         <footer><button type="button" className="sm-btn" onClick={() => setValidation(null)} disabled={committing}>Cancel</button><button className="sm-btn sm-primary" disabled={committing}>{committing ? 'Importing…' : 'Confirm import'}</button></footer>
       </form>}
     </section>}
+    </details>
 
-    <section className="sm-panel"><div className="sm-toolbar"><strong>Import history</strong><button className="sm-btn" onClick={() => void loadBatches()}><RefreshCw size={15} />Refresh</button></div>
+    <section className="sm-panel"><div className="sm-toolbar"><strong>Full-sheet import history</strong><button className="sm-btn" onClick={() => void loadBatches()}><RefreshCw size={15} />Refresh</button></div>
       {batchLoading ? <LoadingState /> : <><div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Batch</th><th>File</th><th>Mode</th><th>Status</th><th>Summary</th><th>By</th><th>Uploaded</th><th>Report</th></tr></thead><tbody>
         {batches.rows.map(batch => <tr key={batch.id}><td>#{batch.id}</td><td>{batch.file_name}</td><td>{batch.mode}</td><td><StatusBadge status={batch.status} /></td><td>{batch.summary ? `${batch.summary.total} rows · ${batch.summary.invalid} invalid · ${batch.summary.updates} updates` : '—'}</td><td>{batch.actor_name || '—'}</td><td>{dateLabel(batch.created_at)}</td><td><button className="sm-text-btn" onClick={() => void downloadFile(`${masterApi}/import/${batch.id}/report`, `service-import-${batch.id}-report.csv`).catch(err => setError(workspaceError(err)))}>CSV</button></td></tr>)}
       </tbody></table>{!batches.rows.length && <EmptyState title="No imports yet" />}</div><Pagination page={batchPage} total={batches.total} limit={10} onChange={setBatchPage} /></>}
     </section>
   </div>;
+}
+
+const bulkStatus: Record<BulkRow['status'], string> = { new_service: 'New service', new_variant: 'New variant', exists: 'Already exists — skipped', invalid: 'Error — skipped' };
+const pricingText = (row: BulkRow) => row.pricing_mode === 'enquiry_only' ? 'Enquiry'
+  : row.price ? `Price ${inr(row.price)}${row.gst_rate && Number(row.gst_rate) > 0 ? ` + GST ${Number(row.gst_rate)}% ${row.gst_included ? 'included' : 'extra'}` : ' · no GST'}` : '—';
+/** How each column is filled, with one Price row and one Enquiry row as examples. */
+const GUIDE: [string, string, string, string][] = [
+  ['Category', 'An existing category name (or choose one above)', 'Tax & Compliance', 'Legal'],
+  ['Service name', 'Required. Same name = variants of one service', 'Income Tax Return', 'Succession Certificate'],
+  ['Variant name', 'Required', 'Salaried', 'Standard'],
+  ['Pricing (Price / Enquiry)', 'Price = book & pay online. Enquiry = customer sends an enquiry', 'Price', 'Enquiry'],
+  ['MRP ₹', 'Price rows only', '999', '(blank)'],
+  ['Add GST (Yes / No)', 'Price rows only. No = 0% GST', 'Yes', '(blank)'],
+  ['GST type (Included / Extra)', 'When Add GST is Yes. Blank = Included', 'Extra', '(blank)'],
+  ['GST rate %', 'When Add GST is Yes', '18', '(blank)'],
+  ['Description', 'Optional. Blank = the common description', 'ITR filing for salaried individuals', 'Price shared after review'],
+];
+
+function BulkUpload() {
+  const [params] = useSearchParams();
+  const categoryQuery = useServiceRead('categories', 'master', masterCategories);
+  const categories = (categoryQuery.data || []).filter(row => row.service_scope === 'in_house');
+  const [category, setCategory] = useState(params.get('category_id') || '');
+  const [file, setFile] = useState<File | null>(null), [result, setResult] = useState<BulkResult | null>(null);
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const run = async (commit: boolean) => {
+    if (!file) return;
+    setBusy(true); setError('');
+    try { setResult(await bulkUpload(file, category, commit)); } catch (err) { setError(workspaceError(err)); } finally { setBusy(false); }
+  };
+  const s = result?.summary;
+  const ready = s ? s.new_variants : 0;
+  return <section className="sm-panel">
+    <div className="sm-toolbar"><strong>Bulk upload</strong><div className="sm-actions">
+      <button className="sm-btn" onClick={() => void downloadFile(`${masterApi}/bulk/template?format=xlsx`, 'service-bulk-upload.xlsx').catch(err => setError(workspaceError(err)))}><Download size={15} />Template (.xlsx)</button>
+      <button className="sm-btn" onClick={() => void downloadFile(`${masterApi}/bulk/template?format=csv`, 'service-bulk-upload.csv').catch(err => setError(workspaceError(err)))}><Download size={15} />Template (.csv)</button>
+    </div></div>
+    <p className="sm-help">One row per variant. Download a template, replace the example rows with your services, then upload. You see every row checked before anything is created. New services are drafts; nothing is published. Codes such as IT001 are created automatically.</p>
+    <details><summary>How to fill the file — Price row and Enquiry row examples</summary>
+      <div className="sm-table-wrap"><table className="sm-table"><thead><tr><th>Column</th><th>How to fill it</th><th>Price example</th><th>Enquiry example</th></tr></thead>
+        <tbody>{GUIDE.map(([column, help, price, enquiry]) => <tr key={column}><td><strong>{column}</strong></td><td>{help}</td><td>{price}</td><td>{enquiry}</td></tr>)}</tbody></table></div>
+    </details>
+    <form className="sm-form" onSubmit={event => { event.preventDefault(); void run(false); }}>
+      <label>Category <small>Optional. Used for rows with a blank Category.</small>
+        <select value={category} onChange={event => { setCategory(event.target.value); setResult(null); }}><option value="">From the file's Category column</option>{categories.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+      <label>File (.xlsx or .csv, up to 5 MB)<input type="file" accept=".xlsx,.csv" onChange={event => { setFile(event.target.files?.[0] || null); setResult(null); }} /></label>
+      <footer><button className="sm-btn sm-primary" disabled={busy || !file}><FileUp size={15} />{busy && !result ? 'Checking…' : 'Upload and check'}</button></footer>
+    </form>
+    {error && <ErrorState message={error} />}
+    {result && s && <>
+      {result.committed
+        ? <p role="status" className="sm-notice">Created {s.created} variant(s){s.new_services ? ` in ${s.new_services} new draft service(s)` : ''}.{s.failed ? ` ${s.failed} row(s) failed — see the errors below.` : ''} Open Service Master to review and publish.</p>
+        : <div className="sm-kpis">
+          <div className="sm-kpi"><p>Rows</p><strong>{s.total}</strong><span>{s.enquiry} enquiry</span></div>
+          <div className="sm-kpi"><p>Will create</p><strong>{s.new_variants}</strong><span>{s.new_services} new services</span></div>
+          <div className="sm-kpi"><p>Already exist</p><strong>{s.existing}</strong><span>skipped, not changed</span></div>
+          <div className="sm-kpi"><p>Errors</p><strong>{s.invalid}</strong><span>skipped</span></div>
+        </div>}
+      <div className="sm-table-wrap"><table className="sm-table">
+        <thead><tr><th>Row</th><th>Category</th><th>Service</th><th>Variant</th><th>Pricing</th><th>Status</th><th>Issues</th></tr></thead>
+        <tbody>{result.rows.map(row => <tr key={row.row_number}>
+          <td>{row.row_number}</td><td>{row.category || '—'}</td>
+          <td>{row.service || '—'}{row.service_code && <small>{row.service_code}</small>}</td>
+          <td>{row.variant || '—'}{row.variant_code && <small>{row.variant_code}</small>}</td>
+          <td>{pricingText(row)}</td>
+          <td>{row.result === 'created' ? <StatusBadge status="completed" /> : row.result === 'failed' ? <StatusBadge status="failed" /> : bulkStatus[row.status]}</td>
+          <td>{[...row.errors.map(e => `Error: ${e}`), ...row.warnings.map(w => `Note: ${w}`)].map((text, i) => <small key={i} className={text.startsWith('Error') ? 'sm-error-text' : undefined}>{text}</small>)}</td>
+        </tr>)}</tbody>
+      </table></div>
+      {!result.committed && <footer className="sm-actions">
+        <button className="sm-btn" disabled={busy} onClick={() => setResult(null)}>Cancel</button>
+        <button className="sm-btn sm-primary" disabled={busy || ready === 0} onClick={() => void run(true)}>{busy ? 'Creating…' : `Create ${ready} variant(s)${s.invalid ? `, skip ${s.invalid} with errors` : ''}`}</button>
+      </footer>}
+    </>}
+  </section>;
 }
