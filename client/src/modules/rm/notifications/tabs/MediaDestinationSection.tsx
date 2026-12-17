@@ -402,7 +402,9 @@ function LibraryGrid({ onPick }: { onPick: (asset: MediaAsset) => void }) {
       {rows.map((asset) => (
         <button key={asset.media_id} type="button" onClick={() => onPick(asset)} className="overflow-hidden rounded-xl border border-gray-100 text-left hover:ring-2 hover:ring-purple-200">
           <img src={asset.public_url} alt="" className="aspect-[2/1] w-full object-cover" />
-          <div className="p-2"><p className="truncate text-xs font-semibold text-gray-800">{asset.label || `Image #${asset.media_id}`}</p><div className="mt-1 flex gap-1"><Tag>{asset.source.replace("_", " ")}</Tag>{asset.language ? <Tag tone="amber">{asset.language.toUpperCase()} text</Tag> : <Tag tone="green">neutral</Tag>}</div></div>
+          <div className="p-2"><p className="truncate text-xs font-semibold text-gray-800">{asset.label || "Image"}</p>
+            <p className="text-xs text-gray-600">Image ID {asset.media_id}</p>
+            <div className="mt-1 flex gap-1"><Tag>{asset.source.replace("_", " ")}</Tag>{asset.language ? <Tag tone="amber">{asset.language.toUpperCase()} text</Tag> : <Tag tone="green">neutral</Tag>}</div></div>
         </button>
       ))}
     </div>

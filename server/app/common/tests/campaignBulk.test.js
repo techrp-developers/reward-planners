@@ -126,6 +126,14 @@ const audienceOptions = [
   { company_id: 7, company_name: "Acme", department: "HR", designation: "Recruiter" },
 ];
 const context = { now, catalog, audienceOptions, scopeGlobal: false };
+
+test("bulk image IDs survive CSV import and invalid IDs are rejected", () => {
+  const [row] = Bulk.readRows(Buffer.from(Bulk.toCsv([{ ...service, media_id: 42 }])), "images.csv");
+  const result = Bulk.rowToBody(row, context);
+  assert.equal(result.body.content_type, "image");
+  assert.deepEqual(result.value.media, { default: 42 });
+  assert.match(Bulk.rowToBody({ ...row, media_id: "bad" }, context).errors.join(), /Image ID/);
+});
 const [product, service] = Bulk.examples(day, catalog);
 const check = patch => Bulk.rowToBody({ ...service, ...patch }, context);
 

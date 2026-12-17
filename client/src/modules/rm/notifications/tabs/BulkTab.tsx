@@ -5,6 +5,7 @@ import { notificationApi, type BulkOptions, type BulkEdits, type BulkCampaignRes
 import type { ManagerMeta } from "../notificationTypes";
 import { Card, Metric, Notice, Tag, primaryBtn, secondaryBtn, labelCls } from "../components";
 import { apiErrorMessage } from "../notificationUtils";
+import { deleteCampaigns } from "../deleteCampaigns";
 import type { TabNavigation } from "../NotificationManager";
 
 const COLUMN_GUIDE: [string, string][] = [
@@ -20,6 +21,7 @@ const COLUMN_GUIDE: [string, string][] = [
   ["Send date * / Send time *", "YYYY-MM-DD and HH:MM (24h). One row per send: plan a whole month in one file."],
   ["Expiry date / time", "Optional. Date alone expires at 23:59 in the row timezone. Allow at least 10 minutes after sending."],
   ["Timezone", "Defaults to Asia/Kolkata. Schedule more than five minutes ahead."],
+  ["Image ID (optional)", "Use an image ID from the notification media library. Leave blank for text only."],
 ];
 
 function RowEditor({ row, options, patch, change }: {
@@ -67,6 +69,7 @@ function RowEditor({ row, options, patch, change }: {
     {field("designation", "Designation", ["All designations", ...roles.map(o => o.designation)])}
     {field("send_date", "Send date")}{field("send_time", "Send time")}{field("expiry_date", "Expiry date")}{field("expiry_time", "Expiry time")}
     {field("timezone", "Timezone")}{field("title_en", "English title")}
+    {field("media_id", "Image ID (optional)")}
     <label className="col-span-2 text-xs">English message<textarea className="block w-full rounded border p-2" value={values.body_en || ""} onChange={e => change({ body_en: e.target.value })} /></label>
   </div>;
 }
@@ -84,6 +87,7 @@ function download(blob: Blob, name: string) {
 
 function rowState(row: BulkCampaignRow, committed: boolean) {
   if (committed) {
+    if (row.result === "deleted") return <Tag>Deleted</Tag>;
     if (row.result === "scheduled") return <Tag tone="green">Scheduled</Tag>;
     if (row.result === "draft") return <Tag tone="blue">Saved as draft</Tag>;
     if (row.result === "failed") return <Tag tone="red">Failed</Tag>;
@@ -105,7 +109,27 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
   const [schedule, setSchedule] = useState(canSend);
   const [confirmLarge, setConfirmLarge] = useState(false);
   const [result, setResult] = useState<BulkCampaignResult | null>(null);
-  const [busy, setBusy] = useState<"" | "check" | "create" | "download">("");
+  const [busy, setBusy] = useState<"" | "check" | "create" | "download" | "delete">("");
+  const activeRows = result?.rows.filter(row => row.campaign_id && (row.result === "scheduled" || row.result === "draft")) ?? [];
+  const removeRows = async (rows: BulkCampaignRow[]) => {
+    if (busy || !result) return;
+    setBusy("delete");
+    try {
+      const deleted = await deleteCampaigns(rows.map(row => ({ campaign_id: Number(row.campaign_id), name: row.name })),
+        "Includes the selected upload results, even if a previous upload created them.");
+      if (!deleted?.size) return;
+      const summary = { ...result.summary };
+      const updated = result.rows.map(row => {
+        if (!deleted.has(Number(row.campaign_id))) return row;
+        if (row.result === "scheduled") summary.scheduled--;
+        if (row.result === "draft") summary.drafts--;
+        return { ...row, result: "deleted" as const };
+      });
+      setResult({ ...result, summary, rows: updated });
+    } finally {
+      setBusy("");
+    }
+  };
   const [error, setError] = useState("");
 
   const getSheet = async (kind: "template" | "export", format: "xlsx" | "csv") => {
@@ -285,6 +309,11 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
                       <p className="text-xs text-gray-600">{row.title_en}</p>
                       <p className="line-clamp-2 text-xs text-gray-500">{row.body_en}</p>
                       {row.campaign_id && <p className="mt-1 text-xs font-semibold text-[#852BAF]">Campaign {row.campaign_id}</p>}
+                      {row.input?.media_id && <p className="text-xs text-gray-600">Image ID {row.input.media_id}</p>}
+                      {committed && activeRows.includes(row) && <div className="mt-1 flex gap-3">
+                        <button type="button" disabled={!!busy} className="font-semibold text-purple-800" onClick={() => nav.go("compose", { campaign: String(row.campaign_id) })}>Edit</button>
+                        <button type="button" disabled={!!busy} className="font-semibold text-red-700" onClick={() => removeRows([row])}>Delete</button>
+                      </div>}
                     </td>
                     <td className="px-3 py-2 text-xs text-gray-700">{row.module}<br />{row.category}</td>
                     <td className="px-3 py-2 text-xs text-gray-700">{row.destination}<br />{row.destination_item || row.input?.destination_item} {(row.destination_id || row.input?.destination_id) && <strong>ID {row.destination_id || row.input?.destination_id}</strong>}</td>
@@ -332,7 +361,8 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
           ) : (
             <div className="mt-4 flex flex-wrap gap-2">
               <button type="button" className={primaryBtn} onClick={() => nav.go("scheduled")}>View scheduled campaigns</button>
-              <button type="button" className={secondaryBtn} onClick={reset}>Upload another file</button>
+              <button type="button" className={secondaryBtn} disabled={!!busy} onClick={reset}>Upload another file</button>
+              {activeRows.length > 0 && <button type="button" className={secondaryBtn + " text-red-700"} disabled={!!busy} onClick={() => removeRows(activeRows)}>Delete all from this upload ({activeRows.length})</button>}
             </div>
           )}
         </Card>

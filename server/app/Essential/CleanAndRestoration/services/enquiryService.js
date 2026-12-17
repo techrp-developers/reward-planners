@@ -26,7 +26,7 @@ const conflict = message => {
   throw error;
 };
 const notConfigured = () => {
-  const error = new Error('External services are not configured for enquiries');
+  const error = new Error('Clean and Restoration is not configured for enquiries');
   error.status = 503;
   error.code = 'EXTERNAL_SERVICES_NOT_CONFIGURED';
   throw error;

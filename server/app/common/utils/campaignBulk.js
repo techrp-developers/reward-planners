@@ -45,6 +45,7 @@ const COLUMNS = [
   ["expiry_date", "Expiry date (optional)", 19],
   ["expiry_time", "Expiry time (optional)", 19],
   ["timezone", "Timezone", 16],
+  ["media_id", "Image ID (optional)", 22],
 ];
 const EXPORT_COLUMNS = [...COLUMNS,
   ["status", "Status (export only)", 14], ["campaign_id", "Campaign ID (export only)", 16], ["export_note", "Check (export only)", 44]];
@@ -290,11 +291,16 @@ function rowToBody(row, { scopeGlobal, now = new Date(), catalog = {}, audienceO
   if (expiryTime === null) errors.push(`Expiry time "${text(row.expiry_time)}" is not a time. Use HH:MM in 24 hours or leave it blank.`);
   if (expiryTime && !expiryDate) errors.push("Expiry time needs an expiry date. Add the date or clear the time.");
 
+  const imageId = text(row.media_id);
+  if (imageId && (!/^[1-9]\d*$/.test(imageId) || !Number.isSafeInteger(Number(imageId)))) {
+    errors.push("Image ID must be a positive number from the notification media library.");
+  }
   const body = {
     name: text(row.name), module: moduleOption?.value, category: category?.value, announcement_type: announcement?.value || null,
     title_en: text(row.title_en), body_en: text(row.body_en),
     ...(destination ? { destination_type: destination.key, destination_id: item ? String(item.id) : null } : {}),
-    audience_type: audience.type, audience_filter: audience.filter, content_type: "standard",
+    audience_type: audience.type, audience_filter: audience.filter,
+    ...(imageId ? { content_type: "image", media: { default: Number(imageId) } } : { content_type: "standard" }),
     delivery_mode: "once", timezone: isValidTimezone(timezone) ? timezone : DEFAULT_TIMEZONE,
     send_date: sendDate || "", send_time: sendTime || "",
     ...(expiryDate ? { expiry_date: expiryDate, ...(expiryTime ? { expiry_time: expiryTime } : {}) } : {}),
@@ -375,6 +381,7 @@ function campaignToRow(campaign, { names = {}, companies = new Map() } = {}) {
     department: (filter.departments || []).join("; "), designation: (filter.designations || []).join("; "),
     send_date: send.date, send_time: send.time, expiry_date: expiry.date, expiry_time: expiry.date ? expiry.time : "",
     timezone: campaign.timezone || DEFAULT_TIMEZONE,
+    media_id: campaign.media?.default || campaign.media?.en || "",
     status: campaign.status || "", campaign_id: campaign.campaign_id || "", export_note: notes.join(" "),
   };
 }

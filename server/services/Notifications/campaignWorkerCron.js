@@ -4,7 +4,9 @@ const { runCampaignWorkerExclusive } = require("./campaignWorker");
 // One shared queue worker for every campaign; campaigns never get their own
 // cron task. noOverlap plus the row locks keep runs from stepping on each other.
 let lastError = null;
-cron.schedule("* * * * *", async () => {
+// Include the minute boundary and pick up queued batches or Firebase recovery
+// without making the next group of due campaigns wait a full minute.
+cron.schedule("*/15 * * * * *", async () => {
   try {
     await runCampaignWorkerExclusive();
     lastError = null;

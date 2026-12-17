@@ -16,7 +16,7 @@ const JOBS = [
   "../services/Todo/fitnessGoalHookCron",
   "../services/Todo/accountPurgeCron",
   CAMPAIGN_WORKER_JOB,
-  "../app/ExternalServices/CleaningResto/services/photoUploadCleanupCron",
+  "../app/Essential/CleanAndRestoration/services/photoUploadCleanupCron",
 ];
 
 const isLocalMode = (env) =>

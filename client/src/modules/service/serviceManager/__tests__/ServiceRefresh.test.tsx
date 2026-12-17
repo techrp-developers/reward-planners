@@ -86,7 +86,7 @@ describe('which reads a confirmed change refreshes', () => {
     expect(groups('/v1/service-orders/status/5', 'put')).toEqual(['orders', 'overview', 'unpaid']);
     expect(groups('/v1/service-enquiry/5/status', 'put')).toEqual(['enquiries', 'overview']);
     expect(groups('/order/approve-service-cancellation/5')).toEqual(['orders', 'cancellations', 'unpaid', 'overview']);
-    expect(groups('/admin/external-services/enquiries/abc/status', 'patch')).toEqual(['external']);
+    expect(groups('/admin/essential/clean-and-restoration/enquiries/abc/status', 'patch')).toEqual(['cleanAndRestoration']);
   });
 });
 

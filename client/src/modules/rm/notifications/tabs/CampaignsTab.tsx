@@ -6,6 +6,7 @@ import type { Campaign, CampaignDiagnostics, DiagnosticState, Language, ManagerM
 import { Card, EmptyState, LanguageTabs, Metric, Modal, Notice, NotificationPreviews, Pagination, Spinner, StatusPill, Tag, dangerBtn, inputCls, labelCls, primaryBtn, secondaryBtn } from "../components";
 import { AUDIENCE_LABELS, LANGUAGE_LABELS, SKIP_REASON_LABELS, SCHEDULER_OFF_MESSAGE, apiErrorMessage, campaignActions, displayStatus, firebaseUnavailableText, formatInZone, sendNowBlockedReason, toNumber, toZonedInputs, waitingNote } from "../notificationUtils";
 import { confirmDialog } from "../../../../common/utils/confirmDialog";
+import { deleteCampaigns } from "../deleteCampaigns";
 import type { TabNavigation } from "../NotificationManager";
 
 const LIMIT = 20;
@@ -128,10 +129,12 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
                 onChange={event => setSelected(event.target.checked ? selectable.map(row => row.campaign_id) : [])} />
               Select all on this page
             </label>
-            <button type="button" className={dangerBtn} disabled={cancelling || !checked.length} onClick={cancelSelected}>
-              {cancelling ? "Cancelling…" : `Cancel selected (${checked.length})`}
+            <button type="button" className={dangerBtn} disabled={cancelling || !checked.length} onClick={() => remove(checked)}>
+              {cancelling ? "Working…" : `Delete selected (${checked.length})`}
             </button>
-            <p className="text-gray-600">To replace a sheet, cancel its campaigns on each page before using Bulk Upload.</p>
+            {mode === "scheduled" && <button type="button" className={dangerBtn} disabled={cancelling} onClick={() => remove("all")}>
+              {filtered ? "Delete all matching schedules" : "Delete all schedules"} ({data?.total})
+            </button>}
           </div>
         )}
 
@@ -143,7 +146,7 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
             <table className="w-full min-w-[1240px] text-left text-sm">
               <thead className="bg-gray-50 text-[11px] font-bold uppercase tracking-wider text-gray-500">
                 <tr>
-                  {mode === "scheduled" && <th className="px-3">Select</th>}
+                  <th className="px-3">Actions</th>
                   <th className="px-4 py-3">Campaign</th><th className="px-4 py-3">Creator</th><th className="px-4 py-3">{mode === "scheduled" ? "Next run" : "Scheduled"}</th>
                   <th className="px-4 py-3 text-right">Candidates</th><th className="px-4 py-3 text-right">Eligible</th><th className="px-4 py-3 text-right">Queued</th><th className="px-4 py-3 text-right">FCM accepted</th>
                   <th className="px-4 py-3 text-right">Failed</th><th className="px-4 py-3 text-right">Retrying</th><th className="px-4 py-3 text-right">Expired</th><th className="px-4 py-3 text-right">Cancelled</th><th className="px-4 py-3">Status</th>
@@ -152,12 +155,16 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
               <tbody className="divide-y divide-gray-100">
                 {data.rows.map((campaign) => (
                   <tr key={campaign.campaign_id} className="cursor-pointer hover:bg-purple-50/30" onClick={() => !cancelling && setOpenId(campaign.campaign_id)}>
-                    {mode === "scheduled" && <td className="px-3" onClick={event => event.stopPropagation()}>
+                    <td className="px-3" onClick={event => event.stopPropagation()}>
+                      <div className="flex items-center gap-2">
                       {campaignActions(campaign).cancel && <input type="checkbox" aria-label={`Select ${campaign.name} #${campaign.campaign_id}`}
                         disabled={cancelling} checked={selected.includes(campaign.campaign_id)}
                         onChange={() => setSelected(ids => ids.includes(campaign.campaign_id)
                           ? ids.filter(id => id !== campaign.campaign_id) : [...ids, campaign.campaign_id])} />}
-                    </td>}
+                      {campaignActions(campaign).edit && <button type="button" disabled={cancelling} className="font-semibold text-purple-800" onClick={() => nav.go("compose", { campaign: String(campaign.campaign_id) })}>Edit</button>}
+                      {campaignActions(campaign).cancel && <button type="button" disabled={cancelling} className="font-semibold text-red-700" onClick={() => remove([campaign])}>Delete</button>}
+                      </div>
+                    </td>
                     <td className="px-4 py-3"><p className="font-semibold text-gray-900">{campaign.name}</p><p className="text-xs text-gray-500">#{campaign.campaign_id} · {campaign.module} · {campaign.category}</p><p className="text-xs text-gray-500">{AUDIENCE_LABELS[campaign.audience_type]}</p></td>
                     <td className="px-4 py-3 text-gray-700">{campaign.created_by_name || "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-600">{formatInZone(mode === "scheduled" ? campaign.next_run_at || campaign.scheduled_at : campaign.scheduled_at, campaign.timezone)}</td>
@@ -408,9 +415,11 @@ function CampaignDetail({ meta, nav, campaignId, onClose, onChanged }: { meta: M
 
                 {actions.retry && <button type="button" className={secondaryBtn} disabled={busy || !meta.firebase.enabled} onClick={() => run("Retryable failures were queued again.", () => notificationApi.retryCampaign(campaign.campaign_id))}>Retry failed</button>}
                 {actions.cancel && <button type="button" className={dangerBtn} disabled={busy} onClick={async () => {
-                  const ok = await confirmDialog({ title: "Cancel this campaign?", text: "Unsent notifications are cancelled. Messages already sent cannot be recalled.", confirmButtonText: "Cancel campaign" });
-                  if (ok) run("Campaign cancelled.", () => notificationApi.cancelCampaign(campaign.campaign_id));
-                }}>Cancel campaign</button>}
+                  setBusy(true);
+                  const deleted = await deleteCampaigns([campaign], "Only this campaign.");
+                  setBusy(false);
+                  if (deleted?.size) { onClose(); onChanged(); }
+                }}>Delete campaign</button>}
               </div>
             </div>
           </div>

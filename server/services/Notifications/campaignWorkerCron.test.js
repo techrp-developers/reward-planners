@@ -15,7 +15,11 @@ test("campaign worker logs missing-table failures and reports them again after r
     id: cronPath,
     filename: cronPath,
     loaded: true,
-    exports: { schedule: (_expression, callback) => { handler = callback; } },
+    exports: { schedule: (expression, callback, options) => {
+      assert.equal(expression, "*/15 * * * * *");
+      assert.equal(options.noOverlap, true);
+      handler = callback;
+    } },
   };
   require.cache[workerPath] = {
     id: workerPath,

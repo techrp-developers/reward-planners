@@ -32,15 +32,33 @@ describe("scheduled campaign status is truthful", () => {
       { ...diwali, campaign_id: 5, can_manage: false },
     ] });
     api.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
-    api.cancelCampaign.mockResolvedValueOnce({}).mockRejectedValueOnce(new Error("failed"));
+    const batch = vi.fn().mockResolvedValue({ cancelled: [3] });
+    Object.assign(api, { cancelCampaigns: batch });
     render(<CampaignsTab meta={makeMeta()} nav={{ go: vi.fn() }} mode="scheduled" />);
     await user.click(await screen.findByLabelText("Select all on this page"));
-    await user.click(screen.getByText("Cancel selected (2)"));
+    await user.click(screen.getByText("Delete selected (2)"));
+    expect(batch).not.toHaveBeenCalled();
     expect(api.cancelCampaign).not.toHaveBeenCalled();
-    await user.click(screen.getByText("Cancel selected (2)"));
-    await screen.findByText("Cancel selected (1)");
-    expect(api.cancelCampaign.mock.calls).toEqual([[3], [4]]);
+    await user.click(screen.getByText("Delete selected (2)"));
+    await screen.findByText("Delete selected (1)");
+    expect(batch.mock.calls).toEqual([[[3, 4]]]);
     expect((screen.getByLabelText("Select Diwali Ussav #4") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("edits by ID and collects all pages before deleting schedules", async () => {
+    const user = userEvent.setup();
+    const nav = { go: vi.fn() };
+    const batch = vi.fn().mockResolvedValue({ cancelled: [3, 4] });
+    Object.assign(api, { cancelCampaigns: batch });
+    api.confirm.mockResolvedValueOnce(true);
+    api.campaigns.mockImplementation(async ({ page }) => ({
+      total: 2, rows: [{ ...diwali, campaign_id: page === 1 ? 3 : 4, can_manage: true, expires_at: null }],
+    }));
+    render(<CampaignsTab meta={makeMeta()} nav={nav} mode="scheduled" />);
+    await user.click(await screen.findByText("Edit"));
+    expect(nav.go).toHaveBeenCalledWith("compose", { campaign: "3" });
+    await user.click(screen.getByText("Delete all schedules (2)"));
+    await waitFor(() => expect(batch).toHaveBeenCalledWith([3, 4]));
   });
 
   it("explains why a queued campaign has not started, and never invents progress", () => {

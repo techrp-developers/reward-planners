@@ -6,8 +6,8 @@ import { dateLabel, workspaceError } from './shared/workspaceApi';
 import { EmptyState, ErrorState, LoadingState, PageHeader, Pagination, RefreshStatus, StatusBadge } from './shared/WorkspaceUI';
 import { operationsInterval, useServiceRead } from './shared/serviceRefresh';
 
-const endpoint = '/admin/external-services/enquiries';
-const base = '/service/external-enquiries';
+const endpoint = '/admin/essential/clean-and-restoration/enquiries';
+const base = '/service/essential/clean-and-restoration/enquiries';
 type Answer = { label: string; value: unknown; valueLabels?: string[] };
 type Item = { id: string; categoryName: string; itemName: string; quantity: number; notes?: string; answers: Record<string, Answer>; photos: { url: string }[] };
 type Activity = { id: string; activityType: string; staffName?: string; note?: string; fromStatus?: string; toStatus?: string; createdAt: string };
@@ -15,22 +15,22 @@ type Enquiry = { id: string; enquiryNo: string; providerName?: string; serviceTy
 const transitions: Record<string, string[]> = { NEW: ['CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'], CONTACTED: ['FOLLOW_UP', 'CLOSED', 'CANCELLED'], FOLLOW_UP: ['CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'], CLOSED: [], CANCELLED: [] };
 const name = (s: string) => s.toLowerCase().replaceAll('_', ' ').replace(/\b\w/g, c => c.toUpperCase());
 const errorMessage = (error: unknown) => axios.isAxiosError(error) && error.response?.status === 403 ? 'You do not have permission to manage these enquiries.' : workspaceError(error);
-export function CleaningRestoEnquiryList() {
+export function CleanAndRestorationEnquiryList() {
   const [params, setParams] = useSearchParams();
   const page = Math.max(1, Number(params.get('page')) || 1), status = params.get('status') || '', search = params.get('search') || '', overdue = params.get('overdue') === 'true';
   const [draft, setDraft] = useState(search);
   const filters = { page, limit: 20, status: status || undefined, search: search || undefined, overdueFollowUp: overdue ? 'true' : undefined };
-  const query = useServiceRead('external', filters, async signal => (await api.get<{ data: { total: number; enquiries: Enquiry[] } }>(endpoint, { params: filters, signal })).data.data, { poll: operationsInterval, keepPrevious: true });
+  const query = useServiceRead('cleanAndRestoration', filters, async signal => (await api.get<{ data: { total: number; enquiries: Enquiry[] } }>(endpoint, { params: filters, signal })).data.data, { poll: operationsInterval, keepPrevious: true });
   const data = query.data ?? null, loading = query.isPending;
   const error = !query.data && query.error ? errorMessage(query.error) : '';
   const update = (values: Record<string, string>) => { const next = new URLSearchParams(params); Object.entries(values).forEach(([k, v]) => v ? next.set(k, v) : next.delete(k)); setParams(next); };
   const load = () => query.refetch({ cancelRefetch: false });
   useEffect(() => { setDraft(search); }, [search]);
   return <div className="sm-workspace cr-workspace">
-    <PageHeader eyebrow="Partner Services" title="Clean and Restoration" description="Review enquiries, contact customers and manage follow-ups." />
+    <PageHeader eyebrow="Essential" title="Clean and Restoration" description="Review enquiries, contact customers and manage follow-ups." />
     <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
     <section className="sm-panel cr-panel">
-      <div className="cr-heading"><div><h2>Enquiries</h2><p>Search and manage cleaning and restoration requests.</p></div>{data && !loading && !error && <span>{data.total.toLocaleString('en-IN')} enquiries</span>}</div>
+      <div className="cr-heading"><div><h2>Enquiries</h2><p>Search and manage Clean and Restoration requests.</p></div>{data && !loading && !error && <span>{data.total.toLocaleString('en-IN')} enquiries</span>}</div>
       <form className="cr-filters" onSubmit={e => { e.preventDefault(); update({ search: draft.trim(), page: '' }); }}>
         <label className="cr-search">Reference or mobile<input placeholder="Search enquiries" value={draft} onChange={e => setDraft(e.target.value)} /></label>
         <button className="sm-btn sm-primary" type="submit">Search</button>
@@ -42,7 +42,7 @@ export function CleaningRestoEnquiryList() {
     </section>
   </div>;
 }
-export function CleaningRestoEnquiryDetail() {
+export function CleanAndRestorationEnquiryDetail() {
   const { id } = useParams(); const [params] = useSearchParams(); const [data, setData] = useState<Enquiry | null>(null), [error, setError] = useState(''), [notice, setNotice] = useState(''), [loading, setLoading] = useState(true), [pending, setPending] = useState(false), [call, setCall] = useState(''), [note, setNote] = useState(''), [status, setStatus] = useState(''), [date, setDate] = useState('');
   const load = useCallback(async () => { try { const r = await api.get(`${endpoint}/${id}`); setData(r.data.data); setError(''); } catch (e) { setError(errorMessage(e)); } finally { setLoading(false); } }, [id]); useEffect(() => { void load(); }, [load]);
   const action = async (kind: 'CALL' | 'NOTE' | 'STATUS') => { if (pending) return; setNotice(''); if (kind !== 'STATUS' && !(kind === 'CALL' ? call : note).trim()) { setNotice('Enter a note before saving.'); return; } if (kind === 'STATUS' && (!status || (status === 'FOLLOW_UP' && (!date || new Date(date).getTime() <= Date.now())))) { setNotice('Choose a valid status and a future follow-up time.'); return; } setPending(true); try { if (kind === 'STATUS') await api.patch(`${endpoint}/${id}/status`, { status, ...(status === 'FOLLOW_UP' ? { nextFollowUpAt: new Date(date).toISOString() } : {}) }); else await api.post(`${endpoint}/${id}/activities`, { activityType: kind, note: (kind === 'CALL' ? call : note).trim() }); setCall(''); setNote(''); setStatus(''); setDate(''); await load(); setNotice('Saved successfully.'); } catch (e) { if (axios.isAxiosError(e) && e.response?.status === 409) { await load(); setNotice('This enquiry changed. The latest status is shown; please review it and try again.'); } else setNotice(errorMessage(e)); } finally { setPending(false); } };

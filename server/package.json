@@ -11,6 +11,7 @@
     "migrate:celebrations": "node scripts/migrate-celebrations.js",
     "migrate:quiz-schedules": "node scripts/migrate-quiz-schedules.js",
     "test:celebrations": "node --test tests/celebrations.test.js",
+    "migrate:clean-and-restoration": "node scripts/migrate-external-services.js",
     "migrate:external-services": "node scripts/migrate-external-services.js",
     "migrate:corporate-gifting": "node scripts/migrate-corporate-gifting.js",
     "test:corporate-gifting": "node --test tests/corporateGifting.test.js tests/integration/corporateGifting.db.test.js",

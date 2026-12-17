@@ -878,7 +878,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
                   <button type="button" className={secondaryBtn} disabled={!tablesReady || !editable || busy !== null || form.audience_type === "test" || !audience?.allowed || form.delivery_mode === "now"}
                     onClick={() => startSend("schedule")}
                     title={form.delivery_mode === "now" ? "Choose “Schedule once” or “Recurring” in Delivery" : !workerRunning ? "Saves the schedule; nothing is sent until a worker runs" : undefined}>
-                    <FiCalendar /> Schedule
+                    <FiCalendar /> {campaign?.status === "scheduled" ? "Save & reschedule" : "Schedule"}
                   </button>
                 </>
               )}

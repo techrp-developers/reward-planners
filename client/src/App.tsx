@@ -1,7 +1,12 @@
 import { lazy, Suspense } from "react";
 import { Routes, Route } from "react-router-dom";
 import { routes } from "./routes";
-import { Navigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
+
+function LegacyEnquiryRedirect() {
+  const { pathname, search, hash } = useLocation();
+  return <Navigate replace to={{ pathname: pathname.replace("/service/external-enquiries", "/service/essential/clean-and-restoration/enquiries"), search, hash }} />;
+}
 import { useAuth } from "./common/auth/useAuth.ts";
 
 /* Auth */
@@ -24,8 +29,8 @@ const Celebration = lazy(() => import("./modules/hr/celebration/Celebration.tsx"
 const CelebrationRequests = lazy(() => import("./modules/hr/celebration/CelebrationRequests.tsx"));
 const WarehouseLayout = lazy(() => import("./modules/warehouse_manager/layout/WarehouseLayout.tsx"));
 const FleaMarketLayout = lazy(() => import("./modules/flea_market/layout/FleaMarketLayout.tsx"));
-const CleaningRestoEnquiryList = lazy(() => import('./modules/service/serviceManager/CleaningRestoEnquiries').then(m => ({ default: m.CleaningRestoEnquiryList })));
-const CleaningRestoEnquiryDetail = lazy(() => import('./modules/service/serviceManager/CleaningRestoEnquiries').then(m => ({ default: m.CleaningRestoEnquiryDetail })));
+const CleanAndRestorationEnquiryList = lazy(() => import('./modules/service/serviceManager/CleanAndRestorationEnquiries').then(m => ({ default: m.CleanAndRestorationEnquiryList })));
+const CleanAndRestorationEnquiryDetail = lazy(() => import('./modules/service/serviceManager/CleanAndRestorationEnquiries').then(m => ({ default: m.CleanAndRestorationEnquiryDetail })));
 const ServiceLayout = lazy(() => import("./modules/service/serviceManager/ServiceLayout.tsx"));
 const ServicePartnerLayout = lazy(() => import("./modules/service/servicePartner/ServicePartnerLayout.tsx"));
 const RmLayout = lazy(() => import("./modules/rm/RmLayout.tsx"));
@@ -487,8 +492,9 @@ export default function App() {
       {/* ========== SERVICES ========== */}
       <Route element={<ServiceLayout />}>
         <Route path={routes.service.dashboard} element={<ServiceDashboard />} />
-        <Route path="/service/external-enquiries" element={<CleaningRestoEnquiryList />} />
-        <Route path="/service/external-enquiries/:id" element={<CleaningRestoEnquiryDetail />} />
+        <Route path="/service/external-enquiries/*" element={<LegacyEnquiryRedirect />} />
+        <Route path="/service/essential/clean-and-restoration/enquiries" element={<CleanAndRestorationEnquiryList />} />
+        <Route path="/service/essential/clean-and-restoration/enquiries/:id" element={<CleanAndRestorationEnquiryDetail />} />
         <Route path="/service/in-house" element={<ServiceDashboard inHouse />} />
         <Route path="/service/master" element={<ServiceMasterPage />} />
         <Route path="/service/master/new" element={<ServiceMasterEditor />} />
