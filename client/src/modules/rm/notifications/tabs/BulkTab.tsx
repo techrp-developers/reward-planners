@@ -120,13 +120,13 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
     }
   };
 
-  const run = async (commit: boolean) => {
+  const run = async (commit: boolean, changes = edits) => {
     if (!file) { setError("Choose the filled .xlsx or .csv file first."); return; }
     setError("");
     setBusy(commit ? "create" : "check");
     try {
       const data = await notificationApi.bulkUpload(file, { commit, schedule, confirmLarge,
-        ...(Object.keys(edits).length ? { edits } : {}), ...(commit && result?.review ? { review: result.review } : {}),
+        ...(Object.keys(changes).length ? { edits: changes } : {}), ...(commit && result?.review ? { review: result.review } : {}),
       });
       setDirty(false); setConfirmLarge(false); setEditing(null);
       setResult(data);
@@ -150,6 +150,20 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
 
   const summary = result?.summary;
   const committed = Boolean(result?.committed);
+  const globalRows = !committed && !meta.scope.global && result?.options
+    ? result.rows.filter(row => row.audience === "All companies" && !row.input?.company && !edits[row.row_number]?.company
+        && edits[row.row_number]?.audience === undefined)
+    : [];
+  const useAssignments = () => {
+    const changes = { ...edits };
+    for (const { row_number } of globalRows) {
+      changes[row_number] = { ...changes[row_number], audience: "My assigned companies" };
+    }
+    setEdits(changes);
+    setDirty(true);
+    setConfirmLarge(false);
+    void run(false, changes);
+  };
   const needsConfirm = Boolean(summary && summary.large > 0 && schedule && !committed);
 
   return (
@@ -235,6 +249,23 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
             )}
           </div>
 
+          {globalRows.length > 0 && (
+            <div className="mt-4 space-y-2 rounded-lg bg-amber-50 p-4 text-sm text-amber-950">
+              <p>{globalRows.length} row(s) request All companies. Your RM account can reach employees at your assigned companies only.</p>
+              {meta.scope.companyCount > 0 ? (
+                <>
+                  <p>Keep department and designation filters and preview the updated counts before confirming.</p>
+                  <button type="button" className={secondaryBtn} disabled={!!busy} onClick={useAssignments}>
+                    Use My assigned companies and recheck {globalRows.length} row(s)
+                  </button>
+                </>
+              ) : (
+                <p>No active companies are assigned to your RM account.
+                  {meta.permissions.manageCompanyAssignments && <button type="button" className={secondaryBtn} onClick={() => nav.go("companies")}>Manage Companies</button>}
+                </p>
+              )}
+            </div>
+          )}
           <div className="mt-4 overflow-x-auto">
             <table className="w-full min-w-[960px] text-left text-sm">
               <thead className="bg-gray-50 text-xs uppercase text-gray-500">

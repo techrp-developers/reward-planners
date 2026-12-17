@@ -1137,6 +1137,23 @@ class RmNotificationController {
     }
   }
 
+  async cancelCampaigns(req, res) {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      return res.status(400).json({ success: false, message: "Choose 1 to 100 valid campaign IDs." });
+    }
+    try {
+      const cancelled = [];
+      for (const id of new Set(ids)) {
+        const result = await this.callInternal("cancelCampaign", req, { params: { id: String(id) } });
+        if (result.body?.success) cancelled.push(id);
+      }
+      return res.json({ success: true, data: { cancelled } });
+    } catch (error) {
+      return handleError(res, error, "cancel campaigns");
+    }
+  }
+
   async cancelCampaign(req, res) {
     try {
       const campaign = await this.loadManaged(req, res, "cancel");

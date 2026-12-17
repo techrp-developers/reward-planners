@@ -16,16 +16,25 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
   const [data, setData] = useState<{ total: number; rows: Campaign[] } | null>(null);
   const [error, setError] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [cancelling, setCancelling] = useState(false);
+  const request = useRef(0);
 
   const load = useCallback(() => {
+    const current = ++request.current;
     const params: Record<string, string | number> = { page, limit: LIMIT };
     params.status = mode === "scheduled" ? (filters.status || SCHEDULED_STATUSES) : filters.status;
     if (!params.status) delete params.status;
     if (filters.module) params.module = filters.module;
     if (filters.search) params.search = filters.search;
     notificationApi.campaigns(params)
-      .then((result) => { setData(result); setError(""); })
-      .catch((requestError) => setError(apiErrorMessage(requestError)));
+      .then((result) => {
+        if (current !== request.current) return;
+        setData(result);
+        setError("");
+        setSelected(ids => ids.filter(id => result.rows.some(row => row.campaign_id === id && campaignActions(row).cancel)));
+      })
+      .catch((requestError) => { if (current === request.current) setError(apiErrorMessage(requestError)); });
   }, [filters, page, mode]);
   useEffect(load, [load]);
 
@@ -42,7 +51,48 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
     return <Card><EmptyState title="Campaign tables are not installed" text="Apply migrations/20261027_01_create_notification_campaigns.sql to enable drafts, scheduling and reports." /></Card>;
   }
 
-  const update = (key: keyof typeof filters, value: string) => { setPage(1); setFilters({ ...filters, [key]: value }); };
+  const changePage = (next: number) => {
+    request.current++;
+    setSelected([]);
+    setData(null);
+    setPage(next);
+  };
+  const update = (key: keyof typeof filters, value: string) => { changePage(1); setFilters({ ...filters, [key]: value }); };
+  const selectable = data?.rows.filter(row => campaignActions(row).cancel) ?? [];
+  const checked = selectable.filter(row => selected.includes(row.campaign_id));
+  const filtered = Boolean(filters.status || filters.search || filters.module);
+  const remove = async (targets: Campaign[] | "all") => {
+    if (cancelling) return;
+    setCancelling(true);
+    try {
+      let rows: Campaign[];
+      if (targets === "all") {
+        // Capture the matching IDs before deleting anything so pages cannot shift.
+        const snapshot = new Map<number, Campaign>();
+        for (let next = 1; ; next++) {
+          const result = await notificationApi.campaigns({
+            ...filters, status: filters.status || SCHEDULED_STATUSES, page: next, limit: 100,
+          });
+          const previous = snapshot.size;
+          result.rows.forEach(row => snapshot.set(row.campaign_id, row));
+          if (snapshot.size >= result.total) break;
+          if (snapshot.size === previous) throw new Error("Schedules changed. Refresh and try again.");
+        }
+        rows = [...snapshot.values()].filter(row => campaignActions(row).cancel);
+      } else rows = targets;
+      const deleted = await deleteCampaigns(rows, targets === "all"
+        ? (filtered ? "All matching schedules across every page." : "All your scheduled and sending campaigns across every page.")
+        : "Only the selected campaigns.");
+      if (!deleted) return;
+      setSelected(ids => ids.filter(id => !deleted.has(id)));
+      if (page > 1 && data?.rows.every(row => deleted.has(Number(row.campaign_id)))) changePage(1);
+      else refresh();
+    } catch (error) {
+      toast.error(apiErrorMessage(error));
+    } finally {
+      setCancelling(false);
+    }
+  };
   const statusOptions = mode === "scheduled"
     ? ["scheduled", "sending"]
     : ["draft", "pending_approval", "approved", "rejected", "scheduled", "sending", "completed", "partially_failed", "failed", "cancelled", "expired"];
@@ -54,7 +104,7 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
         subtitle="Campaigns you created"
         actions={<button type="button" className={secondaryBtn} onClick={refresh}><FiRefreshCw /> Refresh</button>}
       >
-        <div className="grid gap-3 border-b border-gray-100 p-4 sm:grid-cols-3">
+        <fieldset disabled={cancelling} className="grid gap-3 border-b border-gray-100 p-4 sm:grid-cols-3">
           <label className="relative"><span className={labelCls}>Search</span><FiSearch className="absolute bottom-2.5 left-3 text-gray-400" />
             <input className={`${inputCls} pl-9`} placeholder="Campaign name" value={filters.search} onChange={(event) => update("search", event.target.value)} />
           </label>
@@ -70,7 +120,20 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
               {meta.modules.filter((option) => !option.screen).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
             </select>
           </label>
-        </div>
+        </fieldset>
+        {selectable.length > 0 && (
+          <div className="flex flex-wrap items-center gap-3 p-4 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" disabled={cancelling} checked={checked.length === selectable.length}
+                onChange={event => setSelected(event.target.checked ? selectable.map(row => row.campaign_id) : [])} />
+              Select all on this page
+            </label>
+            <button type="button" className={dangerBtn} disabled={cancelling || !checked.length} onClick={cancelSelected}>
+              {cancelling ? "Cancelling…" : `Cancel selected (${checked.length})`}
+            </button>
+            <p className="text-gray-600">To replace a sheet, cancel its campaigns on each page before using Bulk Upload.</p>
+          </div>
+        )}
 
         {error && <div className="p-4"><Notice tone="red">{error}</Notice></div>}
         {!data && !error && <Spinner />}
@@ -80,6 +143,7 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
             <table className="w-full min-w-[1240px] text-left text-sm">
               <thead className="bg-gray-50 text-[11px] font-bold uppercase tracking-wider text-gray-500">
                 <tr>
+                  {mode === "scheduled" && <th className="px-3">Select</th>}
                   <th className="px-4 py-3">Campaign</th><th className="px-4 py-3">Creator</th><th className="px-4 py-3">{mode === "scheduled" ? "Next run" : "Scheduled"}</th>
                   <th className="px-4 py-3 text-right">Candidates</th><th className="px-4 py-3 text-right">Eligible</th><th className="px-4 py-3 text-right">Queued</th><th className="px-4 py-3 text-right">FCM accepted</th>
                   <th className="px-4 py-3 text-right">Failed</th><th className="px-4 py-3 text-right">Retrying</th><th className="px-4 py-3 text-right">Expired</th><th className="px-4 py-3 text-right">Cancelled</th><th className="px-4 py-3">Status</th>
@@ -87,7 +151,13 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
               </thead>
               <tbody className="divide-y divide-gray-100">
                 {data.rows.map((campaign) => (
-                  <tr key={campaign.campaign_id} className="cursor-pointer hover:bg-purple-50/30" onClick={() => setOpenId(campaign.campaign_id)}>
+                  <tr key={campaign.campaign_id} className="cursor-pointer hover:bg-purple-50/30" onClick={() => !cancelling && setOpenId(campaign.campaign_id)}>
+                    {mode === "scheduled" && <td className="px-3" onClick={event => event.stopPropagation()}>
+                      {campaignActions(campaign).cancel && <input type="checkbox" aria-label={`Select ${campaign.name} #${campaign.campaign_id}`}
+                        disabled={cancelling} checked={selected.includes(campaign.campaign_id)}
+                        onChange={() => setSelected(ids => ids.includes(campaign.campaign_id)
+                          ? ids.filter(id => id !== campaign.campaign_id) : [...ids, campaign.campaign_id])} />}
+                    </td>}
                     <td className="px-4 py-3"><p className="font-semibold text-gray-900">{campaign.name}</p><p className="text-xs text-gray-500">#{campaign.campaign_id} · {campaign.module} · {campaign.category}</p><p className="text-xs text-gray-500">{AUDIENCE_LABELS[campaign.audience_type]}</p></td>
                     <td className="px-4 py-3 text-gray-700">{campaign.created_by_name || "—"}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-xs text-gray-600">{formatInZone(mode === "scheduled" ? campaign.next_run_at || campaign.scheduled_at : campaign.scheduled_at, campaign.timezone)}</td>
@@ -109,7 +179,7 @@ export default function CampaignsTab({ meta, nav, mode, onRefreshMeta }: { meta:
             </table>
           </div>
         )}
-        {data && <Pagination page={page} limit={LIMIT} total={data.total} onPage={setPage} />}
+        {data && !cancelling && <Pagination page={page} limit={LIMIT} total={data.total} onPage={changePage} />}
       </Card>
 
       {openId && <CampaignDetail meta={meta} nav={nav} campaignId={openId} onClose={() => setOpenId(null)} onChanged={load} />}

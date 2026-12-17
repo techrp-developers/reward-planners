@@ -117,9 +117,14 @@ class NotificationCampaignModel {
   /** Compare-and-set status transition with extra column assignments. */
   async transition(campaignId, fromStatuses, toStatus, extra = {}) {
     const columns = Object.keys(extra);
+    // Release the sheet row for re-upload only if the worker never started it.
+    // Check in the same update so a concurrent worker cannot race cancellation.
+    const releaseBulkKey = toStatus === "cancelled"
+      ? ", client_request_id = IF(occurrences_started = 0 AND client_request_id LIKE 'bulk-%', NULL, client_request_id)"
+      : "";
     const [result] = await db.query(
       `UPDATE notification_campaigns
-       SET status = ?${columns.map((column) => `, ${column} = ?`).join("")}
+       SET status = ?${releaseBulkKey}${columns.map((column) => `, ${column} = ?`).join("")}
        WHERE campaign_id = ? AND status IN (${fromStatuses.map(() => "?").join(",")})`,
       [toStatus, ...columns.map((column) => (extra[column] instanceof Date ? toSqlUtc(extra[column]) : extra[column])), campaignId, ...fromStatuses],
     );

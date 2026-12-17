@@ -101,6 +101,7 @@ router.post("/campaigns/:id/schedule", writeLimit, (req, res) => {
   return controller.sendCampaign(req, res);
 });
 router.post("/campaigns/:id/retry", writeLimit, bind("retryFailed"));
+router.post("/campaigns/bulk/cancel", writeLimit, bind("cancelCampaigns"));
 router.post("/campaigns/:id/cancel", writeLimit, bind("cancelCampaign"));
 router.get("/campaigns/:id/recipients", bind("campaignRecipients"));
 router.get("/campaigns/:id/attempts", bind("campaignAttempts"));

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { FiBell, FiChevronLeft, FiChevronRight, FiInbox, FiX } from "react-icons/fi";
+import { FiChevronLeft, FiChevronRight, FiInbox, FiX } from "react-icons/fi";
 import { LANGUAGE_LABELS, STATUS_META } from "./notificationUtils";
 import type { Language } from "./notificationTypes";
 
@@ -137,7 +137,7 @@ export function PushPreview({ title, message, imageUrl, note }: { title?: string
     <div className="rounded-2xl bg-gradient-to-br from-slate-800 to-slate-900 p-4">
       <div className="rounded-xl bg-white/95 p-3 shadow-lg">
         <div className="flex items-center gap-2 text-[11px] text-gray-500">
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-gradient-to-br from-[#852BAF] to-[#FC3F78] text-[10px] text-white"><FiBell /></span>
+          <AppBadge />
           Reward Planners · now
         </div>
         <p className="mt-2 text-sm font-bold text-gray-900">{title || "Notification title"}</p>
@@ -149,8 +149,8 @@ export function PushPreview({ title, message, imageUrl, note }: { title?: string
   );
 }
 
-function AppBadge({ size = "h-5 w-5" }: { size?: string }) {
-  return <span className={`flex ${size} shrink-0 items-center justify-center rounded-md bg-gradient-to-br from-[#852BAF] to-[#FC3F78] text-[10px] text-white`}><FiBell /></span>;
+function AppBadge({ size = "h-6 w-6 rounded-md" }: { size?: string }) {
+  return <img src="/logo.svg" alt="Reward Planners" className={`${size} shrink-0 bg-white object-contain p-0.5 shadow-sm ring-1 ring-purple-900/5`} />;
 }
 
 type PreviewMode = "ios_compact" | "ios_expanded" | "android" | "inbox";
@@ -223,6 +223,7 @@ export function NotificationPreviews({ title, message, imageUrl, note, tapOpens 
             {imageUrl && <div className="bg-gray-200">{image}</div>}
             <div className="p-4">
               <div className="flex items-start gap-2">
+                <AppBadge />
                 <p className="line-clamp-2 flex-1 text-base font-semibold text-[#1F1738]">{heading}</p>
                 <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#6D5AE6]" aria-label="Unread" />
               </div>
