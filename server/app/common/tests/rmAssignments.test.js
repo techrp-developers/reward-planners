@@ -218,7 +218,9 @@ test("cross-company access is rejected however the request is shaped", () => {
     assert.match(where.sql, /c\.company_id IN \(\?\)/, type);
     assert.ok(where.params.includes(5), type);
   }
-  // An admin-only audience can never be widened by an RM.
+  assert.match(checkAudiencePermission("all_companies", {}, scope).reason, /My assigned companies/);
+  assert.equal(checkAudiencePermission("assigned_companies", {}, scope).allowed, true);
+  // An assigned RM cannot target companies outside their scope.
   assert.match(AudienceModel.audienceWhere("all_companies", {}, scope).sql, /1 = 0/);
 });
 

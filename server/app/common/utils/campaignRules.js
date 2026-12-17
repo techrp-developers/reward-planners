@@ -368,16 +368,16 @@ function validateForSubmission(campaign, now = new Date()) {
 
 /**
  * Backend-enforced audience permission. `scope` comes from the database:
- * admins are global; RMs only reach companies in rm_company_assignments.
+ * Only explicitly authorized RMs have global scope. Other RMs use rm_company_assignments.
  */
 function checkAudiencePermission(audienceType, filter, scope) {
   if (audienceType === "test") return { allowed: true };
   if (audienceType === "all_companies") {
-    return scope.global ? { allowed: true } : { allowed: false, reason: "Only an admin can target every company." };
+    return scope.global ? { allowed: true } : { allowed: false, reason: "Your RM account is limited to assigned companies. Choose My assigned companies or Selected companies." };
   }
   if (scope.global) {
     return audienceType === "assigned_companies"
-      ? { allowed: false, reason: "Admins have no assigned companies; choose companies or all companies." }
+      ? { allowed: false, reason: "Your RM account has global access. Choose Selected companies or All companies." }
       : { allowed: true };
   }
   if (!scope.companyIds.length) {

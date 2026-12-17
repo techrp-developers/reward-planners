@@ -29,7 +29,7 @@ async function cleanupExpiredUploads(limit = 100) {
     } catch (error) {
       await connection.rollback();
       console.error(
-        "[external-services photo cleanup] Failed:",
+        "[clean-and-restoration photo cleanup] Failed:",
         error.code || error.message,
       );
     } finally {
@@ -45,12 +45,12 @@ if (process.env.NODE_ENV !== "test") {
       .then((count) => {
         if (count)
           console.log(
-            `[external-services photo cleanup] Removed ${count} expired upload(s).`,
+            `[clean-and-restoration photo cleanup] Removed ${count} expired upload(s).`,
           );
       })
       .catch((error) =>
         console.error(
-          "[external-services photo cleanup] Failed:",
+          "[clean-and-restoration photo cleanup] Failed:",
           error.code || error.message,
         ),
       );

@@ -1,26 +1,8 @@
 const cat = require("../models/catalogueModel");
 const svc = require("../services/enquiryService");
 const v = require("../validators/enquiryValidator");
-const wrap = (fn) => async (req, res, next) => {
-  try {
-    await fn(req, res);
-  } catch (e) {
-    if (e.status)
-      return res
-        .status(e.status)
-        .json({
-          success: false,
-          ...(e.code ? { code: e.code } : {}),
-          message: e.message,
-          ...(e.fields ? { errors: e.fields } : {}),
-        });
-    if (e.code && e.code.startsWith("ER_")) {
-      console.error("External services database error:", e.code);
-      return next(new Error("External services request failed"));
-    }
-    next(e);
-  }
-};
+const wrap = require("./wrap");
+
 exports.types = wrap(async (req, res) =>
   res.json({ success: true, data: await cat.types() }),
 );
@@ -61,13 +43,13 @@ exports.detail = wrap(async (req, res) =>
     data: await svc.detail(req.params.enquiryId, req.user.user_id),
   }),
 );
-exports.wrap = wrap;
+
 
 exports.providers = wrap(async (req, res) => {
   const data = await cat.providers();
   if (!data.some((provider) => provider.isAcceptingEnquiries)) {
     const error = new Error(
-      "External services are not configured for enquiries",
+      "Clean and Restoration is not configured for enquiries",
     );
     error.status = 503;
     error.code = "EXTERNAL_SERVICES_NOT_CONFIGURED";
