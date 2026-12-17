@@ -199,7 +199,7 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
     <fieldset><legend>Service settings</legend>
       <label>Default pricing mode<select name="pricing_mode" value={defaultMode} onChange={event => setDefaultMode(event.target.value as PricingMode)}>{choosablePricingModes(service?.pricing_mode).map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select>
         <small>{pricingModeHelp(defaultMode)} Variants use this unless they set their own mode.</small></label>
-      <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
+      <label>Estimated processing days<input name="estimated_days" type="text" maxLength={100} placeholder="e.g. 5 or 2-7 days" defaultValue={service?.estimated_days ?? ''} /></label>
       <label>Featured<select name="is_featured" defaultValue={service?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label>
     </fieldset>
     {service?.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />I confirm any pricing-mode change applies to customers immediately.</label>}
@@ -225,7 +225,7 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
     return 'Content pending';
   };
   const deleteVariant = async (variant: Variant) => {
-    if (!window.confirm(`Permanently delete "${variant.title}"? This cannot be undone. Variants referenced by orders, carts, bundles, offers or pricing history cannot be deleted.`)) return;
+    if (!window.confirm(`Permanently delete "${variant.title}"? This cannot be undone. Its pricing history and description sections will be retained in Activity Logs. Variants referenced by orders, carts, bundles or offers cannot be deleted.`)) return;
     setDeletingId(variant.id);
     setDeleteError('');
     try {
