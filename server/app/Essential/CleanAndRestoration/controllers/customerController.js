@@ -45,18 +45,12 @@ exports.detail = wrap(async (req, res) =>
 );
 
 
-exports.providers = wrap(async (req, res) => {
-  const data = await cat.providers();
-  if (!data.some((provider) => provider.isAcceptingEnquiries)) {
-    const error = new Error(
-      "Clean and Restoration is not configured for enquiries",
-    );
-    error.status = 503;
-    error.code = "EXTERNAL_SERVICES_NOT_CONFIGURED";
-    throw error;
-  }
-  res.json({ success: true, data });
-});
+// An empty catalogue, or providers that are not accepting enquiries yet, is a
+// normal answer: the app shows its own empty / "not accepting" state. Submitting
+// an enquiry still answers 503 EXTERNAL_SERVICES_NOT_CONFIGURED (enquiryService).
+exports.providers = wrap(async (req, res) =>
+  res.json({ success: true, data: await cat.providers() }),
+);
 exports.providerTypes = wrap(async (req, res) =>
   res.json({
     success: true,
