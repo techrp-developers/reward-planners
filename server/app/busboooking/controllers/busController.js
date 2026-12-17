@@ -26,6 +26,13 @@ const {
 const { processRefund } = require("../services/refundService");
 const { validateBlockRequest } = require("../utils/blockRequest");
 const { sendOpsAlert } = require("../../../services/alertService");
+
+// In-memory cache & in-flight promise de-duplication to prevent SRDV ErrorCode 7014
+const boardingPointsCache = new Map();
+const inFlightBoardingPoints = new Map();
+const seatLayoutCache = new Map();
+const inFlightSeatLayouts = new Map();
+const CACHE_TTL_MS = 5 * 60 * 1000;
 /*
 |--------------------------------------------------------------------------
 | GET CITIES
@@ -435,12 +442,18 @@ const searchBuses = async (req, res) => {
         ) {
             const errCode = Number(apiData.Error.ErrorCode);
             const errMsg = String(apiData.Error.ErrorMessage || "");
-            if (errCode === 100 || /no (data|bus) found/i.test(errMsg)) {
+            const isNoBusError =
+                errCode === 100 ||
+                /no (data|bus|buses|route|service|schedule|record) found/i.test(errMsg) ||
+                /not (available|found|operated)/i.test(errMsg) ||
+                /route (unavailable|not found|not available)/i.test(errMsg);
+
+            if (isNoBusError) {
                 return res.status(200).json({
                     success: true,
                     count: 0,
                     buses: [],
-                    message: "No buses found for this route and date",
+                    message: "Buses not available for this route",
                     search: {
                         sourceCity: sourceCity?.city_name || String(sourceCityCode),
                         destinationCity: destinationCity?.city_name || String(destinationCityCode),
@@ -514,7 +527,7 @@ const searchBuses = async (req, res) => {
                 message:
                     allBuses.length > 0
                         ? "Buses found successfully"
-                        : "No buses found",
+                        : "Buses not available for this route",
 
 
                 search: {
@@ -791,7 +804,10 @@ const getSeatLayout = async (req, res) => {
                 normalizedTraceId,
 
             ResultIndex:
-                normalizedResultIndex
+                normalizedResultIndex,
+
+            SrdvIndex:
+                Number(srdvIndex) || normalizedResultIndex
         };
 
         if (normalizedBoardingPointId && normalizedDroppingPointId) {
@@ -844,38 +860,54 @@ const getSeatLayout = async (req, res) => {
         |--------------------------------------------------------------------------
         */
 
-        const providerResponse =
-            await srdvClient.post(
+        const cacheKey = `${normalizedTraceId}:${normalizedResultIndex}`;
+        const cached = seatLayoutCache.get(cacheKey);
+        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+            return res.status(200).json(cached.data);
+        }
 
-                process.env
-                    .SRDV_SEAT_LAYOUT_URL,
-
-                requestBody,
-
-                {
-                    headers: {
-
-                        "Content-Type":
-                            "application/json",
-
-                        "Api-Token":
-                            process.env
-                                .SRDV_API_TOKEN
-                    },
-
-                    timeout: 30000
+        let apiData;
+        const inFlight = inFlightSeatLayouts.get(cacheKey);
+        if (inFlight) {
+            apiData = await inFlight;
+        } else {
+            const fetchPromise = (async () => {
+                let providerResponse = await srdvClient.post(
+                    process.env.SRDV_SEAT_LAYOUT_URL,
+                    requestBody,
+                    {
+                        headers: {
+                            "Content-Type": "application/json",
+                            "Api-Token": process.env.SRDV_API_TOKEN
+                        },
+                        timeout: 30000
+                    }
+                );
+                let data = providerResponse.data;
+                if (Number(data?.Error?.ErrorCode) === 7014) {
+                    await new Promise((r) => setTimeout(r, 1200));
+                    providerResponse = await srdvClient.post(
+                        process.env.SRDV_SEAT_LAYOUT_URL,
+                        requestBody,
+                        {
+                            headers: {
+                                "Content-Type": "application/json",
+                                "Api-Token": process.env.SRDV_API_TOKEN
+                            },
+                            timeout: 30000
+                        }
+                    );
+                    data = providerResponse.data;
                 }
-            );
-
-
-        /*
-        |--------------------------------------------------------------------------
-        | Provider Response
-        |--------------------------------------------------------------------------
-        */
-
-        const apiData =
-            providerResponse.data;
+                return data;
+            })();
+            inFlightSeatLayouts.set(cacheKey, fetchPromise);
+            try {
+                apiData = await fetchPromise;
+            } finally {
+                inFlightSeatLayouts.delete(cacheKey);
+            }
+        }
 
 
         console.log(
@@ -1020,60 +1052,22 @@ const getSeatLayout = async (req, res) => {
         |--------------------------------------------------------------------------
         */
 
-        return res
-            .status(200)
-            .json({
-
+        const layoutResponsePayload = {
                 success: true,
-
-                message:
-                    "Seat layout fetched successfully",
-
-
-                traceId:
-                    apiData.TraceId ??
-                    normalizedTraceId,
-
-
-                srdvIndex:
-                    apiData.SrdvIndex ??
-                    null,
-
-
-                resultIndex:
-                    apiData.ResultIndex ??
-                    normalizedResultIndex,
-
-
-                providerAvailableSeats:
-                    apiData.AvailableSeats ??
-                    null,
-
-
-                paxIdRequired:
-                    apiData.PaxIdRequired ||
-                    null,
-
-
-                totalSeats:
-                    seats.length,
-
-
-                availableSeats:
-                    availableSeats.length,
-
-
-                seats:
-                    seats,
-
-
-                layout:
-                    seatLayout,
-
-
-                upperLayout:
-                    upperSeatLayout
-            });
+                message: "Seat layout fetched successfully",
+                traceId: apiData.TraceId ?? normalizedTraceId,
+                srdvIndex: apiData.SrdvIndex ?? null,
+                resultIndex: apiData.ResultIndex ?? normalizedResultIndex,
+                providerAvailableSeats: apiData.AvailableSeats ?? null,
+                paxIdRequired: apiData.PaxIdRequired || null,
+                totalSeats: seats.length,
+                availableSeats: availableSeats.length,
+                seats: seats,
+                layout: seatLayout,
+                upperLayout: upperSeatLayout
+            };
+        seatLayoutCache.set(cacheKey, { timestamp: Date.now(), data: layoutResponsePayload });
+        return res.status(200).json(layoutResponsePayload);
 
 
     } catch (error) {
@@ -1331,6 +1325,9 @@ const getBoardingDroppingPoints = async (
 
       ResultIndex:
         normalizedResultIndex,
+
+      SrdvIndex:
+        Number(srdvIndex) || normalizedResultIndex,
     };
 
 
@@ -1362,39 +1359,54 @@ const getBoardingDroppingPoints = async (
     |--------------------------------------------------------------------------
     */
 
-    const providerResponse =
-      await srdvClient.post(
+    const cacheKey = `${normalizedTraceId}:${normalizedResultIndex}`;
+    const cached = boardingPointsCache.get(cacheKey);
+    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+      return res.status(200).json(cached.data);
+    }
 
-        process.env
-          .SRDV_BOARDING_DROPPING_URL,
-
-        requestBody,
-
-        {
-          headers: {
-
-            "Content-Type":
-              "application/json",
-
-            "Api-Token":
-              process.env
-                .SRDV_API_TOKEN,
-          },
-
-          timeout:
-            30000,
+    let apiData;
+    const inFlight = inFlightBoardingPoints.get(cacheKey);
+    if (inFlight) {
+      apiData = await inFlight;
+    } else {
+      const fetchPromise = (async () => {
+        let providerResponse = await srdvClient.post(
+          process.env.SRDV_BOARDING_DROPPING_URL,
+          requestBody,
+          {
+            headers: {
+              "Content-Type": "application/json",
+              "Api-Token": process.env.SRDV_API_TOKEN,
+            },
+            timeout: 30000,
+          }
+        );
+        let data = providerResponse.data;
+        if (Number(data?.Error?.ErrorCode) === 7014) {
+          await new Promise((r) => setTimeout(r, 1200));
+          providerResponse = await srdvClient.post(
+            process.env.SRDV_BOARDING_DROPPING_URL,
+            requestBody,
+            {
+              headers: {
+                "Content-Type": "application/json",
+                "Api-Token": process.env.SRDV_API_TOKEN,
+              },
+              timeout: 30000,
+            }
+          );
+          data = providerResponse.data;
         }
-      );
-
-
-    /*
-    |--------------------------------------------------------------------------
-    | Provider Data
-    |--------------------------------------------------------------------------
-    */
-
-    const apiData =
-      providerResponse.data;
+        return data;
+      })();
+      inFlightBoardingPoints.set(cacheKey, fetchPromise);
+      try {
+        apiData = await fetchPromise;
+      } finally {
+        inFlightBoardingPoints.delete(cacheKey);
+      }
+    }
 
 
     /*
@@ -1465,44 +1477,19 @@ const getBoardingDroppingPoints = async (
     |--------------------------------------------------------------------------
     */
 
-    return res
-      .status(200)
-      .json({
-
+    const pointsResponsePayload = {
         success: true,
-
-        message:
-          "Boarding and dropping points fetched successfully",
-
-
-        traceId:
-          apiData.TraceId ??
-          normalizedTraceId,
-
-
-        srdvIndex:
-          apiData.SrdvIndex ??
-          null,
-
-
-        resultIndex:
-          apiData.ResultIndex ??
-          normalizedResultIndex,
-
-
-        boardingPointCount:
-          boardingPoints.length,
-
-
-        droppingPointCount:
-          droppingPoints.length,
-
-
+        message: "Boarding and dropping points fetched successfully",
+        traceId: apiData.TraceId ?? normalizedTraceId,
+        srdvIndex: apiData.SrdvIndex ?? null,
+        resultIndex: apiData.ResultIndex ?? normalizedResultIndex,
+        boardingPointCount: boardingPoints.length,
+        droppingPointCount: droppingPoints.length,
         boardingPoints,
-
-
         droppingPoints,
-      });
+      };
+    boardingPointsCache.set(cacheKey, { timestamp: Date.now(), data: pointsResponsePayload });
+    return res.status(200).json(pointsResponsePayload);
 
 
   } catch (error) {
@@ -1675,7 +1662,7 @@ const blockSeat =
           message: validatedBlock.error,
         });
       }
-      const normalizedPassengers = validatedBlock.value.Passengers;
+      const validatedPassengers = validatedBlock.value.Passengers;
 
 
       /*
