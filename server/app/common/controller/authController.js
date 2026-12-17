@@ -1439,7 +1439,7 @@ const { issueLinkAuthorizationAfterOtp } = require("../services/personalGoogleSe
         const { address1, city, zipcode, is_default, ...rest } = req.body;
 
         // Required fields validation
-        if (!address1 || !city || !zipcode) {
+        if (!(String(address1 || "").trim() || String(rest.address2 || "").trim()) || !city || !zipcode) {
           return res.status(400).json({
             success: false,
             message: "Required address fields missing",
@@ -1468,7 +1468,7 @@ const { issueLinkAuthorizationAfterOtp } = require("../services/personalGoogleSe
         const addressId = await AddressModel.addAddress(
           {
             user_id: userId,
-            address1,
+            address1: address1 || "",
             city,
             zipcode,
             is_default: finalIsDefault,
