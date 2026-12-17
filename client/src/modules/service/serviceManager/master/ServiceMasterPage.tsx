@@ -71,7 +71,7 @@ export default function ServiceMasterPage() {
       <Link className="sm-btn sm-primary" to={`/service/master/new${category ? `?category_id=${category}` : ''}`}><Plus size={15} />Add service</Link>
     </PageHeader>
     <RefreshStatus fetching={query.isFetching} updatedAt={query.dataUpdatedAt} error={query.isRefetchError} retry={() => void load()} />
-    {actionError && <ErrorState title="Service not deleted" message={actionError} />}
+    {actionError && <ErrorState title="Action could not be completed" message={actionError} />}
     {notice && <p role="status" className="sm-notice">{notice}</p>}
     <section className="sm-panel">
       <div className="sm-toolbar">
@@ -98,7 +98,8 @@ export default function ServiceMasterPage() {
                 <option value="published">Published</option><option value="draft">Unpublished</option>
               </select>}{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
             <td><div className="sm-actions">{serviceMasterPath(row.id, section) && <Link className="sm-text-btn" to={serviceMasterPath(row.id, section)!}>Edit</Link>}
-              {row.publication_status !== 'published' && <button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button>}</div></td>
+              <button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button>
+              {row.publication_status !== 'archived' && <button className="sm-text-btn" aria-label={`Archive service ${row.name}`} onClick={() => setStatusAction({ action: { row: { service_id: row.id, service_name: row.name, publication_status: row.publication_status } as MasterRow, action: 'archive' }, inactiveVariants: [] })}>Archive</button>}</div></td>
           </tr>)}</tbody>
         </table>{!data.rows.length && <EmptyState title="No services match" description="Add a service or adjust the filters." />}</div>
         <Pagination page={page} total={data.total} limit={25} onChange={setPage} />

@@ -33,6 +33,10 @@ it('lists each in-house service once, using server prices and no zero price for 
   expect(within(enquiry).getByText('Price on Enquiry')).toBeTruthy();
   expect(within(enquiry).getByRole('link', { name: 'Edit' }).getAttribute('href')).toBe('/service/master/2');
   expect(screen.getByRole('link', { name: 'Add service' }).getAttribute('href')).toBe('/service/master/new?category_id=1');
+  await userEvent.click(within(itr).getByRole('button', { name: 'Delete service Income Tax Return Filing' }));
+  expect(await screen.findByText('Unpublish or archive this service before deleting it.')).toBeTruthy();
+  await userEvent.click(within(itr).getByRole('button', { name: 'Archive service Income Tax Return Filing' }));
+  expect(await screen.findByText(/Archived services are hidden/)).toBeTruthy();
 });
 
 it('saves a category-prefilled draft before enabling variants, then uses the same basic form to edit it', async () => {
