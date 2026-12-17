@@ -74,7 +74,7 @@ export interface ServiceDetail {
     id: number; name: string; description: string | null; category_id: number; category_name: string | null; status: number; version: string;
     service_image: string | null;
     service_code: string | null; sub_category: string | null; hsn_sac: string | null; gst_rate: string | null; customer_segment: string | null;
-    fee_basis: string | null; tat_text: string | null; provider_type: string | null; provider_name: string | null; estimated_days: number | null;
+    fee_basis: string | null; tat_text: string | null; provider_type: string | null; provider_name: string | null; estimated_days: string | number | null;
     pricing_mode: PricingMode; publication_status: Publication; show_enquiry: number; is_featured: number; is_popular: number; is_recommended: number;
     sort_order: number; service_scope: string | null; needs_classification: boolean; master_meta: Record<string, unknown> | null;
   };

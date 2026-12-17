@@ -8,7 +8,7 @@ export interface CatalogueRow {
   id: number; name?: string; variant_name?: string; title?: string; description?: string; short_description?: string;
   category_id?: number; service_id?: number; category_name?: string; service_name?: string;
   service_scope?: 'in_house' | 'partner' | null; status: number; price?: string; original_price?: string | null;
-  price_from?: string | null; estimated_days?: number; sort_order?: number; is_featured?: number;
+  price_from?: string | null; estimated_days?: string | number | null; sort_order?: number; is_featured?: number;
   icon?: string | null; service_image?: string | null; image_url?: string | null; parent_service_image?: string | null; created_at?: string; updated_at?: string;
   service_count?: number; variant_count?: number; version: string;
   can_earn_reward?: number; earn_reward_type?: string; earn_reward_value?: string; max_earn_reward?: string | null;

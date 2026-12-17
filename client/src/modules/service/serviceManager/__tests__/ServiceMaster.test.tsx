@@ -2,8 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-const mocks = vi.hoisted(() => ({ list: vi.fn(), categories: vi.fn(), detail: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn() }));
-vi.mock('../../../../common/api/api', () => ({ api: { post: mocks.post, patch: mocks.patch, put: mocks.put } }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), categories: vi.fn(), detail: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() }));
+vi.mock('../../../../common/api/api', () => ({ api: { post: mocks.post, patch: mocks.patch, put: mocks.put, delete: mocks.delete } }));
 vi.mock('../master/masterApi', async importOriginal => ({
   ...await importOriginal<typeof import('../master/masterApi')>(),
   listMasterServices: mocks.list, masterCategories: mocks.categories, getMasterService: mocks.detail,
@@ -35,8 +35,37 @@ it('lists each in-house service once, using server prices and no zero price for 
   expect(screen.getByRole('link', { name: 'Add service' }).getAttribute('href')).toBe('/service/master/new?category_id=1');
   await userEvent.click(within(itr).getByRole('button', { name: 'Delete service Income Tax Return Filing' }));
   expect(await screen.findByText('Unpublish or archive this service before deleting it.')).toBeTruthy();
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
   await userEvent.click(within(itr).getByRole('button', { name: 'Archive service Income Tax Return Filing' }));
   expect(await screen.findByText(/Archived services are hidden/)).toBeTruthy();
+});
+
+it('shows variant deletion blockers in a dialog with a direct link', async () => {
+  mocks.categories.mockResolvedValue([category]);
+  mocks.list.mockResolvedValue({ total: 1, rows: [{ id: 8, name: 'Sample', publication_status: 'archived', variant_count: 1, pricing_mode: 'enquiry_only' }] });
+  render(<MemoryRouter><ServiceMasterPage /></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete service Sample' }));
+  const dialog = screen.getByRole('dialog', { name: 'Delete service: Sample' });
+  expect(within(dialog).getByRole('alert').textContent).toContain('still has 1 variant');
+  expect(within(dialog).getByRole('link', { name: 'Manage variants' }).getAttribute('href')).toBe('/service/master/8?section=variants');
+  expect(mocks.delete).not.toHaveBeenCalled();
+});
+
+it('shows API deletion errors inside the dialog and refreshes after a successful retry', async () => {
+  mocks.categories.mockResolvedValue([category]);
+  mocks.list.mockResolvedValue({ total: 1, rows: [{ id: 9, name: 'Unused', publication_status: 'draft', variant_count: 0, pricing_mode: 'enquiry_only' }] });
+  mocks.delete.mockRejectedValueOnce(new Error('Deletion failed')).mockResolvedValueOnce({ data: { success: true } });
+  render(<MemoryRouter><ServiceMasterPage /></MemoryRouter>);
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete service Unused' }));
+  expect(mocks.delete).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Permanently delete' }));
+  expect(await within(screen.getByRole('dialog')).findByText('Service not deleted')).toBeTruthy();
+  const reads = mocks.list.mock.calls.length;
+  await userEvent.click(screen.getByRole('button', { name: 'Permanently delete' }));
+  expect(await screen.findByText('Deleted service "Unused".')).toBeTruthy();
+  expect(mocks.delete).toHaveBeenLastCalledWith('/v1/service-manager/catalog/services/9', { data: { reason: 'Deleted from Service Master' } });
+  expect(mocks.list.mock.calls.length).toBeGreaterThan(reads);
+  expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('saves a category-prefilled draft before enabling variants, then uses the same basic form to edit it', async () => {
@@ -53,10 +82,12 @@ it('saves a category-prefilled draft before enabling variants, then uses the sam
   await screen.findByRole('option', { name: category.name });
   expect((screen.getByRole('combobox', { name: 'Category' }) as HTMLSelectElement).value).toBe('1');
   await user.type(screen.getByRole('textbox', { name: 'Service name' }), service.name);
+  await user.type(screen.getByRole('textbox', { name: 'Estimated processing days' }), '2-7 days');
   await user.click(screen.getByRole('button', { name: 'Save draft' }));
   await screen.findByRole('button', { name: 'Add variant' });
   expect(mocks.post).toHaveBeenCalledWith('/v1/service-manager/catalog/services', expect.any(FormData));
   expect((mocks.post.mock.calls[0][1] as FormData).get('workspace')).toBe('service_master');
+  expect((mocks.post.mock.calls[0][1] as FormData).get('estimated_days')).toBe('2-7 days');
   await user.click(screen.getByRole('button', { name: 'Add variant' }));
   expect(await screen.findByText(/Created from the variant name/)).toBeTruthy();
   expect((screen.getByRole('textbox', { name: /Variant code/ }) as HTMLInputElement).readOnly).toBe(true);

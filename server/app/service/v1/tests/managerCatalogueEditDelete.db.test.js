@@ -17,6 +17,15 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     services:'id INT AUTO_INCREMENT PRIMARY KEY,category_id INT,name VARCHAR(255),description TEXT,service_image VARCHAR(255),sort_order INT,is_featured INT,service_scope VARCHAR(20),price DECIMAL(10,2),estimated_days INT,status INT,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
     service_variants:'id INT AUTO_INCREMENT PRIMARY KEY,service_id INT,variant_name VARCHAR(255),title VARCHAR(255),short_description TEXT,image_url VARCHAR(500),price DECIMAL(10,2),status INT,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
     service_orders:'id INT PRIMARY KEY,service_id INT,variant_id INT',
+    service_pricing_history:'id INT PRIMARY KEY,service_id INT,variant_id INT,new_pricing TEXT',
+    service_master_staging:'id INT PRIMARY KEY,service_id INT,variant_id INT,payload TEXT',
+    service_variant_sections:'id INT PRIMARY KEY,variant_id INT,content TEXT',
+    service_sections:'id INT PRIMARY KEY,service_id INT,content TEXT',
+    service_documents:'id INT PRIMARY KEY,service_id INT,document_name TEXT',
+    service_document_versions:'id INT PRIMARY KEY,service_id INT,definition TEXT',
+    service_booking_form_versions:'id INT PRIMARY KEY,service_id INT,definition TEXT',
+    service_enquiry_fields:'id INT PRIMARY KEY,service_id INT,label TEXT',
+    service_order_document_requirements:'id INT PRIMARY KEY,service_id INT,variant_id INT',
     service_manager_audit_logs:'id INT AUTO_INCREMENT PRIMARY KEY,actor_id INT,service_scope VARCHAR(20),entity_type VARCHAR(40),entity_id INT,action VARCHAR(60),reason VARCHAR(500),before_json JSON,after_json JSON,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
   };
   // One connection only: temporary tables are visible to this session alone.
@@ -27,6 +36,9 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     await conn.query("INSERT INTO services (id,category_id,name,service_scope,price,estimated_days,status,sort_order,is_featured) VALUES (900001,900001,'Driving licence','in_house',500,7,1,0,0)");
     await conn.query("INSERT INTO service_variants (id,service_id,variant_name,title,price,status) VALUES (900001,900001,'Two-wheeler','Two-wheeler licence',500,1),(900002,900001,'Mistake','Mistake',100,1)");
     await conn.query('INSERT INTO service_orders VALUES (900001,900001,900001)');
+    await conn.query("INSERT INTO service_pricing_history VALUES (1,900001,900001,'kept'),(2,900001,900002,'unused pricing')");
+    await conn.query("INSERT INTO service_variant_sections VALUES (1,900001,'kept'),(2,900002,'description'),(3,900002,'included')");
+    await conn.query("INSERT INTO service_master_staging VALUES (1,900001,900002,'staged pricing')");
     const model=createWorkspaceModel(db);
     const version=async(kind,id)=>(await model.list(kind,{search:''})).rows.find(row=>Number(row.id)===id).version;
 
@@ -53,5 +65,39 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     const [audits]=await conn.query("SELECT entity_type,entity_id,reason,JSON_UNQUOTE(JSON_EXTRACT(before_json,'$.variant_name')) AS old_name FROM service_manager_audit_logs WHERE action='deleted' ORDER BY id");
     assert.deepEqual(audits.map(row=>[row.entity_type,row.entity_id,row.reason]),[['variants',900002,'Created by mistake'],['categories',900002,'Not needed']]);
     assert.equal(audits[0].old_name,'Mistake');
+    const [[snapshot]] = await conn.query("SELECT before_json FROM service_manager_audit_logs WHERE action='deleted' AND entity_type='variants' AND entity_id=900002");
+    const saved = typeof snapshot.before_json === 'string' ? JSON.parse(snapshot.before_json) : snapshot.before_json;
+    assert.equal(saved.deleted_related_records.service_pricing_history[0].new_pricing,'unused pricing');
+    assert.equal(saved.deleted_related_records.service_variant_sections.length,2);
+    assert.equal(saved.deleted_related_records.service_master_staging[0].payload,'staged pricing');
+    const [history] = await conn.query('SELECT variant_id FROM service_pricing_history');
+    assert.deepEqual(history.map(row=>row.variant_id),[900001],'Order-linked history remains untouched');
+    const [sections] = await conn.query('SELECT variant_id FROM service_variant_sections');
+    assert.deepEqual(sections.map(row=>row.variant_id),[900001]);
+    // Once the unused service has no customer references, its own content/history
+    // also moves into the audit, allowing the parent service to be removed.
+    await conn.query("INSERT INTO services (id,category_id,name,service_scope,status) VALUES (900003,900001,'Unused service','in_house',0)");
+    await conn.query("INSERT INTO service_pricing_history VALUES (3,900003,NULL,'service pricing')");
+    await conn.query("INSERT INTO service_sections VALUES (1,900003,'common content')");
+    await conn.query("INSERT INTO service_documents VALUES (1,900003,'ID proof'),(2,900003,'Address proof')");
+    await conn.query("INSERT INTO service_document_versions VALUES (1,900003,'document configuration')");
+    await conn.query("INSERT INTO service_booking_form_versions VALUES (1,900003,'booking configuration')");
+    await conn.query("INSERT INTO service_enquiry_fields VALUES (1,900003,'Name'),(2,900003,'Phone'),(3,900003,'Message')");
+    // Even without an order row, a frozen customer document requirement blocks cleanup.
+    await conn.query('INSERT INTO service_order_document_requirements VALUES (1,900003,NULL)');
+    await assert.rejects(model.remove('services',900003,{reason:'Remove sample'},35), /order documents/);
+    const [[untouched]] = await conn.query('SELECT COUNT(*) AS total FROM service_documents WHERE service_id=900003');
+    assert.equal(untouched.total,2);
+    await conn.query('DELETE FROM service_order_document_requirements WHERE id=1');
+    await model.remove('services',900003,{reason:'Remove sample'},35);
+    const [[removed]] = await conn.query('SELECT COUNT(*) AS total FROM services WHERE id=900003');
+    assert.equal(removed.total,0);
+    const [[serviceAudit]] = await conn.query("SELECT before_json FROM service_manager_audit_logs WHERE action='deleted' AND entity_type='services' AND entity_id=900003");
+    const serviceSnapshot = typeof serviceAudit.before_json === 'string' ? JSON.parse(serviceAudit.before_json) : serviceAudit.before_json;
+    for (const [table, count] of [['service_documents',2],['service_document_versions',1],['service_booking_form_versions',1],['service_enquiry_fields',3]]) {
+      assert.equal(serviceSnapshot.deleted_related_records[table].length,count, `${table} preserved in audit`);
+      const [[remaining]] = await conn.query(`SELECT COUNT(*) AS total FROM ${table} WHERE service_id=900003`);
+      assert.equal(remaining.total,0, `${table} cleaned up`);
+    }
   }finally{await conn.end();}
 });

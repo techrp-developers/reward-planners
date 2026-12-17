@@ -17,6 +17,8 @@ export default function ServiceMasterPage() {
   const [search, setSearch] = useState(''), [category, setCategory] = useState(params.get('category_id') || ''), [mode, setMode] = useState('');
   const [publication, setPublication] = useState(''), [page, setPage] = useState(1);
   const [actionError, setActionError] = useState(''), [notice, setNotice] = useState('');
+  const [deleteTarget, setDeleteTarget] = useState<MasterServiceRow | null>(null);
+  const [deleteError, setDeleteError] = useState(''), [deleting, setDeleting] = useState(false);
   const term = useDebouncedServiceSearch(search);
   const filters = { page, limit: 25, search: term || undefined, category_id: category || undefined, pricing_mode: mode || undefined, publication_status: publication || undefined, sort: 'name' };
   const query = useServiceRead('master', filters, signal => listMasterServices(filters, signal), { enabled: term === search, keepPrevious: true });
@@ -28,24 +30,25 @@ export default function ServiceMasterPage() {
   const load = () => query.refetch({ cancelRefetch: false });
   const reset = (fn: () => void) => { fn(); setPage(1); };
   const deleteService = async (row: typeof data.rows[number]) => {
-    setActionError('');
+    setDeleteError('');
     setNotice('');
     if (row.publication_status === 'published') {
-      setActionError('Unpublish or archive this service before deleting it.');
+      setDeleteError('Unpublish or archive this service before deleting it.');
       return;
     }
     if (row.variant_count > 0) {
-      setActionError(`Delete its unused variants from Service Master first. This service still has ${row.variant_count} variant${row.variant_count === 1 ? '' : 's'}.`);
+      setDeleteError(`Delete its unused variants from Service Master first. This service still has ${row.variant_count} variant${row.variant_count === 1 ? '' : 's'}.`);
       return;
     }
-    if (!window.confirm(`Permanently delete "${row.name}"? This cannot be undone. Records referenced by orders, enquiries, carts, bundles, offers or history cannot be deleted.`)) return;
+    setDeleting(true);
     try {
       await api.delete(`${workspaceApi}/catalog/services/${row.id}`, { data: { reason: 'Deleted from Service Master' } });
+      setDeleteTarget(null);
       setNotice(`Deleted service "${row.name}".`);
       await load();
     } catch (err) {
-      setActionError(workspaceError(err));
-    }
+      setDeleteError(workspaceError(err));
+    } finally { setDeleting(false); }
   };
   // Publish / Unpublish straight from the list. Publishing loads the service first so its hidden
   // variants can be included, exactly as on the editor's Preview & publication step.
@@ -98,13 +101,25 @@ export default function ServiceMasterPage() {
                 <option value="published">Published</option><option value="draft">Unpublished</option>
               </select>}{Boolean(row.has_staging) && <small>Staged changes</small>}</td>
             <td><div className="sm-actions">{serviceMasterPath(row.id, section) && <Link className="sm-text-btn" to={serviceMasterPath(row.id, section)!}>Edit</Link>}
-              <button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => void deleteService(row)}>Delete</button>
+              <button className="sm-text-btn" aria-label={`Delete service ${row.name}`} onClick={() => { setDeleteError(''); setDeleteTarget(row); }}>Delete</button>
               {row.publication_status !== 'archived' && <button className="sm-text-btn" aria-label={`Archive service ${row.name}`} onClick={() => setStatusAction({ action: { row: { service_id: row.id, service_name: row.name, publication_status: row.publication_status } as MasterRow, action: 'archive' }, inactiveVariants: [] })}>Archive</button>}</div></td>
           </tr>)}</tbody>
         </table>{!data.rows.length && <EmptyState title="No services match" description="Add a service or adjust the filters." />}</div>
         <Pagination page={page} total={data.total} limit={25} onChange={setPage} />
       </>}
     </section>
+    {deleteTarget && <Drawer title={`Delete service: ${deleteTarget.name}`} onClose={() => { if (!deleting) setDeleteTarget(null); }}>
+      <div className="sm-form">
+        {deleteTarget.publication_status === 'published' ? <p role="alert" className="sm-notice">Unpublish or archive this service before deleting it.</p>
+          : deleteTarget.variant_count > 0 ? <p role="alert" className="sm-notice">This service still has {deleteTarget.variant_count} variant{deleteTarget.variant_count === 1 ? '' : 's'}. Delete its unused variants first. Variants linked to orders or other customer records cannot be deleted; archive the service to hide it from customers.</p>
+          : <p>Permanently delete "{deleteTarget.name}"? This cannot be undone. Pricing history, description sections, document requirements and form configuration will be retained in Activity Logs. Services linked to orders, enquiries, carts, bundles or offers cannot be deleted.</p>}
+        {deleteTarget.variant_count > 0 && serviceMasterPath(deleteTarget.id, '?section=variants') && <Link className="sm-btn" to={serviceMasterPath(deleteTarget.id, '?section=variants')!}>Manage variants</Link>}
+        {deleteError && <ErrorState title="Service not deleted" message={deleteError} />}
+        <footer><button className="sm-btn" disabled={deleting} onClick={() => setDeleteTarget(null)}>Cancel</button>
+          {deleteTarget.publication_status !== 'published' && deleteTarget.variant_count === 0 && <button className="sm-btn sm-primary" disabled={deleting} onClick={() => void deleteService(deleteTarget)}>{deleting ? 'Deleting…' : 'Permanently delete'}</button>}
+        </footer>
+      </div>
+    </Drawer>}
     {statusAction && <PublicationDialog action={statusAction.action} inactiveVariants={statusAction.inactiveVariants} onClose={() => setStatusAction(null)}
       onDone={message => { setStatusAction(null); setNotice(message); void load(); }} />}
   </div>;

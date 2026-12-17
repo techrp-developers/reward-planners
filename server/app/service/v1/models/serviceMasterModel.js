@@ -279,7 +279,7 @@ function createServiceMasterModel(db) {
       for (const [key, label, max] of [['sub_category', 'Sub-category', 150], ['fee_basis', 'Fee basis', 100], ['tat_text', 'Indicative TAT', 255], ['provider_type', 'Provider type', 150], ['provider_name', 'Provider name', 150]]) {
         if (key in body) data[key] = P.text(body[key] ?? '', label, max, false) || null;
       }
-      if ('estimated_days' in body) data.estimated_days = body.estimated_days === '' || body.estimated_days == null ? null : P.integer(body.estimated_days, 3650);
+      if ('estimated_days' in body) data.estimated_days = require('../utils/serviceProcessingTime').processingTime(body.estimated_days);
       if ('sort_order' in body) data.sort_order = P.integer(body.sort_order);
       for (const key of ['is_featured', 'is_popular', 'is_recommended', 'show_enquiry']) if (key in body) data[key] = P.status(body[key]);
       if ('pricing_mode' in body) {
