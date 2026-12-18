@@ -14,6 +14,7 @@ const UNIQUE = {
   plans: [["user_id", "idempotency_key"], ["member_unique_id"]],
   payments: [["user_id", "idempotency_key"], ["callback_token"], ["nse_ref_no"]],
   schemes: [["scheme_code"]],
+  nav: [["scheme_code", "nav_date"]],
 };
 
 const matches = (row, where) => Object.entries(where).every(([key, value]) => {
@@ -61,6 +62,29 @@ function memoryRepo() {
       }
     },
     async searchSchemes() { return tables.schemes; },
+    async upsertNavs(rows) {
+      for (const row of rows) {
+        const key = { scheme_code: row.scheme_code, nav_date: row.nav_date };
+        if (!(await repo.update("nav", key, { nav: row.nav }))) await repo.insert("nav", row);
+      }
+    },
+    async navSeries(codes, fromDate) {
+      return tables.nav
+        .filter((row) => codes.includes(row.scheme_code) && String(row.nav_date) >= fromDate)
+        .sort((a, b) => String(a.nav_date).localeCompare(String(b.nav_date)))
+        .map((row) => ({ ...row }));
+    },
+    async latestNavs(codes) {
+      const latest = new Map();
+      for (const row of tables.nav) {
+        if (!codes.includes(row.scheme_code)) continue;
+        const seen = latest.get(row.scheme_code);
+        if (!seen || String(row.nav_date) > String(seen.nav_date)) latest.set(row.scheme_code, row);
+      }
+      return [...latest.values()].map((row) => ({ ...row }));
+    },
+    async findScheme(code) { return tables.schemes.find((row) => row.scheme_code === code) || null; },
+    async schemesByCode(codes) { return tables.schemes.filter((row) => codes.includes(row.scheme_code)); },
   };
   return repo;
 }

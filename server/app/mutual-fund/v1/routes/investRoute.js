@@ -43,6 +43,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
 
   // Dashboard maintenance.
   router.post("/admin/schemes/sync", ...adminAuth, mf.syncSchemes);
+  router.post("/admin/nav/sync", ...adminAuth, mf.syncNav);
   router.post("/admin/payments/:id/release", ...adminAuth, mf.releasePayment);
 
   // Everything below needs a signed-in app user.
@@ -72,6 +73,11 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
 
   // Schemes
   router.get("/schemes", mf.searchSchemes);
+  router.get("/schemes/:code/nav", mf.schemeNav);
+
+  // My investments (holdings, gains, charts)
+  router.get("/portfolio", mf.portfolio);
+  router.get("/portfolio/history", mf.portfolioHistory);
 
   // Mandates
   router.get("/mandates", mf.listMandates);

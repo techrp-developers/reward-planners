@@ -43,7 +43,9 @@ test("migration and SQL repository work end to end", { skip: isLocal ? false : "
   const quiet = console.error;
 
   try {
-    const sql = fs.readFileSync(path.join(__dirname, "../../../../migrations/20261201_01_mf_nse_invest.sql"), "utf8")
+    const sql = ["20261201_01_mf_nse_invest.sql", "20261216_01_mf_nav.sql"]
+      .map((name) => fs.readFileSync(path.join(__dirname, "../../../../migrations", name), "utf8"))
+      .join("\n")
       .replace(/^\s*--.*$/gm, "");
     for (const statement of sql.split(";").map((part) => part.trim()).filter(Boolean)) await pool.query(statement);
 

@@ -13,6 +13,7 @@ const TABLES = Object.freeze({
   plans: "mf_plans",
   payments: "mf_payments",
   schemes: "mf_schemes",
+  nav: "mf_nav",
 });
 
 function identifier(name) {
@@ -88,6 +89,56 @@ function createRepository(db) {
          ON DUPLICATE KEY UPDATE ${columns.map((c) => `${identifier(c)} = VALUES(${identifier(c)})`).join(", ")}`,
         rows.flatMap((row) => columns.map((column) => row[column] ?? null)),
       );
+    },
+
+    /** One NAV per scheme per date; re-running a day's sync just rewrites that day. */
+    async upsertNavs(rows) {
+      if (!rows.length) return;
+      await db.query(
+        `INSERT INTO ${TABLES.nav} (scheme_code, nav_date, nav) VALUES ${rows.map(() => "(?, ?, ?)").join(", ")}
+         ON DUPLICATE KEY UPDATE nav = VALUES(nav)`,
+        rows.flatMap((row) => [row.scheme_code, row.nav_date, row.nav]),
+      );
+    },
+
+    /** Stored NAVs for these schemes from `fromDate`, oldest first. */
+    async navSeries(schemeCodes, fromDate) {
+      if (!schemeCodes.length) return [];
+      const [rows] = await db.query(
+        `SELECT scheme_code, nav_date, nav FROM ${TABLES.nav}
+          WHERE scheme_code IN (?) AND nav_date >= ? ORDER BY nav_date ASC`,
+        [schemeCodes, fromDate],
+      );
+      return rows;
+    },
+
+    /** The most recent stored NAV for each scheme, as {scheme_code, nav_date, nav}. */
+    async latestNavs(schemeCodes) {
+      if (!schemeCodes.length) return [];
+      const [rows] = await db.query(
+        `SELECT n.scheme_code, n.nav_date, n.nav FROM ${TABLES.nav} n
+           JOIN (SELECT scheme_code, MAX(nav_date) AS nav_date FROM ${TABLES.nav} WHERE scheme_code IN (?) GROUP BY scheme_code) m
+             ON m.scheme_code = n.scheme_code AND m.nav_date = n.nav_date`,
+        [schemeCodes],
+      );
+      return rows;
+    },
+
+    async findScheme(schemeCode) {
+      const [rows] = await db.query(
+        `SELECT scheme_code, scheme_name, isin, amc_code, scheme_type FROM ${TABLES.schemes} WHERE scheme_code = ? LIMIT 1`,
+        [schemeCode],
+      );
+      return rows[0] || null;
+    },
+
+    async schemesByCode(schemeCodes) {
+      if (!schemeCodes.length) return [];
+      const [rows] = await db.query(
+        `SELECT scheme_code, scheme_name, isin, amc_code, scheme_type FROM ${TABLES.schemes} WHERE scheme_code IN (?)`,
+        [schemeCodes],
+      );
+      return rows;
     },
 
     async searchSchemes({ search, amcCode, limit, offset }) {

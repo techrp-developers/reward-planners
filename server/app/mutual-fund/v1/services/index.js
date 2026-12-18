@@ -9,6 +9,8 @@ const { createPlanService } = require("./planService");
 const { createReportService } = require("./reportService");
 const { createLinkService } = require("./linkService");
 const { createSettleService } = require("./settleService");
+const { createNavService } = require("./navService");
+const { createPortfolioService } = require("./portfolioService");
 
 function createServices({ repo, nse, config }) {
   const vault = createVault(config.dataKey);
@@ -27,6 +29,8 @@ function createServices({ repo, nse, config }) {
     plans: createPlanService({ ...base, mandates, schemes }),
     reports: createReportService(base),
     links: createLinkService(base),
+    nav: createNavService({ ...base, schemes }),
+    portfolio: createPortfolioService(base),
   };
   services.settle = createSettleService({ repo, ...services });
   return services;

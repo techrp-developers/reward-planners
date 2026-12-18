@@ -124,6 +124,20 @@ A cancellation shows `CANCEL_REQUESTED` until `refresh` finds it in NSE's cancel
 
 `GET /reports` lists the names. `GET /reports/:name?from_date=&to_date=` returns only the signed-in investor's rows, in NSE's own field names. Date ranges are limited to 6, 7 or 30 days depending on the report.
 
+### 6. My investments: holdings and charts
+
+| Endpoint | Returns |
+|---|---|
+| `GET /portfolio` | `totals` (invested, current value, gain, gain %), `allocation` by scheme type, and `holdings` (units, average cost, current NAV and its date, value, gain, `needs_review`) |
+| `GET /portfolio/history?range=` | `points: [{date, invested, value}]` for a value-over-time line chart |
+| `GET /schemes/:code/nav?range=` | `points: [{date, nav}]`, `latest`, `change` over the range, and `coverage` for a price chart |
+
+`range` is `1M, 3M, 6M, 1Y, 3Y, 5Y` or `ALL` (default `1Y`). Charts return at most 366 points.
+
+- **Where the numbers come from:** holdings are computed from the user's own orders that have allotted units, with the average-cost method, and priced with the newest stored NAV. `nav_source: "ORDER"` means no stored NAV exists yet, so the last allotment NAV is used.
+- **Price history is built by us.** NSE's NAV file holds only the latest NAV per scheme, so run `npm run mf:sync-nav` **once a day, in the evening** (schedule it like `mf:sync-schemes`). History starts on the first run; the chart's `coverage.note` says so when there are fewer than two points. About 31,000 rows are stored per day (roughly 11 million a year), so plan to prune very old rows or restrict to held schemes if storage matters. Apply the table with `npm run migrate:mf`.
+- **Limits:** a switch placed by amount cannot tell how many units left the source scheme, so that holding is flagged `needs_review`. SIP/XSIP instalments show only once they exist as orders. The value chart dates each order by the day it was placed, so it is approximate around allotment days. Verified live: the NAV file download and parsing, and every SQL query. The holdings figures have been tested only with orders created by the tests, because no real order has been allotted on UAT yet.
+
 ## Statuses
 
 | Item | Values |
@@ -153,7 +167,9 @@ Layout under `v1/`: `routes` → `controllers` → `services` → `nse` (transpo
 - A plan modification is submitted, and the stored amount or units change when `refresh` / `mf:settle` finds them changed in NSE's registration report (it may first need investor authorisation).
 - NSE's bank API supports only `ADD` and `DEL`, so the default bank cannot be changed after registration.
 - A consent document is only checked for a registrar rejection (eLOG / AOF upload report). A rejection resets consent to `PENDING` with the reason in `status_remark`; acceptance is not recorded.
-- NAV and settlement calendar files can be downloaded (`schemes.download`) but are not parsed or stored.
+- The NAV file is parsed and stored daily (`mf:sync-nav`). The settlement calendar file (`SET`) can be downloaded but is not parsed or stored.
+- Folio numbers are not copied from NSE's allotment report into orders yet, so holdings are grouped by the folio the order was placed with (blank for a first purchase).
+- A UCC that is not yet active can be corrected with `POST /onboarding/ucc/modify` (same body as registration; the PAN cannot change). NSE applies it only after the investor authorises again.
 - Not built: non-individual onboarding (`FATCA_COMMON`, `FATCAIMG`), folio service requests (`NFT/*` and `NFTIMAGE`), member back-office reports, the 2FA, client authorization and AMC pause reports, and `CHANGE_API_SECRET` (an admin operation that should not be an app API).
 
 ## UAT checklist
@@ -166,6 +182,6 @@ Change a path with `NSE_PATH_OVERRIDES` (keys are in `v1/nse/endpoints.js`).
 - [ ] **SWP amount key.** Sent as `installmenamount`, as in NSE's samples; the spec table says `installment_amount`.
 - [ ] **Step-up key.** Sent as `step_up_amount`, as in the spec table; the collection has `step_up_amout`.
 - [ ] **Scheme master headers.** The spec does not list them. Confirm the sync reads them and fills `purchase_allowed` and `redemption_allowed` (`COLUMNS` in `v1/services/schemeService.js`).
-- [ ] **Status words and report fields:** activation (`ucc_status = Active`), mandate `APPROVED`, modification success and failure, XSIP report registration number.
+- [ ] **Status words and report fields:** activation. On UAT the `CLIENT_AUTHORIZATION` report shows `auth_status SUCCESS` and a bank status that stayed `PENDING` while NSE answered "Client status is inactive"; the word for a verified bank is not yet known. Also mandate `APPROVED`, modification success and failure, XSIP report registration number.
 - [ ] **Code masters:** tax status, occupation, state, nominee relationship (the spec's size limit and sample disagree), FATCA codes.
 - [ ] Run one full journey: register, activate, buy, pay by each enabled mode, allot, mandate, XSIP, cancel, redeem.

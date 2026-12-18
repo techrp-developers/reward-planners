@@ -52,7 +52,7 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
@@ -79,6 +79,10 @@ function createController(services) {
 
     searchSchemes: handle((req) => schemes.search(req.query)),
     syncSchemes: handle(() => schemes.sync(), { message: "Scheme master synced" }),
+    syncNav: handle(() => nav.sync(), { message: "NAV synced" }),
+    schemeNav: handle((req) => nav.history(req.params.code, req.query)),
+    portfolio: handle((req) => portfolio.summary(uid(req))),
+    portfolioHistory: handle((req) => portfolio.history(uid(req), req.query)),
     releasePayment: handle((req) => payments.release(id(req), req.body), { message: "Payment released" }),
 
     createMandate: handleCreate((req, key) => mandates.create(uid(req), key, req.body)),

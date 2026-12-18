@@ -5,7 +5,7 @@ const mysql = require("mysql2/promise");
 
 require("dotenv").config({ path: path.join(__dirname, "../.env"), quiet: true });
 
-const MIGRATIONS = ["20261201_01_mf_nse_invest.sql"];
+const MIGRATIONS = ["20261201_01_mf_nse_invest.sql", "20261216_01_mf_nav.sql"];
 
 async function migrate() {
   const connection = await mysql.createConnection({
