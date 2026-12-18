@@ -290,8 +290,9 @@ Reviewed in December 2026. What is in place, and where it is tested (`v1/tests/s
 - NSE's bank API supports only `ADD` and `DEL`, so the default bank cannot be changed after registration.
 - A consent document is only checked for a registrar rejection (eLOG / AOF upload report). A rejection resets consent to `PENDING` with the reason in `status_remark`; acceptance is not recorded.
 - Statements use order dates (no allotment date is stored), and there is no consolidated account statement (CAS) from the registrars.
-- The NAV file is parsed and stored daily (`mf:sync-nav`). The settlement calendar file (`SET`) can be downloaded but is not parsed or stored.
-- Folio numbers are not copied from NSE's allotment report into orders yet, so holdings are grouped by the folio the order was placed with (blank for a first purchase).
+- The NAV file is parsed and stored daily (`mf:sync-nav`). The settlement calendar file (`SET`) is parsed and stored by `mf:daily` and drives the market-open and cut-off messages.
+- The folio number is copied from NSE's allotment report (`foliono`) into the order when units are allotted. Until then (a first purchase) holdings show no folio. This has only been exercised with test data, because no UAT order has been allotted.
+- An account stays `REGISTERED` until NSE's own report says `ucc_status` Active. `mf:settle` re-checks every waiting account (for up to 60 days) and sends the "account ready" notification when it flips.
 - A UCC that is not yet active can be corrected with `POST /onboarding/ucc/modify` (same body as registration; the PAN cannot change). NSE applies it only after the investor authorises again.
 - **Folio service requests (nominee, contact, bank, dividend and broker changes, folio consolidation; `NFT/NOM`, `NFT/COC` and others)** are not built. They act on an existing folio, which cannot exist on UAT until a real order is allotted, and they use code lists NSE has not supplied (nominee relationships, declaration flags). Build them once a UAT folio and the code masters are available.
 - Not built: non-individual onboarding (`FATCA_COMMON`, `FATCAIMG`; also needs NSE's tax-status codes), member back-office reports, the 2FA, client authorization and AMC pause reports, and `CHANGE_API_SECRET` (an admin operation that should not be an app API).
