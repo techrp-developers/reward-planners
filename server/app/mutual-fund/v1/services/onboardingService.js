@@ -188,6 +188,50 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     return reload(userId);
   }
 
+  /**
+   * Corrects the registration of a client that is not active yet (for example a wrong
+   * bank account). NSE refuses bank changes through the bank API for an inactive client
+   * ("KINDLY USE UCC MODIFICATION") and accepts the same registration call again for the
+   * same client code. Seen live on UAT: it succeeds but only takes effect once the
+   * investor authorises it again. The PAN cannot change.
+   *
+   * Local data is replaced only after NSE accepts, so a refusal or a lost reply leaves
+   * the saved registration as it was; the caller can retry.
+   */
+  async function modifyUcc(userId, body) {
+    const data = parseUcc(body);
+    const investor = await access.requireRegistered(repo, userId);
+    if (investor.status !== "REGISTERED") {
+      throw conflict("UCC_ACTIVE", "This account is already active. Use the bank account and profile services to change it.");
+    }
+    const pan = data.primary_holder_pan || "";
+    if (!pan || vault.fingerprint(pan) !== investor.pan_hash) {
+      throw conflict("PAN_CHANGE", "The PAN of a registered account cannot be changed");
+    }
+
+    const response = await nse.post("ucc", { reg_details: [buildUccRecord(data, investor.client_code)] });
+    const result = envelope.registration(response, "reg_details");
+
+    // Replace the saved bank accounts with the ones NSE now holds.
+    await repo.update("banks", { user_id: userId, status: "ACTIVE" }, { status: "DELETED", is_default: "N" });
+    for (const bank of data.banks) {
+      const row = bankRow(userId, bank);
+      const key = { user_id: userId, account_hash: row.account_hash };
+      if (!(await repo.update("banks", key, row))) await repo.insert("banks", row);
+    }
+    await setInvestor(investor, {
+      holder_name: [data.primary_holder_first_name, data.primary_holder_last_name].filter(Boolean).join(" "),
+      holding_nature: data.holding_nature,
+      client_type: data.client_type,
+      default_dp: data.default_dp || null,
+      paperless_flag: data.paperless_flag,
+      ucc_sealed: vault.seal(data),
+      ucc_reg_id: String(result.reg_id || investor.ucc_reg_id || ""),
+      status_remark: "Changes sent to NSE. The investor must authorise them again.",
+    });
+    return reload(userId);
+  }
+
   /** Settles a registration whose NSE response was lost. */
   async function reconcileUcc(userId) {
     const investor = await access.getInvestor(repo, userId);
@@ -392,9 +436,19 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code)[0];
     if (!row) return { ...publicInvestor(investor), nse: null };
 
-    const documentRemark = await checkDocuments(investor);
     const clean = (value) => String(value ?? "").trim() || null;
     const is = (value, word) => String(value ?? "").trim().toUpperCase() === word;
+
+    // NSE is the record of what it holds: an investor may have finished FATCA or consent on
+    // NSE's own page, so a "PENDING" in our table is corrected from its report. Only upward:
+    // a missing flag proves nothing, so a SUBMITTED step is never taken back here.
+    const consentOnFile = is(row.first_holder_elog_exists, "Y") || is(row.first_holder_aof_exists, "Y");
+    const synced = {
+      ...(is(row.first_holder_fatca_exists, "Y") && investor.fatca_status !== "SUBMITTED" ? { fatca_status: "SUBMITTED" } : {}),
+      ...(consentOnFile && investor.consent_status !== "SUBMITTED" ? { consent_status: "SUBMITTED" } : {}),
+    };
+    if (Object.keys(synced).length) await setInvestor(investor, synced);
+    const documentRemark = await checkDocuments({ ...investor, ...synced });
     // Ready to invest once NSE reports the client authorised, FATCA on file, and a
     // consent record (eLOG or signed form). Seen live on UAT: auth_status SUCCESS.
     // Seen live on UAT: authorisation alone left NSE saying "Client status is inactive"
@@ -457,7 +511,7 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
   }
 
   return {
-    clientCodeFor, kycStatus, kycRegister, registerUcc, reconcileUcc, submitFatca, submitElog, uploadAof,
+    clientCodeFor, kycStatus, kycRegister, registerUcc, modifyUcc, reconcileUcc, submitFatca, submitElog, uploadAof,
     uploadPoa, listBanks, addBank, removeBank, uploadCancelledCheque, bankElog, refreshStatus, journey,
   };
 }

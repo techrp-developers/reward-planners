@@ -61,6 +61,7 @@ function createController(services) {
     kycStatus: handle((req) => onboarding.kycStatus(req.body)),
     kycRegister: handle((req) => onboarding.kycRegister(req.body)),
     registerUcc: handle((req) => onboarding.registerUcc(uid(req), req.body), { status: 201, message: "Account registered" }),
+    modifyUcc: handle((req) => onboarding.modifyUcc(uid(req), req.body), { message: "Changes sent. Please authorise them again." }),
     reconcileUcc: handle((req) => onboarding.reconcileUcc(uid(req))),
     submitFatca: handle((req) => onboarding.submitFatca(uid(req), req.body), { message: "FATCA submitted" }),
     submitElog: handle((req) => onboarding.submitElog(uid(req), req.body, req.ip), { message: "Consent recorded" }),

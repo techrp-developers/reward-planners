@@ -54,6 +54,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   router.post("/onboarding/kyc/status", kycLimit, mf.kycStatus);
   router.post("/onboarding/kyc/register", kycLimit, mf.kycRegister);
   router.post("/onboarding/ucc", mf.registerUcc);
+  router.post("/onboarding/ucc/modify", mf.modifyUcc);
   router.post("/onboarding/ucc/reconcile", mf.reconcileUcc);
   router.post("/onboarding/fatca", mf.submitFatca);
   router.post("/onboarding/consent", mf.submitElog);
