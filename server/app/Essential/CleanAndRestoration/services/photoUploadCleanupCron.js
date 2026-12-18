@@ -4,7 +4,7 @@ const { deleteFromR2 } = require("../../../../utils/r2delete");
 
 async function cleanupExpiredUploads(limit = 100) {
   const [candidates] = await db.execute(
-    "SELECT reference_id referenceId FROM svc_enquiry_photo_uploads WHERE claimed_item_id IS NULL AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR) ORDER BY created_at LIMIT ?",
+    "SELECT reference_id referenceId FROM essential_clean_restoration_enquiry_photo_uploads WHERE claimed_item_id IS NULL AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR) ORDER BY created_at LIMIT ?",
     [limit],
   );
   let deleted = 0;
@@ -14,13 +14,13 @@ async function cleanupExpiredUploads(limit = 100) {
     try {
       await connection.beginTransaction();
       const [[upload]] = await connection.execute(
-        "SELECT storage_key storageKey FROM svc_enquiry_photo_uploads WHERE reference_id=? AND claimed_item_id IS NULL AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR) FOR UPDATE",
+        "SELECT storage_key storageKey FROM essential_clean_restoration_enquiry_photo_uploads WHERE reference_id=? AND claimed_item_id IS NULL AND created_at < DATE_SUB(NOW(), INTERVAL 24 HOUR) FOR UPDATE",
         [candidate.referenceId],
       );
       if (upload) {
         await deleteFromR2(upload.storageKey);
         await connection.execute(
-          "DELETE FROM svc_enquiry_photo_uploads WHERE reference_id=? AND claimed_item_id IS NULL",
+          "DELETE FROM essential_clean_restoration_enquiry_photo_uploads WHERE reference_id=? AND claimed_item_id IS NULL",
           [candidate.referenceId],
         );
         deleted += 1;

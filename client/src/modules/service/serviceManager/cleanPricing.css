@@ -1,0 +1,39 @@
+.cp-tabs, .cp-actions, .cp-line, .cp-preview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.cp-tabs { border-bottom: 1px solid var(--sm-border); }
+.cp-tabs a { padding: 10px 6px; color: var(--sm-text-secondary); font-size: 14px; font-weight: 600; }
+.cp-tabs a.selected { color: var(--sm-primary); box-shadow: inset 0 -3px var(--sm-primary); }
+.cp-panel .sm-table :is(td, th) { padding: 9px; }
+.cp-panel .sm-table td:nth-child(2) { max-width: 210px; white-space: normal; }
+.cp-panel .sm-table .sm-btn { min-height: 32px; height: auto; padding: 5px 8px; }
+.cp-panel [role=alert] { color: var(--sm-danger); margin-block: 12px; }
+.cp-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(154px,100%),1fr)); align-items: end; gap: 12px; margin: 14px 0; }
+.cp-grid label, .cp-editor label { display: grid; gap: 5px; min-width: 0; font-size: 13px; font-weight: 500; }
+.cp-grid :is(input:not([type=checkbox]),select), .cp-editor textarea { min-width: 0; width: 100%; }
+.cp-grid .cp-check { display: flex; align-items: center; min-height: 40px; gap: 8px; }
+.cp-grid .cp-check input { width: 16px; height: 16px; accent-color: var(--sm-primary); }
+dialog.cp-editor { position: fixed; margin: auto; width: min(860px,96vw); max-height: 94dvh; overflow: auto; color: var(--sm-text-primary); }
+.cp-editor::backdrop { background: rgb(20 13 35 / 48%); }
+.cp-editor fieldset { border: none; min-width: 0; padding: 0; margin: 0; }
+.cp-editor h2 { font-size: 19px; font-weight: 650; }
+.cp-editor h3 { margin: 18px 0 8px; font-size: 14px; font-weight: 600; }
+.cp-editor p, .cp-estimate { font-size: 13px; }
+.cp-actions { justify-content: flex-end; margin-top: 16px; }
+.cp-preview { background: var(--sm-primary-soft); padding: 14px; border-radius: 10px; margin: 12px 0; }
+.cp-preview span { flex: 1 1 105px; color: var(--sm-text-secondary); font-size: 12px; }
+.cp-preview b, .cp-line small { display: block; margin-top: 4px; }
+.cp-preview b { color: var(--sm-text-primary); font-size: 15px; }
+.cp-preview span:last-child b { color: var(--sm-primary); font-size: 18px; }
+.cp-line { justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--sm-border); }
+.cp-line small { color: var(--sm-text-secondary); font-size: 12px; }
+.cp-estimate > div { margin-top: 12px; }
+@media (max-width: 560px) {
+  dialog.cp-editor, .cp-panel { padding: 14px; }
+  .cp-panel .cr-heading { flex-wrap: wrap; gap: 10px; }
+  .cp-actions .sm-btn { flex: 1 1 auto; }
+  .cp-tabs a { font-size: 13px; }
+}

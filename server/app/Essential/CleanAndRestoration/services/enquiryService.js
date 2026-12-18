@@ -4,14 +4,20 @@ const sharp = require('sharp');
 const model = require('../models/enquiryModel');
 const catalogue = require('../models/catalogueModel');
 const v = require('../validators/enquiryValidator');
+const pv = require('../validators/pricingValidator');
+const pricing = require('./pricingService');
 const { uploadToR2 } = require('../../../../utils/r2upload');
 const { getPublicUrl } = require('../../../../utils/publicUrl');
 
-const statuses = ['NEW', 'CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'];
+const statuses = ['NEW', 'CONTACTED', 'FOLLOW_UP', 'PAYMENT_PENDING', 'PAID', 'CLOSED', 'CANCELLED'];
+// PAYMENT_PENDING is set only by the final bill, PAID only by a verified payment.
+const manualStatuses = ['NEW', 'CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'];
 const statusLabels = {
   NEW: 'Received',
   CONTACTED: 'Our team has contacted you',
   FOLLOW_UP: 'Follow-up scheduled',
+  PAYMENT_PENDING: 'Service complete - payment pending',
+  PAID: 'Paid',
   CLOSED: 'Closed',
   CANCELLED: 'Cancelled',
 };
@@ -75,7 +81,7 @@ exports.uploadPhoto = async (file, user) => {
     const contentType = metadata.format === 'jpeg' ? 'image/jpeg' : `image/${metadata.format}`;
     await uploadToR2(buffer, storageKey, contentType);
     await model.db.execute(
-      'INSERT INTO svc_enquiry_photo_uploads (reference_id,customer_user_id,storage_key) VALUES (?,?,?)',
+      'INSERT INTO essential_clean_restoration_enquiry_photo_uploads (reference_id,customer_user_id,storage_key) VALUES (?,?,?)',
       [reference, user, storageKey],
     );
     return { reference, url: getPublicUrl(storageKey) };
@@ -122,6 +128,8 @@ exports.create = async (body, user) => {
     const itemNotes = v.text(item.itemNotes, `${field}.itemNotes`, 4000, false);
     if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) v.fail(`${field}.quantity`, 'Quantity must be between 1 and 99');
     const photoReferences = normalizePhotoReferences(item.photos, `${field}.photos`);
+    // Optional pricing selection from newer clients; older clients omit it and keep working.
+    const selection = pv.itemSelection(item, field);
     if (!item.answers || typeof item.answers !== 'object' || Array.isArray(item.answers)) v.fail(`${field}.answers`, 'Answers must be an object');
     const knownFields = new Set(data.fields.map(formField => formField.fieldKey));
     for (const key of Object.keys(item.answers)) {
@@ -153,7 +161,11 @@ exports.create = async (body, user) => {
       }
       answers[formField.fieldKey] = { label: formField.label, type: formField.inputType, value, valueLabels: labels };
     }
-    items.push({ categoryId, categoryName: data.category.name, itemName, itemNotes, quantity: item.quantity, answers, photoReferences, field });
+    // A sofa's seat count multiplies seat-priced services (3 seats × ₹500).
+    const seats = answers.seat_count?.value;
+    if (seats != null && (!Number.isInteger(seats) || seats < 1 || seats > 99)) v.fail(field + '.answers.seat_count', 'Enter 1 to 99 seats');
+    const seatCount = Number.isInteger(seats) && seats >= 1 && seats <= 99 ? seats : null;
+    items.push({ categoryId, categoryName: data.category.name, itemName, itemNotes, quantity: item.quantity, answers, photoReferences, field, seatCount, ...selection });
   }
 
   const photoReferences = items.flatMap(item => item.photoReferences);
@@ -163,17 +175,26 @@ exports.create = async (body, user) => {
   const provider = requested ? offered.find(candidate => candidate.id === requested) : (offered.length === 1 ? offered[0] : null);
   if (!provider) v.fail('providerId', requested ? 'Provider does not offer all selected categories' : 'Select a provider that offers all selected categories');
   const serviceTypeName = await catalogue.serviceTypeName(type);
-
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const connection = await model.db.getConnection();
     let stage = '';
     try {
       await connection.beginTransaction();
+      // Prices come only from the database; price fields sent by a client are ignored.
+      // Estimate only: no coins are deducted or reserved. null until the pricing migration runs.
+      const estimate = await pricing.enquiryPricing({
+        conn: connection, providerId: provider.id,
+        items: items.map(item => ({ field: item.field, categoryId: item.categoryId, quantity: item.quantity, seatCount: item.seatCount, treatmentCodes: [].concat(item.answers.treatment?.value ?? []), serviceCode: item.serviceCode, addOnServiceCodes: item.addOnServiceCodes, pricingVersion: item.pricingVersion })),
+        pickupRequired: body.pickupRequired,
+        userId: user,
+      });
       const uploadMap = new Map();
       if (photoReferences.length) {
+        // execute() uses prepared statements, which do not expand an array for IN (?):
+        // that fails with ER_WRONG_ARGUMENTS. Bind one placeholder per reference.
         const [uploads] = await connection.execute(
-          'SELECT reference_id referenceId,storage_key storageKey FROM svc_enquiry_photo_uploads WHERE customer_user_id=? AND claimed_item_id IS NULL AND reference_id IN (?) FOR UPDATE',
-          [user, photoReferences],
+          `SELECT reference_id referenceId,storage_key storageKey FROM essential_clean_restoration_enquiry_photo_uploads WHERE customer_user_id=? AND claimed_item_id IS NULL AND reference_id IN (${photoReferences.map(() => '?').join(',')}) FOR UPDATE`,
+          [user, ...photoReferences],
         );
         for (const upload of uploads) uploadMap.set(upload.referenceId, upload.storageKey);
         for (const item of items) {
@@ -186,26 +207,26 @@ exports.create = async (body, user) => {
       const enquiryNo = `RP-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
       stage = 'enquiry';
       const enquiryId = await model.insert(connection,
-        'INSERT INTO svc_enquiries (provider_id,enquiry_no,service_type_id,customer_user_id,address_id,customer_name,customer_mobile,city_area,pincode,address_snapshot,pickup_required,customer_notes,status,partner_share_consent_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,\'NEW\',IF(?,NOW(),NULL))',
-        [provider.id, enquiryNo, type, user, addressId, name, mobile, city, pin, address ? JSON.stringify(address) : null, body.pickupRequired ? 1 : 0, notes, body.partnerShareConsent === true ? 1 : 0],
+        `INSERT INTO essential_clean_restoration_enquiries (provider_id,enquiry_no,service_type_id,customer_user_id,address_id,customer_name,customer_mobile,city_area,pincode,address_snapshot,pickup_required,customer_notes,status,partner_share_consent_at${estimate ? ',pricing_summary_snapshot' : ''}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'NEW',IF(?,NOW(),NULL)${estimate ? ',?' : ''})`,
+        [provider.id, enquiryNo, type, user, addressId, name, mobile, city, pin, address ? JSON.stringify(address) : null, body.pickupRequired ? 1 : 0, notes, body.partnerShareConsent === true ? 1 : 0, ...(estimate ? [JSON.stringify(estimate.summary)] : [])],
       );
       stage = 'items';
-      for (const item of items) {
+      for (const [itemIndex, item] of items.entries()) {
         const itemId = await model.insert(connection,
-          'INSERT INTO svc_enquiry_items (enquiry_id,category_id,service_type_id,category_name_snapshot,item_name,quantity,answers_json,item_notes) VALUES (?,?,?,?,?,?,?,?)',
-          [enquiryId, item.categoryId, type, item.categoryName, item.itemName, item.quantity, JSON.stringify(item.answers), item.itemNotes],
+          `INSERT INTO essential_clean_restoration_enquiry_items (enquiry_id,category_id,service_type_id,category_name_snapshot,item_name,quantity,answers_json,item_notes${estimate ? ',pricing_snapshot' : ''}) VALUES (?,?,?,?,?,?,?,?${estimate ? ',?' : ''})`,
+          [enquiryId, item.categoryId, type, item.categoryName, item.itemName, item.quantity, JSON.stringify(item.answers), item.itemNotes, ...(estimate ? [JSON.stringify(estimate.items[itemIndex])] : [])],
         );
         for (const [sortOrder, reference] of item.photoReferences.entries()) {
           const storageKey = uploadMap.get(reference);
-          await connection.execute('INSERT INTO svc_enquiry_photos (enquiry_item_id,storage_key,sort_order) VALUES (?,?,?)', [itemId, storageKey, sortOrder]);
+          await connection.execute('INSERT INTO essential_clean_restoration_enquiry_photos (enquiry_item_id,storage_key,sort_order) VALUES (?,?,?)', [itemId, storageKey, sortOrder]);
           const [claimed] = await connection.execute(
-            'UPDATE svc_enquiry_photo_uploads SET claimed_item_id=?,claimed_at=NOW() WHERE reference_id=? AND customer_user_id=? AND claimed_item_id IS NULL',
+            'UPDATE essential_clean_restoration_enquiry_photo_uploads SET claimed_item_id=?,claimed_at=NOW() WHERE reference_id=? AND customer_user_id=? AND claimed_item_id IS NULL',
             [itemId, reference, user],
           );
           if (claimed.affectedRows !== 1) conflict('One or more photo references are no longer available');
         }
       }
-      const [[row]] = await connection.execute('SELECT created_at createdAt FROM svc_enquiries WHERE id=?', [enquiryId]);
+      const [[row]] = await connection.execute('SELECT created_at createdAt FROM essential_clean_restoration_enquiries WHERE id=?', [enquiryId]);
       await connection.commit();
       return {
         enquiryId,
@@ -216,6 +237,9 @@ exports.create = async (body, user) => {
         providerName: provider.name,
         serviceTypeName,
         itemCount: items.length,
+        // Additive: older clients ignore these. Estimate only, never a charge.
+        pricing: estimate ? estimate.summary : null,
+        itemPricing: estimate ? estimate.items : null,
       };
     } catch (error) {
       await connection.rollback();
@@ -229,9 +253,13 @@ exports.create = async (body, user) => {
 async function attachItems(row, customerView) {
   row.statusLabel = statusLabels[row.status] || row.status;
   row.pickupRequired = !!row.pickupRequired;
+  // Historical snapshots only: never re-priced from the current catalogue.
+  row.pricingSummary = row.pricingSummary ? parse(row.pricingSummary) : null;
+  row.pricingDisplayText = row.pricingSummary ? null : 'Price on enquiry';
   row.items = await model.items(row.id);
   for (const item of row.items) {
     item.answers = parse(item.answers);
+    item.pricingSnapshot = item.pricingSnapshot ? parse(item.pricingSnapshot) : null;
     item.photos = (await model.photos(item.id)).map(photo => ({ url: getPublicUrl(photo.storageKey) }));
   }
   if (customerView) delete row.nextFollowUpAt;
@@ -244,6 +272,11 @@ exports.detail = async (id, user) => {
   row.addressSnapshot = parse(row.addressSnapshot);
   await attachItems(row, !!user);
   if (!user) row.activities = await model.activities(id);
+  const payments = require('./paymentService');
+  row.finalBill = user ? (await payments.schemaReady() ? await payments.bill(id, user).then(b => (b.billAvailable ? b : null), e => { if (e.status === 404) return null; throw e; }) : null) : await payments.adminBill(id);
+  const state = (await payments.paymentStates([row])).get(String(row.id)) || { paymentState: 'NOT_BILLED', billVersion: null, finalAmount: null };
+  Object.assign(row, state);
+  row.canPay = state.paymentState === 'PAYMENT_PENDING' && !!row.finalBill;
   return row;
 };
 
@@ -251,6 +284,7 @@ exports.listCustomer = async (user, query) => {
   const [limit, offset] = v.page(query);
   const rows = await model.customerList(user, limit, offset);
   for (const row of rows) await attachItems(row, true);
+  await withPaymentState(rows);
   return rows;
 };
 
@@ -280,15 +314,24 @@ exports.listAdmin = async query => {
     where.push('assigned_staff_id=?');
     args.push(v.id(query.assignedStaffId, 'assignedStaffId'));
   }
-  return model.adminList(where, args, limit, offset, !!(query.followUpFrom || query.followUpTo || query.overdueFollowUp === 'true'));
+  const result = await model.adminList(where, args, limit, offset, !!(query.followUpFrom || query.followUpTo || query.overdueFollowUp === 'true'));
+  await withPaymentState(result.enquiries);
+  return result;
 };
+
+// Adds paymentState, billVersion, finalAmount and canPay to list rows (one query per page).
+async function withPaymentState(rows) {
+  const states = await require('./paymentService').paymentStates(rows);
+  for (const row of rows) { Object.assign(row, states.get(String(row.id)) || { paymentState: 'NOT_BILLED', billVersion: null, finalAmount: null }); row.canPay = row.paymentState === 'PAYMENT_PENDING'; }
+  return rows;
+}
 
 exports.activity = async (id, user, body) => {
   v.id(id, 'enquiryId');
   if (!['CALL', 'NOTE'].includes(body.activityType)) v.fail('activityType', 'Must be CALL or NOTE');
   const note = v.text(body.note, 'note', 4000);
   const [result] = await model.db.execute(
-    'INSERT INTO svc_enquiry_activities (enquiry_id,staff_user_id,activity_type,note) SELECT id,?,?,? FROM svc_enquiries WHERE id=?',
+    'INSERT INTO essential_clean_restoration_enquiry_activities (enquiry_id,staff_user_id,activity_type,note) SELECT id,?,?,? FROM essential_clean_restoration_enquiries WHERE id=?',
     [user, body.activityType, note, id],
   );
   if (!result.affectedRows) missing();
@@ -296,7 +339,7 @@ exports.activity = async (id, user, body) => {
 
 exports.status = async (id, user, body) => {
   v.id(id, 'enquiryId');
-  if (!statuses.includes(body.status)) v.fail('status', 'Invalid status');
+  if (!manualStatuses.includes(body.status)) v.fail('status', 'Invalid status');
   const note = v.text(body.note, 'note', 4000, false);
   let date = null;
   if (body.status === 'FOLLOW_UP') {
@@ -308,22 +351,26 @@ exports.status = async (id, user, body) => {
   const connection = await model.db.getConnection();
   try {
     await connection.beginTransaction();
-    const [[row]] = await connection.execute('SELECT status,next_follow_up_at FROM svc_enquiries WHERE id=? FOR UPDATE', [id]);
+    const [[row]] = await connection.execute('SELECT status,next_follow_up_at FROM essential_clean_restoration_enquiries WHERE id=? FOR UPDATE', [id]);
     if (!row) missing();
     const allowed = {
       NEW: ['CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'],
       CONTACTED: ['FOLLOW_UP', 'CLOSED', 'CANCELLED'],
       FOLLOW_UP: ['CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'],
+      PAYMENT_PENDING: ['CANCELLED'],
+      PAID: ['CLOSED'],
       CLOSED: [],
       CANCELLED: [],
     };
     if (!allowed[row.status].includes(body.status)) conflict('Invalid status transition');
     const reschedule = row.status === 'FOLLOW_UP' && body.status === 'FOLLOW_UP';
     if (reschedule && row.next_follow_up_at === date) conflict('Follow-up date is unchanged');
+    // Cancelling an unpaid bill gives back coins held by an open payment attempt.
+    if (row.status === 'PAYMENT_PENDING') await require('./paymentService').releaseOpen(connection, id);
     const next = body.status === 'FOLLOW_UP' ? date : ['CLOSED', 'CANCELLED'].includes(body.status) ? null : row.next_follow_up_at;
-    await connection.execute('UPDATE svc_enquiries SET status=?,next_follow_up_at=? WHERE id=?', [body.status, next, id]);
+    await connection.execute('UPDATE essential_clean_restoration_enquiries SET status=?,next_follow_up_at=? WHERE id=?', [body.status, next, id]);
     await connection.execute(
-      'INSERT INTO svc_enquiry_activities (enquiry_id,staff_user_id,activity_type,note,from_status,to_status) VALUES (?,?,?,?,?,?)',
+      'INSERT INTO essential_clean_restoration_enquiry_activities (enquiry_id,staff_user_id,activity_type,note,from_status,to_status) VALUES (?,?,?,?,?,?)',
       [id, user, reschedule ? 'NOTE' : 'STATUS_CHANGE', reschedule ? `Follow-up rescheduled from ${row.next_follow_up_at} to ${date}${note ? ` - ${note}` : ''}` : note, reschedule ? null : row.status, reschedule ? null : body.status],
     );
     await connection.commit();

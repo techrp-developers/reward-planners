@@ -80,7 +80,7 @@ Validation errors return HTTP 400; missing enquiries return 404; invalid status 
 
 ### Database
 
-The module intentionally reuses the external-services schema; table names are not renamed. The model reads and writes `svc_service_types`, `svc_categories`, `svc_category_fields`, `svc_external_providers`, `svc_provider_categories`, `svc_enquiries`, `svc_enquiry_items`, `svc_enquiry_photos`, `svc_enquiry_activities`, and `svc_enquiry_photo_uploads`. Apply the existing schema with `npm run migrate:clean-and-restoration` from `server/`.
+The migration renames legacy tables in place under Essential / Clean and Restoration. See [pricing and upgrade instructions](CleanAndRestoration/PRICING.md). The model reads and writes `essential_clean_restoration_service_types`, `essential_clean_restoration_categories`, `essential_clean_restoration_category_fields`, `essential_clean_restoration_providers`, `essential_clean_restoration_provider_categories`, `essential_clean_restoration_enquiries`, `essential_clean_restoration_enquiry_items`, `essential_clean_restoration_enquiry_photos`, `essential_clean_restoration_enquiry_activities`, and `essential_clean_restoration_enquiry_photo_uploads`. Apply the existing schema with `npm run migrate:clean-and-restoration` from `server/`.
 
 ## Adding a service
 
