@@ -28,6 +28,7 @@ async function main() {
   const steps = [
     ["Scheme master", async () => `${(await services.schemes.sync()).schemes} schemes`],
     ["SIP rules", async () => `${(await services.schemes.syncSipRules()).sip_rules} rules`],
+    ["Market calendar", async () => `${(await services.market.sync()).calendar_days} days`],
     ["Fund data (AMFI)", async () => {
       const r = await services.fundData.syncFunds();
       return `${r.matched} of ${r.nse_schemes} funds matched, ${r.navs_appended} NAVs added`;

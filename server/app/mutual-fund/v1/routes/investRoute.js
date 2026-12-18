@@ -42,6 +42,14 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
     return res.status(503).json({ success: false, code: "MF_NOT_CONFIGURED", message: "Mutual fund investing is not available yet" });
   });
 
+  // Query values must be single strings. "?plan=A&plan=B" or "?from[]=x" arrive as arrays or objects,
+  // and code that expects text would quietly turn them into something else. Refuse them once, here.
+  router.use((req, res, next) => {
+    const bad = Object.entries(req.query).find(([, value]) => typeof value !== "string");
+    if (!bad) return next();
+    return res.status(400).json({ success: false, code: "VALIDATION_FAILED", message: "Each query parameter must be given once, as plain text", details: { field: bad[0] } });
+  });
+
   // Called by NSE, so no user token: the secret URL token identifies the payment.
   router.post("/callbacks/payment/:token", limiter(300), mf.paymentCallback);
 
@@ -59,6 +67,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   // Journey and onboarding
   router.get("/journey", mf.journey);
   router.get("/masters", mf.masters);
+  router.get("/market/status", mf.marketStatus);
   router.get("/terms", mf.terms);
   router.post("/terms/accept", mf.acceptTerms);
   router.post("/onboarding/kyc/status", kycLimit, mf.kycStatus);
@@ -69,6 +78,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   router.post("/onboarding/fatca", mf.submitFatca);
   router.post("/onboarding/consent", mf.submitElog);
   router.post("/onboarding/aof", mf.uploadAof);
+  router.post("/onboarding/fatca-image", mf.uploadFatcaImage);
   router.post("/onboarding/poa", mf.uploadPoa);
   router.post("/onboarding/refresh", mf.refreshStatus);
   router.post("/links", mf.link);

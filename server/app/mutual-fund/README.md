@@ -50,7 +50,7 @@ Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (loca
 | New KYC, if needed | `POST /onboarding/kyc/register` `{amc_code, pan, mobile, email}` | Open the returned `link` |
 | Register account (UCC) | `POST /onboarding/ucc` | See below |
 | If registration is `UCC_UNKNOWN` | `POST /onboarding/ucc/reconcile` | Asks NSE whether it exists |
-| FATCA | `POST /onboarding/fatca` | |
+| FATCA | `POST /onboarding/fatca` | **Non-demat accounts only** (NSE's instruction). For a demat account the journey shows the step as `INCLUDED` and readiness does not wait for it, because FATCA comes from the depository |
 | Consent, paperless single holder | `POST /onboarding/consent` `{consent: true}` | **Only if `MF_ELOG_ENABLED=true`.** Otherwise the journey shows the step as `INCLUDED` and this call answers `409 CONSENT_ON_NSE_PAGE`: the investor consents on NSE's authorisation page (next row). Server records IP and time when enabled |
 | Consent, paper or joint | `POST /onboarding/aof` `{file_extension, file_data}` | Base64, up to 5 MB |
 | Authorisation | `POST /links` `{target: "ACCOUNT"}` | Open `first_holder_link`; add `resend: true` to resend by email/SMS |
@@ -223,7 +223,11 @@ NSE's scheme master and SIP master carry each fund's rules. The server checks th
 
 **Retention:** `npm run mf:prune` (weekly) deletes stored NSE prices older than 90 days (`-- --days N`), always keeping each fund's newest. Charts use the full AMFI history, so only recent NSE prices are needed.
 
-### 11. Support view
+### 11. Market days and cut-offs
+
+`GET /market/status` (optionally `?scheme_code=`) says whether the market is open today (India time), the next trading day, and for a fund: its purchase and redemption cut-off times, the trading day an order placed now is **processed on** (today before the cut-off on a trading day, otherwise the next trading day), and the **expected payout date** for a redemption (the calendar's funds pay-out date for the fund's settlement type, shown as expected, never as a promise). It comes from NSE's settlement calendar (`file_type SET`, loaded by `mf:daily`) and each fund's cut-off and settlement type from the scheme master. It does **not** say which day's NAV applies: that also depends on when the money is received. With no calendar loaded it answers `available: false`. `mf:doctor` warns when the stored calendar ends within two weeks.
+
+### 12. Support view
 
 `GET /admin/investors?status=&limit=&offset=` (dashboard login) returns counts per status and the investors in a status, with masked PAN only, so support can see who is stuck (`UCC_UNKNOWN`, `UCC_FAILED`, `REGISTERED` for days).
 
@@ -248,6 +252,24 @@ Layout under `v1/`: `routes` → `controllers` → `services` → `nse` (transpo
 - **Payment callbacks:** NSE documents no signature. UPI success is confirmed with the status API. A net banking success is never marked paid from the callback; a reported failure frees the order for another attempt. The app's request logger records URLs, including the secret callback token, so restrict log access.
 - **Client IP:** set `TRUST_PROXY_HOPS` behind a proxy, or eLOG records the proxy's IP.
 
+### Security
+
+Reviewed in December 2026. What is in place, and where it is tested (`v1/tests/security.test.js` and the database test):
+
+- **Access control:** every route needs a signed-in user except NSE's payment callback (identified by a 192-bit random token) and the admin routes (dashboard admin login). A test walks every declared route and fails by name if a new one is reachable without signing in. Records are looked up by id **and** user, so one user can never read, change or pay for another's order, payment, plan, mandate or bank account.
+- **Personal data:** PAN, bank accounts and the registration form are AES-256-GCM encrypted with a fresh random IV each time; duplicates are found with a keyed HMAC, not a plain hash, so a leaked database cannot be brute-forced back to PANs. Responses carry masked values only; no NSE request or response body is logged.
+- **Injection:** every query is parameterised; table names, columns and sort fields come from allow-lists, and LIKE wildcards are escaped. The database test throws `' OR '1'='1`, `UNION SELECT` and `DROP TABLE` at real MariaDB. Request bodies are copied through an allow-list, so `__proto__` and unknown fields are ignored. Query values must be single strings (arrays and repeated parameters get `400`).
+- **Outbound calls:** the public data client refuses any host except AMFI and mfapi.in, including after redirects; a user can only cause a download for a validated, numeric scheme code, capped per minute.
+- **Logs:** the payment callback token is removed from request logs (`utils/redactUrl.js`, applied in `app.js`). The `NSE_DEBUG_ERRORS` switch that prints NSE's raw error bodies is ignored against production.
+- **Spreadsheets:** CSV cells that could run as formulas are defused; files are never cached.
+- **Payments:** a callback is never trusted for money: UPI is confirmed with NSE's status API, and a net banking "success" is not treated as paid. A net banking "failed" does free the orders for another attempt, so keep the callback token out of logs and backups.
+- **Open items, and what to do:**
+  - **Rotate the NSE API secret and license key.** They were pasted into chat and email; ask NSE to reissue them before production.
+  - **Back up `MF_DATA_ENCRYPTION_KEY` separately from the database.** Without it, stored PAN and bank data cannot be read; with it next to a database dump, it can.
+  - **Dependencies:** `npm audit --omit=dev` reports 56 advisories across the whole app (3 critical, 33 high), most in packages other modules use (express, axios, mysql2, multer, nodemailer, ws, puppeteer, xlsx and others). None of this was changed here; plan a separate, tested upgrade.
+  - The encryption key also keys the duplicate-detection HMAC. That is acceptable, but separate keys per purpose would be cleaner; changing it needs a data migration, so it was left.
+  - Behind a proxy set `TRUST_PROXY_HOPS`, or rate limits and recorded IP addresses see only the proxy.
+
 ### Known gaps
 
 - A net banking, mandate, NEFT or cheque payment becomes `SUCCESS` when NSE's order lifecycle report says so (or units are allotted), which happens on `refresh` or `mf:settle`.
@@ -260,7 +282,8 @@ Layout under `v1/`: `routes` → `controllers` → `services` → `nse` (transpo
 - The NAV file is parsed and stored daily (`mf:sync-nav`). The settlement calendar file (`SET`) can be downloaded but is not parsed or stored.
 - Folio numbers are not copied from NSE's allotment report into orders yet, so holdings are grouped by the folio the order was placed with (blank for a first purchase).
 - A UCC that is not yet active can be corrected with `POST /onboarding/ucc/modify` (same body as registration; the PAN cannot change). NSE applies it only after the investor authorises again.
-- Not built: non-individual onboarding (`FATCA_COMMON`, `FATCAIMG`), folio service requests (`NFT/*` and `NFTIMAGE`), member back-office reports, the 2FA, client authorization and AMC pause reports, and `CHANGE_API_SECRET` (an admin operation that should not be an app API).
+- **Folio service requests (nominee, contact, bank, dividend and broker changes, folio consolidation; `NFT/NOM`, `NFT/COC` and others)** are not built. They act on an existing folio, which cannot exist on UAT until a real order is allotted, and they use code lists NSE has not supplied (nominee relationships, declaration flags). Build them once a UAT folio and the code masters are available.
+- Not built: non-individual onboarding (`FATCA_COMMON`, `FATCAIMG`; also needs NSE's tax-status codes), member back-office reports, the 2FA, client authorization and AMC pause reports, and `CHANGE_API_SECRET` (an admin operation that should not be an app API).
 
 ## UAT checklist
 

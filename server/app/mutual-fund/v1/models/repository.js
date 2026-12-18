@@ -20,6 +20,7 @@ const TABLES = Object.freeze({
   watchlist: "mf_watchlist",
   sipRules: "mf_sip_rules",
   acceptances: "mf_acceptances",
+  calendar: "mf_calendar",
 });
 
 // Columns a fund list may be sorted by. Request input only ever picks a key here.
@@ -147,6 +148,27 @@ function createRepository(db) {
       const [rows] = await db.query(
         `SELECT * FROM ${tableName(table)} WHERE updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?`,
         [since, Number(limit) | 0],
+      );
+      return rows;
+    },
+
+    async upsertCalendar(rows) {
+      if (!rows.length) return;
+      const columns = Object.keys(rows[0]);
+      const placeholders = `(${columns.map(() => "?").join(", ")})`;
+      await db.query(
+        `INSERT INTO ${TABLES.calendar} (${columns.map(identifier).join(", ")}) VALUES ${rows.map(() => placeholders).join(", ")}
+         ON DUPLICATE KEY UPDATE ${columns.map((c) => `${identifier(c)} = VALUES(${identifier(c)})`).join(", ")}`,
+        rows.flatMap((row) => columns.map((column) => row[column] ?? null)),
+      );
+    },
+
+    /** The next trading days of a settlement type on or after a date, oldest first. */
+    async calendarFrom(settlementType, fromDate, limit = 5) {
+      const [rows] = await db.query(
+        `SELECT trading_date, funds_pay_in, funds_pay_out FROM ${TABLES.calendar}
+          WHERE settlement_type = ? AND trading_date >= ? ORDER BY trading_date ASC LIMIT ?`,
+        [settlementType, fromDate, Number(limit) | 0],
       );
       return rows;
     },

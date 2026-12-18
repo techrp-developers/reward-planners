@@ -43,7 +43,7 @@ test("migration and SQL repository work end to end", { skip: isLocal ? false : "
   const quiet = console.error;
 
   try {
-    const sql = ["20261201_01_mf_nse_invest.sql", "20261216_01_mf_nav.sql", "20261218_01_mf_funds.sql", "20261219_01_mf_sip_rules_and_terms.sql"]
+    const sql = ["20261201_01_mf_nse_invest.sql", "20261216_01_mf_nav.sql", "20261218_01_mf_funds.sql", "20261219_01_mf_sip_rules_and_terms.sql", "20261220_01_mf_calendar.sql"]
       .map((name) => fs.readFileSync(path.join(__dirname, "../../../../migrations", name), "utf8"))
       .join("\n")
       .replace(/^\s*--.*$/gm, "");
@@ -152,6 +152,13 @@ test("migration and SQL repository work end to end", { skip: isLocal ? false : "
     await repo.upsertFundNavs([{ amfi_code: "1", nav_date: "2026-12-16", nav: "12" }, { amfi_code: "1", nav_date: "2026-12-17", nav: "12.5" }]);
     await repo.upsertFundNavs([{ amfi_code: "1", nav_date: "2026-12-17", nav: "12.6" }]);
     assert.deepEqual((await repo.fundNavSeries("1")).map((row) => [row.nav_date, Number(row.nav)]), [["2026-12-16", 12], ["2026-12-17", 12.6]]);
+
+    // Injection attempts against the real database: the text is only ever data, and sort names are an allow-list.
+    const injected = await call("GET", `/funds?plan=ALL&option=ALL&search=${encodeURIComponent("' OR '1'='1")}`);
+    assert.equal(injected.body.data.total, 0);
+    assert.equal((await call("GET", `/funds?sort=${encodeURIComponent("name; DROP TABLE mf_orders; --")}`)).status, 400);
+    assert.equal((await call("GET", `/schemes?search=${encodeURIComponent("x' UNION SELECT scheme_code FROM mf_investors -- ")}`)).body.data.length, 0);
+    assert.ok((await repo.findMany("orders", { user_id: 1 }, { limit: 5 })).length >= 1, "the orders table is intact");
 
     const rule = { scheme_code: "A-GR", frequency: "MONTHLY", txn_mode: "DP", dates: "1,2", status: 1, min_amount: 1000, max_amount: null, multiplier: 1, min_installments: 6, max_installments: null, pause_flag: "Y", synced_at: stamp };
     await repo.upsertSipRules([rule]);

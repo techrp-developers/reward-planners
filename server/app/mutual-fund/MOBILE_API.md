@@ -27,7 +27,7 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 
 | `steps[].state` | Show |
 |---|---|
-| `INCLUDED` | nothing to do on its own: it happens during authorisation (used for CONSENT). Show it as part of the authorisation screen, not as a separate step |
+| `INCLUDED` | nothing to do on its own: CONSENT happens during authorisation, and FATCA is not needed for a demat account. Do not show it as a separate step |
 | `DONE` | tick |
 | `PENDING` | the current step: take the user there |
 | `LOCKED` | greyed, an earlier step is first |
@@ -80,6 +80,7 @@ All of these read-only calls work before the user is active. They show **Regular
 
 - **Rules for the buy and SIP forms** come with the fund page: `rules.purchase` (`min_new`, `min_additional`, `max_additional`, `multiple`, `cutoff`), `rules.redemption` (`min_units`, `min_amount`, ...), `rules.settlement` (for example `T2`), `rules.lock_in_days`, `rules.has_exit_load`, and `sip`: one entry per frequency with `days_of_month` (null when it does not apply), `min_amount`, `max_amount`, `multiple`, `min_installments`, `max_installments`, `account_types`. Use them to validate as the user types and to show only the frequencies the fund offers. Show `rules.purchase.cutoff` as "Orders placed after this time get the next working day's NAV". `null` means no limit or not known; the server checks the same rules and answers `400` (with `details.field`) or `409 SIP_NOT_AVAILABLE` with a message you can show.
 - **Chart** `GET /schemes/:code/nav?range=1M|3M|6M|1Y|3Y|5Y|ALL` → `{ latest, change: { absolute, percent, from_date }, points: [{ date, nav }], coverage }`. Up to 366 points. If `points.length < 2` show "History is being built".
+- **When will my order be processed?** `GET /market/status?scheme_code=CODE` → `is_trading_day`, `next_trading_day`, `purchase: { cutoff, before_cutoff, processed_on }`, `redemption: { cutoff, before_cutoff, processed_on, expected_payout_date }`, `settlement_type`. Show it next to the Buy and Sell buttons, for example "Order before 2:30 PM today and it is processed today; later it is processed on Monday 21 Dec". Show `expected_payout_date` as "expected", never as a guarantee, and do not call `processed_on` the NAV date. When `available` is false, show nothing rather than guess.
 - **Not available, do not draw them:** expense ratio, AUM, risk level, fund manager, holdings (see `unavailable`). Leave these rows out until a data source is added.
 
 **Compare** `GET /funds/compare?codes=A,B,C` (2 to 4) → an array of fund cards, in the order requested.

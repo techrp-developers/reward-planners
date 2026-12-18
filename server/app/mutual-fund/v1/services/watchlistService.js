@@ -6,7 +6,9 @@ const MAX_ITEMS = 100;
 
 function createWatchlistService({ repo }) {
   const clean = (code) => {
-    const text = String(code || "").trim();
+    // Only a real string: an array or number would otherwise be quietly turned into one.
+    if (typeof code !== "string") throw badRequest("scheme_code is invalid", { field: "scheme_code" });
+    const text = code.trim();
     if (!text || text.length > 30) throw badRequest("scheme_code is invalid", { field: "scheme_code" });
     return text;
   };

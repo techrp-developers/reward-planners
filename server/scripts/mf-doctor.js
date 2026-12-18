@@ -18,7 +18,7 @@ const { todayIso, addDays, dash, daysBetween } = require("../app/mutual-fund/v1/
 
 const TABLES = [
   "mf_investors", "mf_investor_banks", "mf_mandates", "mf_orders", "mf_plans", "mf_payments", "mf_schemes",
-  "mf_nav", "mf_fund_meta", "mf_fund_nav", "mf_fund_returns", "mf_watchlist", "mf_sip_rules", "mf_acceptances",
+  "mf_nav", "mf_fund_meta", "mf_fund_nav", "mf_fund_returns", "mf_watchlist", "mf_sip_rules", "mf_acceptances", "mf_calendar",
 ];
 const lines = [];
 const report = (level, text) => { lines.push(level); console.log(`${level.padEnd(5)} ${text}`); };
@@ -75,6 +75,11 @@ async function checkData() {
   const sipRules = Number(await scalar("SELECT COUNT(*) FROM mf_sip_rules"));
   if (!sipRules) warn("No SIP rules stored: SIP forms cannot show allowed dates and amounts. Run: npm run mf:daily");
   else ok(`SIP rules: ${sipRules} (scheme, frequency) rules`);
+
+  const lastTrading = await scalar("SELECT MAX(trading_date) FROM mf_calendar WHERE settlement_type = 'MF'");
+  if (!lastTrading) warn("No market calendar: order timing and holiday messages cannot be shown. Run: npm run mf:daily");
+  else if (daysBetween(today, String(lastTrading).slice(0, 10)) < 14) warn(`The market calendar ends ${String(lastTrading).slice(0, 10)}; refresh it with npm run mf:daily`);
+  else ok(`Market calendar covers until ${String(lastTrading).slice(0, 10)}`);
 
   const matched = Number(await scalar("SELECT COUNT(*) FROM mf_fund_meta"));
   if (!matched) warn("No fund categories yet (AMFI). Run: npm run mf:daily");

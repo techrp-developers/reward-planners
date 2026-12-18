@@ -21,6 +21,7 @@ const UNIQUE = {
   watchlist: [["user_id", "scheme_code"]],
   sipRules: [["scheme_code", "frequency", "txn_mode"]],
   acceptances: [["user_id", "document", "version"]],
+  calendar: [["settlement_type", "trading_date"]],
 };
 
 const matches = (row, where) => Object.entries(where).every(([key, value]) => {
@@ -95,6 +96,19 @@ function memoryRepo() {
       const before = tables.nav.length;
       tables.nav = tables.nav.filter((row) => String(row.nav_date) >= beforeDate || String(row.nav_date) === newest.get(row.scheme_code));
       return before - tables.nav.length;
+    },
+    async upsertCalendar(rows) {
+      for (const row of rows) {
+        const key = { settlement_type: row.settlement_type, trading_date: row.trading_date };
+        if (!(await repo.update("calendar", key, row))) await repo.insert("calendar", row);
+      }
+    },
+    async calendarFrom(type, fromDate, limit = 5) {
+      return tables.calendar
+        .filter((row) => row.settlement_type === type && String(row.trading_date) >= fromDate)
+        .sort((a, b) => String(a.trading_date).localeCompare(String(b.trading_date)))
+        .slice(0, limit)
+        .map((row) => ({ trading_date: row.trading_date, funds_pay_in: row.funds_pay_in, funds_pay_out: row.funds_pay_out }));
     },
     async upsertSipRules(rows) {
       for (const row of rows) {
@@ -233,8 +247,13 @@ function fakeNse() {
   const defaults = {
     ucc: echo("reg_details", () => ({ reg_id: "1", reg_status: "REG_SUCCESS", reg_remark: "" })),
     fatca: echo("reg_details", () => ({ reg_status: "REG_SUCCESS" })),
+    fatcaImage: () => ({ status: "100", message: "Image Uploaded Successfully." }),
     elog: (body) => ({ ...body, elog_status: "100", elog_status_message: "eLog Uploaded Successfully!!" }),
     clientDetail: (body) => report([{
+      client_code: body.client_code, ucc_status: "Active", ucc_remediation: " ", auth_status: "SUCCESS", first_holder_auth_status: "SUCCESS",
+      first_holder_fatca_exists: "Y", first_holder_eLog_exists: "Y", first_holder_normal_aof_exists: "N", bank1_status: "ACTIVE",
+    }]),
+    clientAuth: (body) => report([{
       client_code: body.client_code, auth_status: "SUCCESS", first_holder_auth_status: "SUCCESS",
       first_holder_fatca_exists: "Y", first_holder_elog_exists: "Y", first_holder_aof_exists: "N", bank1_status: "ACTIVE",
     }]),
@@ -314,7 +333,8 @@ async function startApp(env = TEST_ENV, { repo = memoryRepo() } = {}) {
   };
   const app = express();
   app.use(express.json({ limit: "10mb" }));
-  app.use("/v1/mf", createInvestRouter({ services, config, auth, adminAuth: [(req, res) => res.status(403).json({})] }));
+  const router = createInvestRouter({ services, config, auth, adminAuth: [(req, res) => res.status(403).json({})] });
+  app.use("/v1/mf", router);
   const server = app.listen(0, "127.0.0.1");
   await new Promise((resolve) => server.once("listening", resolve));
   const origin = `http://127.0.0.1:${server.address().port}/v1/mf`;
@@ -333,7 +353,7 @@ async function startApp(env = TEST_ENV, { repo = memoryRepo() } = {}) {
     return { status: response.status, body: await response.json() };
   }
 
-  return { repo, nse, http, services, config, call, origin, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { repo, nse, http, services, config, call, origin, router, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 const uccInput = (overrides = {}) => ({

@@ -46,6 +46,24 @@ test("without eLOG access consent happens on NSE's authorisation page and never 
   });
 });
 
+test("FATCA is a separate step only for non-demat accounts", async () => {
+  await withApp(TEST_ENV, async ({ call }) => {
+    // Non-demat (the default): FATCA is the next thing to do, and readiness needs it.
+    await call("POST", "/onboarding/ucc", { user: 1, body: uccInput() });
+    const physical = (await call("GET", "/journey", { user: 1 })).body.data;
+    assert.equal(step(physical, "FATCA").state, "PENDING");
+    assert.equal(physical.next_step.key, "FATCA");
+
+    // Demat: NSE takes FATCA from the depository, so the step never blocks.
+    await call("POST", "/onboarding/ucc", { user: 2, body: uccInput({ primary_holder_pan: "ABCPS7777K", client_type: "D", default_dp: "CDSL", cdsl_dpid: "12345678", cdslcltid: "8765432112345678", banks: [{ account_type: "SB", account_no: "222233334444", ifsc: "SBIN0000018" }] }) });
+    const demat = (await call("GET", "/journey", { user: 2 })).body.data;
+    assert.equal(step(demat, "FATCA").state, "INCLUDED");
+    assert.match(step(demat, "FATCA").action, /Not needed for a demat account/);
+    assert.notEqual(demat.next_step.key, "FATCA");
+
+  });
+});
+
 test("a paper account still needs its signed form even without eLOG", async () => {
   await withApp(consentOnNsePage, async ({ call }) => {
     await call("POST", "/onboarding/ucc", { body: uccInput({ paperless_flag: "P" }) });
@@ -131,5 +149,83 @@ test("the support view shows who is stuck where, with masked data only", async (
     const row = all.investors[0];
     assert.equal(Object.keys(row).some((key) => /sealed|hash|account/.test(key)), false);
     await assert.rejects(services.admin.investors({ status: "DELETED" }), { status: 400 });
+  });
+});
+
+test("refresh trusts NSE's own verdict and reports exactly what is still missing", async () => {
+  await withApp(TEST_ENV, async ({ call, nse, repo }) => {
+    await call("POST", "/onboarding/ucc", { body: uccInput() });
+    const inactive = {
+      ucc_status: "Inactive", ucc_remediation: "KYC Check is pending", auth_status: "SUCCESS", primary_holder_kyc_checked: "N",
+      first_holder_fatca_exists: "Y", first_holder_fatca_image_exists: "N", first_holder_eLog_exists: "Y", first_holder_normal_aof_exists: "N", bank1_status: "PENDING",
+    };
+    nse.on("clientDetail", (body) => nse.report([{ client_code: body.client_code, ...inactive }]));
+    const waiting = (await call("POST", "/onboarding/refresh")).body.data;
+    assert.equal(waiting.status, "REGISTERED");
+    assert.equal(waiting.status_remark, "KYC Check is pending");
+    assert.deepEqual(waiting.nse, {
+      ready: false, source: "CLIENT_DETAIL", ucc_status: "Inactive", remediation: "KYC Check is pending", auth_status: "SUCCESS",
+      kyc_checked: "N", kyc_status: null, documents: { fatca: "Y", fatca_image: "N", aof: "N", consent_elog: "Y" }, bank_status: "PENDING",
+    });
+    // FATCA and consent were read from NSE's report (its "eLog" spelling differs from other reports).
+    assert.equal(waiting.fatca_status, "SUBMITTED");
+    assert.equal(waiting.consent_status, "SUBMITTED");
+    const journey = (await call("GET", "/journey")).body.data;
+    assert.equal(journey.ready_to_invest, false);
+
+    // NSE finishes its checks: only now is the account ACTIVE, and the remark is cleared.
+    nse.on("clientDetail", (body) => nse.report([{ client_code: body.client_code, ...inactive, ucc_status: "Active", ucc_remediation: " ", primary_holder_kyc_checked: "Y" }]));
+    const active = (await call("POST", "/onboarding/refresh")).body.data;
+    assert.deepEqual([active.status, active.status_remark, active.nse.ready, active.nse.remediation], ["ACTIVE", null, true, null]);
+    assert.ok(active.activated_at);
+    assert.equal((await call("GET", "/journey")).body.data.ready_to_invest, true);
+    assert.equal((await repo.findOne("investors", { user_id: 1 })).status, "ACTIVE");
+  });
+});
+
+test("when the detail report has nothing yet the authorisation report fills in, but can never make an account ACTIVE", async () => {
+  await withApp(TEST_ENV, async ({ call, nse }) => {
+    await call("POST", "/onboarding/ucc", { body: uccInput() });
+    // On UAT this answer came back on the day of registration.
+    nse.on("clientDetail", { response_status: "F", report_data_total: "0", report_data: [], error_remark: "Client Authorization report request data not found." });
+    // Everything in the authorisation report is green, yet it carries no ucc_status.
+    const response = (await call("POST", "/onboarding/refresh")).body.data;
+    assert.equal(response.nse.source, "CLIENT_AUTHORIZATION");
+    assert.equal(response.status, "REGISTERED", "readiness is never guessed from the fallback");
+    assert.equal(response.nse.ready, false);
+    assert.equal(response.consent_status, "SUBMITTED");
+    assert.equal(response.fatca_status, "SUBMITTED");
+
+    // Neither report has the client: no change, no error.
+    nse.on("clientDetail", { response_status: "F", report_data_total: "0", report_data: [], error_remark: "Client Authorization report request data not found." });
+    nse.on("clientAuth", { response_status: "S", report_data_total: "0", report_data: [], error_remark: "No record(s) found." });
+    const nothing = (await call("POST", "/onboarding/refresh")).body.data;
+    assert.equal(nothing.nse, null);
+    assert.equal(nothing.status, "REGISTERED");
+  });
+});
+
+test("a FATCA image is only for non-individual accounts, and it is always filed under the account's own PAN", async () => {
+  await withApp(TEST_ENV, async ({ call, nse }) => {
+    const file = { file_extension: "PDF", file_data: Buffer.from("signed form").toString("base64") };
+
+    await call("POST", "/onboarding/ucc", { user: 1, body: uccInput() }); // tax status 01: an individual
+    const refused = await call("POST", "/onboarding/fatca-image", { user: 1, body: file });
+    assert.equal(refused.status, 409);
+    assert.equal(refused.body.code, "NOT_NON_INDIVIDUAL");
+    assert.equal(nse.sent("fatcaImage").length, 0);
+
+    await call("POST", "/onboarding/ucc", { user: 2, body: uccInput({ tax_status: "04", primary_holder_pan: "AAACP1234C" }) });
+    // A PAN in the request is ignored: the file can only be filed for this user's own registration.
+    const filed = await call("POST", "/onboarding/fatca-image", { user: 2, body: { ...file, pan_no: "ABCPS1234K", client_code: "RP00000001" } });
+    assert.equal(filed.status, 200);
+    assert.equal(nse.sent("fatcaImage").length, 1);
+    const sent = nse.sent("fatcaImage")[0].body;
+    assert.equal(sent.pan_no, "AAACP1234C");
+    assert.match(sent.file_name, /^RP\w+_FATCA\.pdf$/);
+    assert.equal(sent.client_code, undefined);
+
+    assert.equal((await call("POST", "/onboarding/fatca-image", { user: 2, body: { file_extension: "EXE", file_data: file.file_data } })).status, 400);
+    assert.equal((await call("POST", "/onboarding/fatca-image", { user: 3, body: file })).status, 409, "no registration yet");
   });
 });

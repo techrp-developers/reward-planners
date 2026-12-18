@@ -76,13 +76,14 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin, terms } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin, terms, market } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
   return {
     journey: handle(async (req) => ({ ...(await onboarding.journey(uid(req))), terms: await terms.status(uid(req)) })),
     terms: handle((req) => terms.status(uid(req))),
+    marketStatus: handle((req) => market.status(req.query)),
     acceptTerms: handle((req) => terms.accept(uid(req), req.body, req.ip), { message: "Terms accepted" }),
     // Router middleware: new money-in actions need the current terms accepted. Selling never does.
     requireTerms: async (req, res, next) => {
@@ -101,6 +102,7 @@ function createController(services) {
     submitFatca: handle((req) => onboarding.submitFatca(uid(req), req.body), { message: "FATCA submitted" }),
     submitElog: handle((req) => onboarding.submitElog(uid(req), req.body, req.ip), { message: "Consent recorded" }),
     uploadAof: handle((req) => onboarding.uploadAof(uid(req), req.body), { message: "Form uploaded" }),
+    uploadFatcaImage: handle((req) => onboarding.uploadFatcaImage(uid(req), req.body), { message: "FATCA image uploaded" }),
     uploadPoa: handle((req) => onboarding.uploadPoa(uid(req), req.body)),
     refreshStatus: handle((req) => onboarding.refreshStatus(uid(req))),
 

@@ -18,6 +18,7 @@ function setup({ settle, scan, remind, schemes, funds, nav, lock } = {}) {
       syncSipRules: async () => { calls.push("sip"); return { sip_rules: 5 }; },
     },
     fundData: { syncFunds: funds || (async () => { calls.push("funds"); return { matched: 8 }; }) },
+    market: { sync: async () => { calls.push("calendar"); return { calendar_days: 4 }; } },
     nav: { sync: nav || (async () => { calls.push("nav"); return { navs: 9 }; }) },
   };
   const scheduled = [];
@@ -52,7 +53,7 @@ test("one failing daily step never stops the others, and is reported by name", a
   const { jobs, scheduled, calls, logs } = setup({ funds: async () => { throw Object.assign(new Error("AMFI down"), { code: "ECONNRESET" }); } });
   jobs.start();
   await scheduled[1].handler();
-  assert.deepEqual(calls, ["schemes", "sip", "nav"]);
+  assert.deepEqual(calls, ["schemes", "sip", "calendar", "nav"]);
   assert.ok(logs.error.some((line) => /fund data failed: ECONNRESET/.test(line)));
   assert.ok(logs.error.some((line) => /finished with failures: fund data/.test(line)));
 });
