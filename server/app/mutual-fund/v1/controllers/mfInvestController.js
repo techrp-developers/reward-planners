@@ -4,6 +4,7 @@
  */
 const { MfError } = require("../utils/errors");
 const { toCsv } = require("../utils/csv");
+const { mastersResponse } = require("../masters");
 const { HOLDING_COLUMNS } = require("../services/statementService");
 
 /** Wraps a service call that returns plain data. */
@@ -75,7 +76,7 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
@@ -104,6 +105,8 @@ function createController(services) {
     syncSchemes: handle(() => schemes.sync(), { message: "Scheme master synced" }),
     syncNav: handle(() => nav.sync(), { message: "NAV synced" }),
     syncFunds: handle(() => fundData.syncFunds(), { message: "Fund data synced" }),
+    adminInvestors: handle((req) => admin.investors(req.query)),
+    masters: (req, res) => res.set("Cache-Control", "private, max-age=3600").json({ success: true, message: "OK", data: mastersResponse() }),
 
     funds: handle((req) => explore.list(req.query)),
     fundCategories: handle((req) => explore.categories(req.query)),

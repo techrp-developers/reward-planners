@@ -18,6 +18,7 @@ const { createActivityService } = require("./activityService");
 const { createToolsService } = require("./toolsService");
 const { createNotificationService } = require("./notificationService");
 const { createStatementService } = require("./statementService");
+const { createAdminService } = require("./adminService");
 const { createPublicHttp } = require("../utils/publicHttp");
 
 function createServices({ repo, nse, config, publicHttp = createPublicHttp(), notify = () => {} }) {
@@ -46,6 +47,7 @@ function createServices({ repo, nse, config, publicHttp = createPublicHttp(), no
     activity: createActivityService({ repo }),
     tools: createToolsService(),
     statements: createStatementService({ repo }),
+    admin: createAdminService({ repo }),
     notifications: createNotificationService({ repo, notify, windowHours: Number(process.env.MF_NOTIFY_WINDOW_HOURS) || undefined }),
   };
   services.settle = createSettleService({ repo, ...services });

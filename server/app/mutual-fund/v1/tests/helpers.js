@@ -87,6 +87,11 @@ function memoryRepo() {
       }
       return [...latest.values()].map((row) => ({ ...row }));
     },
+    async countByStatus(table) {
+      const counts = {};
+      for (const row of tables[table]) counts[row.status] = (counts[row.status] || 0) + 1;
+      return counts;
+    },
     async changedSince(table, since, limit = 500) {
       return tables[table]
         .filter((row) => String(row.updated_at || row.created_at || "") >= since)
@@ -276,6 +281,7 @@ const TEST_ENV = {
   NSE_API_SECRET: "secret", NSE_MEMBER_LICENSE_KEY: "license",
   MF_DATA_ENCRYPTION_KEY: Buffer.alloc(32, 7).toString("base64"),
   NSE_ARN_CODE: "ARN-1", NSE_EUIN: "E123456", MF_CALLBACK_BASE_URL: "https://app.test",
+  MF_ELOG_ENABLED: "true",
 };
 
 /** The real router over HTTP. The x-user header stands in for the signed-in user. */

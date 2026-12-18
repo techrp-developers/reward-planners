@@ -41,6 +41,10 @@ function loadConfig(env = process.env) {
     dataKey: text(env.MF_DATA_ENCRYPTION_KEY),
     // Public https origin NSE can reach for payment callbacks (optional).
     callbackBaseUrl: text(env.MF_CALLBACK_BASE_URL).replace(/\/+$/, ""),
+    // Whether NSE has enabled this member to upload the investor's consent itself (eLOG).
+    // Off by default: on UAT NSE refused it ("MEMBER IS NOT TRUSTED"), and the investor's consent
+    // is then recorded on NSE's own authorisation page instead, which works for every member.
+    elogEnabled: text(env.MF_ELOG_ENABLED).toLowerCase() === "true",
   };
 }
 

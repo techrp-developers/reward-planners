@@ -27,6 +27,7 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 
 | `steps[].state` | Show |
 |---|---|
+| `INCLUDED` | nothing to do on its own: it happens during authorisation (used for CONSENT). Show it as part of the authorisation screen, not as a separate step |
 | `DONE` | tick |
 | `PENDING` | the current step: take the user there |
 | `LOCKED` | greyed, an earlier step is first |
@@ -38,12 +39,13 @@ If `ready_to_invest` is `true`, go straight to the home tabs. Otherwise open the
 ## 2. Onboarding screens
 
 1. **PAN and KYC** `POST /onboarding/kyc/status` `{pan}` → `kyc_status`, `remark`. If the user has no KYC, `POST /onboarding/kyc/register` returns a `link` to open in a browser.
-2. **Account details form** `POST /onboarding/ucc`. One long form in sections: personal, address, bank, nominee. A `400` names the missing field in `details.field`, so highlight that field. Nominee relationship is a **code `01` to `23`**, so use a dropdown (the code meanings are pending from NSE).
+2. **Account details form** `POST /onboarding/ucc`. **Build every dropdown from `GET /masters`**: each group has `options: [{ code, label, verified }]` and `complete`. Show only options with a label. **Do not release this form until `ready_for_launch` is `true`**: NSE's full code lists (occupation, state, relationship and others) have not been supplied yet, so today only the confirmed codes exist. One long form in sections: personal, address, bank, nominee. A `400` names the missing field in `details.field`, so highlight that field. Nominee relationship is a **code `01` to `23`**, so use a dropdown (the code meanings are pending from NSE).
    - `201` registered. `409 UCC_EXISTS` already registered. `409 PAN_ALREADY_REGISTERED` show "contact support".
    - **Fix a mistake before activation** with `POST /onboarding/ucc/modify` (same body, PAN cannot change). The user must then authorise again (step 4).
 3. **FATCA declaration** `POST /onboarding/fatca`: place of birth, residency, income range, source of wealth, PEP. Show it as a short declaration screen.
 4. **Consent and authorisation.**
-   - Paperless single holder: `POST /onboarding/consent` `{ "consent": true }` after the user ticks the consent box. The server records IP and time.
+   - **Normally there is no consent screen of your own.** The journey marks CONSENT as `INCLUDED` and the investor consents on NSE's authorisation page (next bullet). `POST /onboarding/consent` is only for members NSE has enabled for it, and otherwise answers `409 CONSENT_ON_NSE_PAGE`. Follow `journey.steps[].action`, not a fixed order.
+   - If `CONSENT.action` is `POST /onboarding/consent`: send `{ "consent": true }` after the user ticks the consent box. The server records IP and time.
    - Then `POST /links` `{ "target": "ACCOUNT" }` returns a link to NSE's authorisation page. **Open it in an in-app browser or webview.** The user ticks "I Agree" and enters an OTP. Offer "Resend link" with `resend: true`.
    - When the user returns to the app call `POST /onboarding/refresh`. It reads NSE's own record and also picks up FATCA or consent finished on NSE's page.
 5. **Waiting for activation.** `refresh` returns `status` (`REGISTERED` or `ACTIVE`) and `nse.remediation`. Poll on app resume or with a "Check status" button, not in a tight loop. Show `status_remark` if present.

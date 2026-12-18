@@ -45,6 +45,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   router.post("/admin/schemes/sync", ...adminAuth, mf.syncSchemes);
   router.post("/admin/nav/sync", ...adminAuth, mf.syncNav);
   router.post("/admin/funds/sync", ...adminAuth, mf.syncFunds);
+  router.get("/admin/investors", ...adminAuth, mf.adminInvestors);
   router.post("/admin/payments/:id/release", ...adminAuth, mf.releasePayment);
 
   // Everything below needs a signed-in app user.
@@ -53,6 +54,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
 
   // Journey and onboarding
   router.get("/journey", mf.journey);
+  router.get("/masters", mf.masters);
   router.post("/onboarding/kyc/status", kycLimit, mf.kycStatus);
   router.post("/onboarding/kyc/register", kycLimit, mf.kycRegister);
   router.post("/onboarding/ucc", mf.registerUcc);

@@ -12,10 +12,12 @@ Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article
 4. Ask NSE to whitelist the server's outbound IP and enable the APIs for your API user.
 5. Run `npm run mf:sync-schemes`, then schedule it daily. It is not scheduled automatically.
 6. Schedule `npm run mf:settle` every 10-15 minutes. It asks NSE about every pending account, order, mandate, plan and UPI payment, so statuses move without the app calling `refresh`.
-7. Schedule these daily, in the evening and in this order (all are safe to re-run):
-   `npm run mf:sync-schemes` (what NSE lets you sell) → `npm run mf:sync-funds` (AMFI categories, plans and the day's NAV) → `npm run mf:sync-nav` (NSE's own NAV, used to value holdings).
+7. **Scheduling, either way (not both):** set `MF_SCHEDULER=on` and the API process itself runs the three jobs on India time (settle and notify every 10 minutes, daily data at 18:30, reminders at 09:00; see `v1/scheduler.js`). It is **off by default, even in production**, because these jobs call NSE; several server processes are safe (they share the app's database lock). In local development it also needs `ENABLE_LOCAL_SCHEDULED_JOBS=true`. Or leave it off and run the scripts from an external scheduler, below.
+   Schedule **`npm run mf:daily`** every evening. It runs the three daily data jobs in order and exits non-zero if one fails (safe to re-run): scheme master (what NSE lets you sell) → AMFI fund data (categories, plans, the day's NAV) → NSE NAV (values holdings). The individual jobs are still available: `mf:sync-schemes`, `mf:sync-funds`, `mf:sync-nav`.
    `npm run mf:settle` now also sends the notifications for whatever changed (see section 8). Run `npm run mf:remind` once a day in the morning (India time) for SIP-due and mandate-expiry reminders. Both take `-- --dry-run` to print instead of send.
 8. Once, after the first `mf:sync-funds`: `npm run mf:sync-funds -- --backfill 300` loads full price history and returns for the 300 most likely funds (resumable; run it again with a bigger number for more). Without it a fund's history loads the first time someone opens it.
+
+**Check your setup at any time with `npm run mf:doctor`.** It only reads, and prints OK / WARN / FAIL for: settings, database tables, scheme master and NAV freshness, how many funds have history, stuck registrations or orders, whether NSE accepts the API login, and whether the code lists are complete.
 
 Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (local MySQL only; uses a temporary database and drops it).
 
@@ -49,7 +51,7 @@ Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (loca
 | Register account (UCC) | `POST /onboarding/ucc` | See below |
 | If registration is `UCC_UNKNOWN` | `POST /onboarding/ucc/reconcile` | Asks NSE whether it exists |
 | FATCA | `POST /onboarding/fatca` | |
-| Consent, paperless single holder | `POST /onboarding/consent` `{consent: true}` | Server records IP and time |
+| Consent, paperless single holder | `POST /onboarding/consent` `{consent: true}` | **Only if `MF_ELOG_ENABLED=true`.** Otherwise the journey shows the step as `INCLUDED` and this call answers `409 CONSENT_ON_NSE_PAGE`: the investor consents on NSE's authorisation page (next row). Server records IP and time when enabled |
 | Consent, paper or joint | `POST /onboarding/aof` `{file_extension, file_data}` | Base64, up to 5 MB |
 | Authorisation | `POST /links` `{target: "ACCOUNT"}` | Open `first_holder_link`; add `resend: true` to resend by email/SMS |
 | Activation | `POST /onboarding/refresh` | Until `status` is `ACTIVE`; `nse.remediation` says what is missing |
@@ -78,6 +80,10 @@ Joint, minor and demat accounts need extra fields; the 400 response names each m
 FATCA body: `place_of_birth, country_of_birth, address_type, tax_res1, tpin1, id1_type, source_of_wealth, income_slab, pep_flag, occupation_code, occupation_type`.
 
 Banks and documents: `GET|POST /banks`, `DELETE /banks/:id`, `POST /banks/:id/cancelled-cheque`, `POST /banks/:id/consent`, `POST /onboarding/poa`.
+
+**Code lists for the form:** `GET /masters` returns each field's options with `verified` and `complete` flags (see `v1/masters.js`). NSE's own list of codes is a separate workbook that is not in the API spec, so only codes confirmed on UAT carry a label, and `ready_for_launch` stays `false` until NSE's masters are added. **Do not release the account form until it is `true`.**
+
+**Why consent is usually on NSE's page:** the eLOG call (our app uploading the investor's consent) works only for members NSE has enabled; on UAT it answered "MEMBER IS NOT TRUSTED". The authorisation page records the investor's consent itself and works for every member, so `MF_ELOG_ENABLED` defaults to off. Turn it on only after NSE confirms the member is enabled.
 
 ### 2. Buy
 
@@ -198,6 +204,10 @@ Add `&format=csv` for a spreadsheet file (`Content-Disposition: attachment`, nev
 - **FIFO**, per scheme and folio. A switch placed by amount cannot be matched to units, so it appears in `warnings` instead of being guessed.
 - **Not tax advice.** `period` (`SHORT`/`LONG`, 12 months) is filled only for equity funds; it is `null` for debt, hybrid and others because the rules depend on the fund type and the law on the sale date. Show the `note` text with every statement.
 - Gains from funds bought before the app existed (or in another folio) are not known, so selling units with no recorded purchase gives a warning.
+
+### 10. Support view
+
+`GET /admin/investors?status=&limit=&offset=` (dashboard login) returns counts per status and the investors in a status, with masked PAN only, so support can see who is stuck (`UCC_UNKNOWN`, `UCC_FAILED`, `REGISTERED` for days).
 
 ## Statuses
 

@@ -273,6 +273,9 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
    * sent by the app, because NSE treats them as evidence of consent.
    */
   async function submitElog(userId, body, ipAddress) {
+    if (!config.elogEnabled) {
+      throw conflict("CONSENT_ON_NSE_PAGE", "Consent is given on the authorisation page. Open the authorisation link instead.");
+    }
     const { consent } = validate({ consent: bool({ required: true }) }, body);
     if (!consent) throw badRequest("The investor must give consent", { field: "consent" });
     const investor = await access.requireRegistered(repo, userId);
@@ -494,14 +497,22 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
       return status === "FAILED" ? "FAILED" : "PENDING";
     };
     const needsAof = Boolean(investor && (investor.paperless_flag === "P" || investor.holding_nature !== "SI"));
+    // Without eLOG access the investor consents on NSE's authorisation page, so there is no separate
+    // consent screen: INCLUDED means "happens during AUTHORIZATION". A signed form (AOF) is still its own step.
+    const consentOnNsePage = !config.elogEnabled && !needsAof;
+    const consentState = consentOnNsePage && registered && !active && investor.consent_status !== "SUBMITTED"
+      ? "INCLUDED" : documentState(investor?.consent_status);
 
     const steps = [
       { key: "UCC_REGISTRATION", state: uccState, action: uccState === "VERIFYING" ? "POST /onboarding/ucc/reconcile" : "POST /onboarding/ucc" },
       { key: "FATCA", state: documentState(investor?.fatca_status), action: "POST /onboarding/fatca" },
-      { key: "CONSENT", state: documentState(investor?.consent_status), action: needsAof ? "POST /onboarding/aof" : "POST /onboarding/consent" },
+      {
+        key: "CONSENT", state: consentState,
+        action: needsAof ? "POST /onboarding/aof" : consentOnNsePage ? "Given on the authorisation page (POST /links)" : "POST /onboarding/consent",
+      },
       { key: "AUTHORIZATION", state: active ? "DONE" : registered ? "PENDING" : "LOCKED", action: "POST /links then POST /onboarding/refresh" },
     ];
-    const next = steps.find((step) => step.state !== "DONE");
+    const next = steps.find((step) => !(["DONE", "INCLUDED"]).includes(step.state));
     return {
       account: publicInvestor(investor),
       ready_to_invest: Boolean(active),

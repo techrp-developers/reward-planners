@@ -134,6 +134,12 @@ function createRepository(db) {
       return result.affectedRows;
     },
 
+    /** How many rows are in each status: {REGISTERED: 3, ACTIVE: 9}. */
+    async countByStatus(table) {
+      const [rows] = await db.query(`SELECT status, COUNT(*) AS n FROM ${tableName(table)} GROUP BY status`);
+      return Object.fromEntries(rows.map((row) => [row.status, Number(row.n)]));
+    },
+
     /** Rows of a table changed since a time (UTC "YYYY-MM-DD HH:MM:SS"), newest first. */
     async changedSince(table, since, limit = 500) {
       const [rows] = await db.query(

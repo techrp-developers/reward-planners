@@ -1,0 +1,144 @@
+/**
+ * Readiness check: npm run mf:doctor
+ * Run it after setting up a server (and after any change to .env) to see, in one list, what is
+ * ready and what is not. It only READS: no order, payment or registration is ever sent.
+ *
+ *   OK    ready          WARN  works but needs your attention          FAIL  will not work
+ * Exit code 1 if anything FAILs.
+ */
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, "../.env"), quiet: true });
+
+const db = require("../config/database");
+const { loadConfig, missingSettings } = require("../app/mutual-fund/v1/config");
+const { createNseClient } = require("../app/mutual-fund/v1/nse/client");
+const { createRepository } = require("../app/mutual-fund/v1/models/repository");
+const { GROUPS } = require("../app/mutual-fund/v1/masters");
+const { todayIso, addDays, dash, daysBetween } = require("../app/mutual-fund/v1/utils/dates");
+
+const TABLES = [
+  "mf_investors", "mf_investor_banks", "mf_mandates", "mf_orders", "mf_plans", "mf_payments", "mf_schemes",
+  "mf_nav", "mf_fund_meta", "mf_fund_nav", "mf_fund_returns", "mf_watchlist",
+];
+const lines = [];
+const report = (level, text) => { lines.push(level); console.log(`${level.padEnd(5)} ${text}`); };
+const ok = (text) => report("OK", text);
+const warn = (text) => report("WARN", text);
+const fail = (text) => report("FAIL", text);
+
+function checkConfig(config) {
+  const missing = missingSettings(config);
+  if (missing.length) fail(`Missing or invalid settings: ${missing.join(", ")}`);
+  else ok("All required NSE and encryption settings are present");
+
+  const production = /^https:\/\/www\.nseinvest\.com/i.test(config.nse.baseUrl);
+  ok(`Pointing at NSE ${production ? "PRODUCTION" : "UAT (test)"}: ${config.nse.baseUrl}`);
+  if (!config.callbackBaseUrl) warn("MF_CALLBACK_BASE_URL is empty: UPI and net banking payments cannot work");
+  else if (!/^https:\/\//.test(config.callbackBaseUrl)) warn("MF_CALLBACK_BASE_URL should be a public https address NSE can reach");
+  else ok(`Payment callbacks go to ${config.callbackBaseUrl}`);
+  if (process.env.NODE_ENV === "production" && !process.env.TRUST_PROXY_HOPS) {
+    warn("TRUST_PROXY_HOPS is not set: behind a proxy, consent would record the proxy's IP address");
+  }
+  if (!config.distributor.arn || !config.distributor.euin) fail("ARN or EUIN is missing: orders would be refused");
+  if (String(process.env.MF_SCHEDULER || "").toLowerCase() === "on") ok("MF_SCHEDULER=on: this app runs settlement, daily data and reminders itself");
+  else warn("MF_SCHEDULER is off: nothing runs on its own. Turn it on, or schedule npm run mf:settle (10 min), mf:daily (evening) and mf:remind (morning) externally");
+  if (config.elogEnabled) ok("eLOG consent is ON (the app records consent itself)");
+  else ok("eLOG consent is OFF: consent is given on NSE's authorisation page (the safe default)");
+}
+
+async function checkDatabase() {
+  const [present] = await db.query("SHOW TABLES LIKE 'mf\\_%'");
+  const have = new Set(present.map((row) => Object.values(row)[0]));
+  const missing = TABLES.filter((table) => !have.has(table));
+  if (missing.length) fail(`Tables missing: ${missing.join(", ")}. Run: npm run migrate:mf`);
+  else ok(`All ${TABLES.length} database tables exist`);
+  return !missing.length;
+}
+
+async function scalar(sql) {
+  const [[row]] = await db.query(sql);
+  return Object.values(row)[0];
+}
+
+async function checkData() {
+  const today = todayIso();
+  const stale = (date, days) => !date || daysBetween(String(date).slice(0, 10), today) > days;
+
+  const schemes = Number(await scalar("SELECT COUNT(*) FROM mf_schemes"));
+  const schemeSync = await scalar("SELECT MAX(synced_at) FROM mf_schemes");
+  if (!schemes) fail("Scheme master is empty. Run: npm run mf:daily");
+  else if (stale(schemeSync, 2)) warn(`Scheme master is ${schemes} schemes but last synced ${String(schemeSync).slice(0, 10)}. Is mf:daily scheduled?`);
+  else ok(`Scheme master: ${schemes} schemes, synced ${String(schemeSync).slice(0, 10)}`);
+
+  const matched = Number(await scalar("SELECT COUNT(*) FROM mf_fund_meta"));
+  if (!matched) warn("No fund categories yet (AMFI). Run: npm run mf:daily");
+  else ok(`Fund categories: ${matched} schemes matched to AMFI (${Math.round((matched / Math.max(schemes, 1)) * 100)}%)`);
+
+  const withReturns = Number(await scalar("SELECT COUNT(*) FROM mf_fund_returns"));
+  if (withReturns < 100) warn(`Only ${withReturns} funds have price history, so rankings and returns are thin. Run: npm run mf:sync-funds -- --backfill 600`);
+  else ok(`${withReturns} funds have price history and returns`);
+
+  const navDate = await scalar("SELECT MAX(nav_date) FROM mf_nav");
+  if (!navDate) warn("No NSE NAVs stored: holdings cannot be valued. Run: npm run mf:daily");
+  else if (stale(navDate, 4)) warn(`Newest stored NSE NAV is ${String(navDate).slice(0, 10)}. Is mf:daily scheduled?`);
+  else ok(`NSE NAVs are current (${String(navDate).slice(0, 10)})`);
+
+  const stuck = Number(await scalar(
+    "SELECT COUNT(*) FROM mf_investors WHERE status IN ('UCC_UNKNOWN','UCC_SUBMITTING') AND updated_at < (NOW() - INTERVAL 1 HOUR)",
+  ));
+  if (stuck) warn(`${stuck} account registration(s) have been waiting over an hour. Is mf:settle scheduled?`);
+  else ok("No account registrations are stuck");
+
+  const staleOrders = Number(await scalar(
+    "SELECT COUNT(*) FROM mf_orders WHERE status IN ('SUBMITTING','UNKNOWN') AND updated_at < (NOW() - INTERVAL 1 HOUR)",
+  ));
+  if (staleOrders) warn(`${staleOrders} order(s) are in an unknown state for over an hour. Is mf:settle scheduled?`);
+  else ok("No orders are stuck in an unknown state");
+}
+
+async function checkNse(config) {
+  // A cheap read: an empty client code returns "No record(s) found" when the login and headers are accepted.
+  try {
+    const today = todayIso();
+    const reply = await createNseClient(config.nse).post("clientDetail", {
+      from_date: dash(addDays(today, -1)), to_date: dash(today), client_code: "",
+    });
+    if (reply && typeof reply === "object" && "response_status" in reply) ok("NSE accepted the API login");
+    else warn("NSE answered, but not in the expected shape");
+  } catch (error) {
+    fail(`NSE login failed: ${error.message}${error.httpStatus ? ` (HTTP ${error.httpStatus})` : ""}`);
+  }
+}
+
+function checkMasters() {
+  const incomplete = Object.entries(GROUPS).filter(([, group]) => !group.complete).map(([key]) => key);
+  if (incomplete.length) {
+    warn(`${incomplete.length} code lists are incomplete (${incomplete.slice(0, 5).join(", ")}...). Ask NSE for the UCC/FATCA code masters before launch`);
+  } else ok("All code lists are complete");
+}
+
+async function main() {
+  const config = loadConfig();
+  console.log("Mutual fund readiness check\n");
+  checkConfig(config);
+  try {
+    if (await checkDatabase()) await checkData();
+  } catch (error) {
+    fail(`Database check failed: ${error.message}`);
+  }
+  if (!missingSettings(config).length) await checkNse(config);
+  checkMasters();
+  warn("Not checked here: that push notifications reach a real phone (send one test and look)");
+
+  const failures = lines.filter((level) => level === "FAIL").length;
+  const warnings = lines.filter((level) => level === "WARN").length;
+  console.log(`\n${failures} failed, ${warnings} to look at.`);
+  if (failures) process.exitCode = 1;
+}
+
+main()
+  .catch((error) => {
+    console.error("Readiness check failed:", error.message);
+    process.exitCode = 1;
+  })
+  .finally(() => db.end());
