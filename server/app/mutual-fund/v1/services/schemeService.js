@@ -7,6 +7,7 @@
  * without writing anything. Check COLUMNS against a real UAT file.
  */
 const { NseError, badRequest, conflict } = require("../utils/errors");
+const { parseSchemeRules, assertPurchase, assertRedemption, parseSipMaster, assertSip } = require("../utils/schemeRules");
 
 const BATCH = 500;
 const COLUMNS = {
@@ -95,7 +96,43 @@ function createSchemeService({ repo, nse, now = () => new Date() }) {
     }
   }
 
-  return { download, sync, search, assertAllowed };
+  /**
+   * Downloads NSE's SIP master (which frequencies, start days, amounts and instalment counts
+   * each fund allows) and stores it. About 50,000 rows; run it with the daily jobs.
+   */
+  async function syncSipRules() {
+    const rows = parseSipMaster(await download("SIP"));
+    if (!rows.length) throw new NseError("The SIP master file was empty");
+    const syncedAt = now().toISOString().slice(0, 19).replace("T", " ");
+    for (let i = 0; i < rows.length; i += BATCH * 2) {
+      await repo.upsertSipRules(rows.slice(i, i + BATCH * 2).map((row) => ({ ...row, synced_at: syncedAt })));
+    }
+    return { sip_rules: rows.length, synced_at: syncedAt };
+  }
+
+  /** Purchase and redemption rules of one fund, or null if the stored master has none. */
+  async function rulesFor(schemeCode) {
+    const scheme = await repo.findOne("schemes", { scheme_code: schemeCode });
+    return scheme ? parseSchemeRules(scheme.raw_data) : null;
+  }
+
+  async function assertPurchaseRules(schemeCode, amount, additional) {
+    assertPurchase(await rulesFor(schemeCode), amount, additional);
+  }
+
+  async function assertRedemptionRules(schemeCode, quantity) {
+    assertRedemption(await rulesFor(schemeCode), quantity);
+  }
+
+  async function sipRulesFor(schemeCode) {
+    return repo.sipRulesFor(schemeCode);
+  }
+
+  async function assertSipRules(schemeCode, request) {
+    assertSip(await repo.sipRulesFor(schemeCode), request);
+  }
+
+  return { download, sync, syncSipRules, search, assertAllowed, rulesFor, assertPurchaseRules, assertRedemptionRules, sipRulesFor, assertSipRules };
 }
 
 module.exports = { createSchemeService, parseSchemeMaster };

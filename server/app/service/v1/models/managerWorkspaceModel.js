@@ -226,10 +226,10 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       ['service_order_document_requirements','variant_id','order documents'],['service_master_staging','variant_id','Service Master staging'],
       ['service_pricing_history','variant_id','pricing history'],['service_variant_sections','variant_id','description sections']],
   };
-  async function referencesTo(conn, kind, recordId) {
+  async function referencesTo(conn, kind, recordId, ownedTables = DELETE_OWNED[kind] || []) {
     const found = [];
     for (const [table, column, label] of DELETE_REFERENCES[kind]) {
-      if (DELETE_OWNED[kind]?.some(([ownedTable]) => ownedTable === table)) continue;
+      if (ownedTables.some(([ownedTable]) => ownedTable === table)) continue;
       try {
         const [[row]] = await conn.execute(`SELECT COUNT(*) AS total FROM ${table} WHERE ${column}=?`, [recordId]);
         if (Number(row.total)) found.push(`${row.total} ${label}`);
@@ -248,10 +248,15 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       const before = await record(conn, kind, recordId);
       if (body?.version && String(body.version) !== JSON.stringify(before)) throw P.invalid('This record changed. Refresh before deleting.', 409);
       if (kind === 'services' && before.publication_status === 'published') throw P.invalid('This service is published. Deactivate it before deleting.', 409);
-      const used = await referencesTo(conn, kind, recordId);
+      const ownedTables = [...(DELETE_OWNED[kind] || [])];
+      if (body?.remove_test_drafts === true && ['services','variants'].includes(kind)) {
+        const column = kind === 'services' ? 'service_id' : 'variant_id';
+        ownedTables.unshift(['service_booking_drafts', column], ['service_cart_items', column]);
+      }
+      const used = await referencesTo(conn, kind, recordId, ownedTables);
       if (used.length) throw P.invalid(`This ${singular} cannot be deleted because it is used by ${used.join(', ')}. Deactivate it instead to keep that history.`, 409);
       const owned = {};
-      for (const [table, column] of DELETE_OWNED[kind] || []) {
+      for (const [table, column] of ownedTables) {
         try {
           const [rows] = await conn.execute(`SELECT * FROM ${table} WHERE ${column}=? FOR UPDATE`, [recordId]);
           if (rows.length) owned[table] = rows;
@@ -261,7 +266,7 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       }
       await audit(conn, actor, kind, recordId, 'deleted', reason,
         Object.keys(owned).length ? { ...before, deleted_related_records: owned } : before, null);
-      for (const [table, column] of DELETE_OWNED[kind] || []) {
+      for (const [table, column] of ownedTables) {
         if (owned[table]) await conn.execute(`DELETE FROM ${table} WHERE ${column}=?`, [recordId]);
       }
       await conn.execute(`DELETE FROM ${e.table} WHERE id=?`, [recordId]);

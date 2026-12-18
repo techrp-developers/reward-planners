@@ -6,6 +6,7 @@ const http = require("http");
 const cors = require("cors");
 const helmet = require("helmet");
 const morgan = require("morgan");
+const { redactUrl } = require("./utils/redactUrl");
 const swaggerUi = require("swagger-ui-express");
 const swaggerSpec = require("./config/swagger");
 
@@ -125,6 +126,8 @@ app.use(
   }),
 );
 
+// Log URLs with secrets removed (the mutual fund payment callback carries its token in the path).
+morgan.token("url", (req) => redactUrl(req.originalUrl || req.url));
 app.use(morgan("dev"));
 
 // Every response produced by this application is dynamic API data. Never let
@@ -163,7 +166,7 @@ app.use(express.urlencoded({ extended: true }));
 // remove once whatever's being debugged is found.
 if (process.env.NODE_ENV !== "production") {
   app.use((req, res, next) => {
-    console.log(`\n[REQUEST] ${new Date().toISOString()} ${req.method} ${req.originalUrl}`);
+    console.log(`\n[REQUEST] ${new Date().toISOString()} ${req.method} ${redactUrl(req.originalUrl)}`);
     next();
   });
 }

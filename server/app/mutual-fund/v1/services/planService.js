@@ -151,6 +151,10 @@ function createPlanService({ repo, nse, vault, config, mandates, schemes }) {
           }
         }
         await schemes.assertAllowed(input.scheme_code, "purchase");
+        await schemes.assertSipRules(input.scheme_code, {
+          frequency: input.frequency, amount: input.amount, installments: input.installments,
+          start_date: input.start_date, mode: dematMode(investor),
+        });
         if (input.mandate_id) mandate = await mandates.requireUsable(userId, input.mandate_id, input.amount);
         return rowFor(planType, input);
       },

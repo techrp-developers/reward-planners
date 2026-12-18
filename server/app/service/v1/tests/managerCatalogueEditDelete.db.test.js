@@ -26,6 +26,8 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     service_booking_form_versions:'id INT PRIMARY KEY,service_id INT,definition TEXT',
     service_enquiry_fields:'id INT PRIMARY KEY,service_id INT,label TEXT',
     service_order_document_requirements:'id INT PRIMARY KEY,service_id INT,variant_id INT',
+    service_cart_items:'id INT PRIMARY KEY,service_id INT,variant_id INT',
+    service_booking_drafts:'id INT PRIMARY KEY,service_id INT,variant_id INT,cart_item_id INT',
     service_manager_audit_logs:'id INT AUTO_INCREMENT PRIMARY KEY,actor_id INT,service_scope VARCHAR(20),entity_type VARCHAR(40),entity_id INT,action VARCHAR(60),reason VARCHAR(500),before_json JSON,after_json JSON,created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP',
   };
   // One connection only: temporary tables are visible to this session alone.
@@ -36,6 +38,8 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     await conn.query("INSERT INTO services (id,category_id,name,service_scope,price,estimated_days,status,sort_order,is_featured) VALUES (900001,900001,'Driving licence','in_house',500,7,1,0,0)");
     await conn.query("INSERT INTO service_variants (id,service_id,variant_name,title,price,status) VALUES (900001,900001,'Two-wheeler','Two-wheeler licence',500,1),(900002,900001,'Mistake','Mistake',100,1)");
     await conn.query('INSERT INTO service_orders VALUES (900001,900001,900001)');
+    await conn.query('INSERT INTO service_cart_items VALUES (1,900001,900002)');
+    await conn.query('INSERT INTO service_booking_drafts VALUES (1,900001,900002,1),(2,900001,900002,NULL)');
     await conn.query("INSERT INTO service_pricing_history VALUES (1,900001,900001,'kept'),(2,900001,900002,'unused pricing')");
     await conn.query("INSERT INTO service_variant_sections VALUES (1,900001,'kept'),(2,900002,'description'),(3,900002,'included')");
     await conn.query("INSERT INTO service_master_staging VALUES (1,900001,900002,'staged pricing')");
@@ -58,7 +62,9 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     await assert.rejects(model.remove('variants',900002,{},35),/reason/i,'A reason is required');
 
     // An unused record is deleted and the deletion is audited with the old values.
-    assert.deepEqual(await model.remove('variants',900002,{reason:'Created by mistake'},35),{id:900002,deleted:true});
+    await assert.rejects(model.remove('variants',900002,{reason:'Created by mistake'},35), /cart items/);
+    await assert.rejects(model.remove('variants',900001,{reason:'Test cleanup',remove_test_drafts:true},35), /orders/);
+    assert.deepEqual(await model.remove('variants',900002,{reason:'Created by mistake',remove_test_drafts:true},35),{id:900002,deleted:true});
     await model.remove('categories',900002,{reason:'Not needed'},35);
     const [[left]]=await conn.query('SELECT (SELECT COUNT(*) FROM service_variants WHERE id=900002) AS variant,(SELECT COUNT(*) FROM service_categories WHERE id=900002) AS category');
     assert.deepEqual([Number(left.variant),Number(left.category)],[0,0]);
@@ -70,6 +76,10 @@ test('editing a catalogue record never creates a copy; delete is refused while r
     assert.equal(saved.deleted_related_records.service_pricing_history[0].new_pricing,'unused pricing');
     assert.equal(saved.deleted_related_records.service_variant_sections.length,2);
     assert.equal(saved.deleted_related_records.service_master_staging[0].payload,'staged pricing');
+    assert.equal(saved.deleted_related_records.service_cart_items.length,1);
+    assert.equal(saved.deleted_related_records.service_booking_drafts.length,2);
+    const [[draftsLeft]] = await conn.query('SELECT (SELECT COUNT(*) FROM service_cart_items) AS carts,(SELECT COUNT(*) FROM service_booking_drafts) AS drafts');
+    assert.deepEqual([draftsLeft.carts,draftsLeft.drafts],[0,0]);
     const [history] = await conn.query('SELECT variant_id FROM service_pricing_history');
     assert.deepEqual(history.map(row=>row.variant_id),[900001],'Order-linked history remains untouched');
     const [sections] = await conn.query('SELECT variant_id FROM service_variant_sections');

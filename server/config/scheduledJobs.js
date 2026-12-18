@@ -15,6 +15,8 @@ const JOBS = [
   "../services/Todo/checkoutAbandonmentCron",
   "../services/Todo/fitnessGoalHookCron",
   "../services/Todo/accountPurgeCron",
+  // Runs only with MF_SCHEDULER=on (default off): settlement, daily fund data and reminders.
+  "../services/MutualFund/mfCron",
   CAMPAIGN_WORKER_JOB,
   "../app/Essential/CleanAndRestoration/services/photoUploadCleanupCron",
 ];

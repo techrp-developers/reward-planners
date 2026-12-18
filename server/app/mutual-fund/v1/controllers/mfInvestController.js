@@ -3,6 +3,9 @@
  * Responses use the project's usual { success, message, data } shape.
  */
 const { MfError } = require("../utils/errors");
+const { toCsv } = require("../utils/csv");
+const { mastersResponse } = require("../masters");
+const { HOLDING_COLUMNS } = require("../services/statementService");
 
 /** Wraps a service call that returns plain data. */
 const handle = (fn, { status = 200, message = "OK" } = {}) => async (req, res, next) => {
@@ -40,6 +43,27 @@ const handleCreate = (fn) => async (req, res, next) => {
   }
 };
 
+/**
+ * A statement is JSON by default and a CSV file with ?format=csv. Statements hold personal
+ * data, so they are never cached, and the file name carries no personal detail.
+ */
+const handleStatement = (fn, name) => async (req, res, next) => {
+  try {
+    const result = await fn(req);
+    if (String(req.query.format || "").toLowerCase() !== "csv") {
+      return res.json({ success: true, message: "OK", data: result });
+    }
+    res.set({
+      "Content-Type": "text/csv; charset=utf-8",
+      "Content-Disposition": `attachment; filename="mf-${name}.csv"`,
+      "Cache-Control": "no-store",
+    });
+    return res.send(toCsv(result.rows, result.columns));
+  } catch (error) {
+    return next(error);
+  }
+};
+
 /** Final handler for this router. Unexpected errors go to the app's handler. */
 function errorHandler(error, req, res, next) {
   if (!(error instanceof MfError)) return next(error);
@@ -52,19 +76,33 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin, terms, market } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
   return {
-    journey: handle((req) => onboarding.journey(uid(req))),
+    journey: handle(async (req) => ({ ...(await onboarding.journey(uid(req))), terms: await terms.status(uid(req)) })),
+    terms: handle((req) => terms.status(uid(req))),
+    marketStatus: handle((req) => market.status(req.query)),
+    acceptTerms: handle((req) => terms.accept(uid(req), req.body, req.ip), { message: "Terms accepted" }),
+    // Router middleware: new money-in actions need the current terms accepted. Selling never does.
+    requireTerms: async (req, res, next) => {
+      try {
+        await terms.assertAccepted(uid(req));
+        next();
+      } catch (error) {
+        next(error);
+      }
+    },
     kycStatus: handle((req) => onboarding.kycStatus(req.body)),
     kycRegister: handle((req) => onboarding.kycRegister(req.body)),
     registerUcc: handle((req) => onboarding.registerUcc(uid(req), req.body), { status: 201, message: "Account registered" }),
+    modifyUcc: handle((req) => onboarding.modifyUcc(uid(req), req.body), { message: "Changes sent. Please authorise them again." }),
     reconcileUcc: handle((req) => onboarding.reconcileUcc(uid(req))),
     submitFatca: handle((req) => onboarding.submitFatca(uid(req), req.body), { message: "FATCA submitted" }),
     submitElog: handle((req) => onboarding.submitElog(uid(req), req.body, req.ip), { message: "Consent recorded" }),
     uploadAof: handle((req) => onboarding.uploadAof(uid(req), req.body), { message: "Form uploaded" }),
+    uploadFatcaImage: handle((req) => onboarding.uploadFatcaImage(uid(req), req.body), { message: "FATCA image uploaded" }),
     uploadPoa: handle((req) => onboarding.uploadPoa(uid(req), req.body)),
     refreshStatus: handle((req) => onboarding.refreshStatus(uid(req))),
 
@@ -78,6 +116,32 @@ function createController(services) {
 
     searchSchemes: handle((req) => schemes.search(req.query)),
     syncSchemes: handle(() => schemes.sync(), { message: "Scheme master synced" }),
+    syncNav: handle(() => nav.sync(), { message: "NAV synced" }),
+    syncFunds: handle(() => fundData.syncFunds(), { message: "Fund data synced" }),
+    adminInvestors: handle((req) => admin.investors(req.query)),
+    masters: (req, res) => res.set("Cache-Control", "private, max-age=3600").json({ success: true, message: "OK", data: mastersResponse() }),
+
+    funds: handle((req) => explore.list(req.query)),
+    fundCategories: handle((req) => explore.categories(req.query)),
+    fundCollections: handle((req) => explore.collections(req.query)),
+    fundCompare: handle((req) => explore.compare(req.query)),
+    fundDetail: handle((req) => explore.detail(req.params.code)),
+    watchlist: handle((req) => watchlist.list(uid(req))),
+    watchlistAdd: handle((req) => watchlist.add(uid(req), req.body), { status: 201, message: "Saved to watchlist" }),
+    watchlistRemove: handle((req) => watchlist.remove(uid(req), req.params.code), { message: "Removed from watchlist" }),
+    activity: handle((req) => activity.timeline(uid(req), req.query)),
+    statementTransactions: handleStatement((req) => statements.transactions(uid(req), req.query), "transactions"),
+    statementGains: handleStatement((req) => statements.gains(uid(req), req.query), "realised-gains"),
+    statementHoldings: handleStatement(async (req) => {
+      const { holdings, totals } = await portfolio.summary(uid(req));
+      return { columns: HOLDING_COLUMNS, rows: holdings, totals, note: "Values use the latest stored NAV. Not tax advice." };
+    }, "holdings"),
+    toolSip: handle((req) => tools.sip(req.query)),
+    toolLumpsum: handle((req) => tools.lumpsum(req.query)),
+    toolGoal: handle((req) => tools.goal(req.query)),
+    schemeNav: handle((req) => nav.history(req.params.code, req.query)),
+    portfolio: handle((req) => portfolio.summary(uid(req))),
+    portfolioHistory: handle((req) => portfolio.history(uid(req), req.query)),
     releasePayment: handle((req) => payments.release(id(req), req.body), { message: "Payment released" }),
 
     createMandate: handleCreate((req, key) => mandates.create(uid(req), key, req.body)),

@@ -77,6 +77,7 @@ function createOrderService({ repo, nse, vault, config, mandates, schemes }) {
     return submit(userId, key, { kind: "PURCHASE", ...input },
       async () => {
         await schemes.assertAllowed(input.scheme_code, "purchase");
+        await schemes.assertPurchaseRules(input.scheme_code, input.amount, buySellType === "ADDITIONAL");
         if (buySellType === "ADDITIONAL" && dematMode(investor) === "P" && !input.folio_no) {
           throw badRequest("folio_no is required for an additional purchase", { field: "folio_no" });
         }
@@ -103,6 +104,7 @@ function createOrderService({ repo, nse, vault, config, mandates, schemes }) {
       async () => {
         exactlyOneQuantity(input);
         await schemes.assertAllowed(input.scheme_code, "redemption");
+        await schemes.assertRedemptionRules(input.scheme_code, input);
         if (mode === "P" && !input.folio_no) throw badRequest("folio_no is required to redeem", { field: "folio_no" });
         if (mode !== "P" && !input.bank_id) throw badRequest("bank_id is required to redeem demat units", { field: "bank_id" });
         if (input.bank_id) bank = await access.ownedBank(repo, vault, userId, input.bank_id);
@@ -221,10 +223,14 @@ function createOrderService({ repo, nse, vault, config, mandates, schemes }) {
       .find((item) => String(item.orderno) === allotId);
     if (!row) return;
     const number = (value) => (String(value ?? "").trim() !== "" && Number.isFinite(Number(value)) ? String(value).trim() : null);
+    // NSE gives the folio only once units are allotted (a first purchase has none until then).
+    // Selling, switching and topping up all need it, and holdings are grouped by it.
+    const folio = String(row.foliono ?? row.folio_no ?? "").trim().slice(0, 20);
     await repo.update("orders", { id: order.id }, {
       allotted_nav: number(row.allottednav),
       allotted_units: number(row.allottedqty),
       allotted_amount: number(row.allotmentamt ?? row.allottedamt),
+      ...(folio && !order.folio_no ? { folio_no: folio } : {}),
     });
     if (order.order_type === "PURCHASE" && Number(row.allottedqty) > 0) await markPaid(order);
   }
