@@ -54,7 +54,7 @@ Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (loca
 | Consent, paperless single holder | `POST /onboarding/consent` `{consent: true}` | **Only if `MF_ELOG_ENABLED=true`.** Otherwise the journey shows the step as `INCLUDED` and this call answers `409 CONSENT_ON_NSE_PAGE`: the investor consents on NSE's authorisation page (next row). Server records IP and time when enabled |
 | Consent, paper or joint | `POST /onboarding/aof` `{file_extension, file_data}` | Base64, up to 5 MB |
 | Authorisation | `POST /links` `{target: "ACCOUNT"}` | Open `first_holder_link`; add `resend: true` to resend by email/SMS |
-| Activation | `POST /onboarding/refresh` | Until `status` is `ACTIVE`; `nse.remediation` says what is missing |
+| Activation | `POST /onboarding/refresh` | Until `status` is `ACTIVE`. **NSE decides:** the account is `ACTIVE` only when NSE's Client Detail report says `ucc_status = Active`. Until then `nse.remediation` (also `account.status_remark`) repeats NSE's own words for what is missing, for example `KYC Check is pending` or `FATCA Upload is pending`, and `nse.documents` shows what NSE holds (FATCA, FATCA image, AOF, consent). The journey's last step, `ACTIVATION`, is `IN_PROGRESS` while NSE finishes its checks |
 
 Minimal UCC body for a single resident individual with a physical (non-demat) account. Code values come from NSE's code masters.
 
@@ -80,6 +80,17 @@ Joint, minor and demat accounts need extra fields; the 400 response names each m
 FATCA body: `place_of_birth, country_of_birth, address_type, tax_res1, tpin1, id1_type, source_of_wealth, income_slab, pep_flag, occupation_code, occupation_type`.
 
 Banks and documents: `GET|POST /banks`, `DELETE /banks/:id`, `POST /banks/:id/cancelled-cheque`, `POST /banks/:id/consent`, `POST /onboarding/poa`.
+
+#### Non-individual accounts (companies, trusts, HUF and similar)
+
+These need two extra documents and a due-diligence review by NSE. Most of it is done by your operations team in **NSE Member Desk**, not by the investor in the app. Steps, as NSE gave them:
+
+1. **Register the client** (Master → Client Registration, or the API with that entity's tax status).
+2. **AOF (account opening form):** Utilities → AOF Download → enter the client code or name → download the form. Have it filled and signed, then upload the image: Utilities → upload AOF. API equivalent: `POST /onboarding/aof` (`{file_extension, file_data}`).
+3. **FATCA for the entity:** Utilities → FATCA pre-printed download. Then on the main Member Desk screen open Forms → FATCA Registration and enter it. Have the printed form signed and upload its image: Utilities → upload FATCA image. API equivalent for the image: `POST /onboarding/fatca-image` (the file is always filed under the account's own PAN; individuals are refused). The entity FATCA record itself (`FATCA_COMMON`) is **not** built in the API; use Forms → FATCA Registration.
+4. **Wait for NSE's due diligence.** Check the client with `POST /onboarding/refresh` (it reads NSE's Client Detail report). When `ucc_status` becomes `Active` the client can transact within about 5 minutes. While it is not, `nse.remediation` and `nse.documents` (`aof`, `fatca_image`) show what NSE still lacks.
+
+What is **not** ready for companies in the app: the account form still assumes an individual (gender is required, nominee and KYC fields are individual-oriented), and NSE's code for company tax status is not confirmed (get it with the dropdown extraction under Setup). Run company onboarding from Member Desk until that is done.
 
 **Code lists for the form:** `GET /masters` returns each field's options with `verified` and `complete` flags (see `v1/masters.js`). NSE's own list of codes is a separate workbook that is not in the API spec, so only codes confirmed on UAT carry a label, and `ready_for_launch` stays `false` until NSE's masters are added. **Do not release the account form until it is `true`.**
 
@@ -295,6 +306,7 @@ Change a path with `NSE_PATH_OVERRIDES` (keys are in `v1/nse/endpoints.js`).
 - [ ] **SWP amount key.** Sent as `installmenamount`, as in NSE's samples; the spec table says `installment_amount`.
 - [ ] **Step-up key.** Sent as `step_up_amount`, as in the spec table; the collection has `step_up_amout`.
 - [ ] **Scheme master headers.** The spec does not list them. Confirm the sync reads them and fills `purchase_allowed` and `redemption_allowed` (`COLUMNS` in `v1/services/schemeService.js`).
-- [ ] **Status words and report fields:** activation. On UAT the `CLIENT_AUTHORIZATION` report shows `auth_status SUCCESS` and a bank status that stayed `PENDING` while NSE answered "Client status is inactive"; the word for a verified bank is not yet known. Also mandate `APPROVED`, modification success and failure, XSIP report registration number.
+- [x] **Activation:** confirmed live: the Client Detail report (`CLIENT_DETAIL_REPORT`) returns `ucc_status` (`Inactive`) and `ucc_remediation` (`KYC Check is pending`). It took a day to return data for a client registered the previous day, and its `auth_status` filter takes `PENDING, SUCCESS, REVIEW` and `date_type` takes `AUTH_SENT_DATE, AUTH_DONE_DATE, MODIFIED_DATE`. The `Active` word itself has not been seen yet (no UAT client is active).
+- [ ] **Other status words and report fields:** (the activation word is covered above) On UAT the `CLIENT_AUTHORIZATION` report shows `auth_status SUCCESS` and a bank status that stayed `PENDING` while NSE answered "Client status is inactive"; the word for a verified bank is not yet known. Also mandate `APPROVED`, modification success and failure, XSIP report registration number.
 - [ ] **Code masters:** tax status, occupation, state, nominee relationship (the spec's size limit and sample disagree), FATCA codes.
 - [ ] Run one full journey: register, activate, buy, pay by each enabled mode, allot, mandate, XSIP, cancel, redeem.

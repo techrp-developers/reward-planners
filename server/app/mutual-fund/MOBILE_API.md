@@ -28,6 +28,7 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 | `steps[].state` | Show |
 |---|---|
 | `INCLUDED` | nothing to do on its own: CONSENT happens during authorisation, and FATCA is not needed for a demat account. Do not show it as a separate step |
+| `IN_PROGRESS` | the investor has done everything; NSE is checking (the ACTIVATION step). Show the account's `status_remark` as the reason, for example "KYC Check is pending", and a Refresh button |
 | `DONE` | tick |
 | `PENDING` | the current step: take the user there |
 | `LOCKED` | greyed, an earlier step is first |
@@ -48,7 +49,8 @@ If `ready_to_invest` is `true`, go straight to the home tabs. Otherwise open the
    - If `CONSENT.action` is `POST /onboarding/consent`: send `{ "consent": true }` after the user ticks the consent box. The server records IP and time.
    - Then `POST /links` `{ "target": "ACCOUNT" }` returns a link to NSE's authorisation page. **Open it in an in-app browser or webview.** The user ticks "I Agree" and enters an OTP. Offer "Resend link" with `resend: true`.
    - When the user returns to the app call `POST /onboarding/refresh`. It reads NSE's own record and also picks up FATCA or consent finished on NSE's page.
-5. **Waiting for activation.** `refresh` returns `status` (`REGISTERED` or `ACTIVE`) and `nse.remediation`. Poll on app resume or with a "Check status" button, not in a tight loop. Show `status_remark` if present.
+5. **Waiting for activation (the ACTIVATION step).** NSE runs its own checks, and for companies a due-diligence review (done by your operations team in Member Desk; see the README). The app only waits: call refresh, and show `account.status_remark` / `nse.remediation` (NSE's own words, such as "KYC Check is pending") so the user knows why. Once NSE reports the account active it can invest within a few minutes.
+   `refresh` returns `status` (`REGISTERED` or `ACTIVE`) and `nse.remediation`. Poll on app resume or with a "Check status" button, not in a tight loop. Show `status_remark` if present.
 
 ## 3. Explore tab
 

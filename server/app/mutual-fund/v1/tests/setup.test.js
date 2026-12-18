@@ -229,3 +229,37 @@ test("a FATCA image is only for non-individual accounts, and it is always filed 
     assert.equal((await call("POST", "/onboarding/fatca-image", { user: 3, body: file })).status, 409, "no registration yet");
   });
 });
+
+test("once everything is done on our side the journey says it is waiting for NSE, and why", async () => {
+  await withApp(consentOnNsePage, async ({ call, nse }) => {
+    await call("POST", "/onboarding/ucc", { body: uccInput() });
+    await call("POST", "/onboarding/fatca", { body: {
+      place_of_birth: "PUNE", country_of_birth: "IN", address_type: "1", tax_res1: "IN", tpin1: "ABCPS1234K", id1_type: "C",
+      source_of_wealth: "01", income_slab: "32", pep_flag: "N", occupation_code: "01", occupation_type: "S",
+    } });
+    const waitingOnInvestor = (await call("GET", "/journey")).body.data;
+    assert.equal(step(waitingOnInvestor, "AUTHORIZATION").state, "PENDING");
+    assert.equal(step(waitingOnInvestor, "ACTIVATION").state, "LOCKED");
+
+    // The investor authorised on NSE's page (consent on file), but NSE's own KYC check is not done.
+    nse.on("clientDetail", (body) => nse.report([{
+      client_code: body.client_code, ucc_status: "Inactive", ucc_remediation: "KYC Check is pending", auth_status: "SUCCESS",
+      first_holder_fatca_exists: "Y", first_holder_eLog_exists: "Y",
+    }]));
+    await call("POST", "/onboarding/refresh");
+    const waiting = (await call("GET", "/journey")).body.data;
+    assert.deepEqual(waiting.steps.map((item) => [item.key, item.state]), [
+      ["UCC_REGISTRATION", "DONE"], ["FATCA", "DONE"], ["CONSENT", "DONE"], ["AUTHORIZATION", "DONE"], ["ACTIVATION", "IN_PROGRESS"],
+    ]);
+    assert.deepEqual(waiting.next_step, { key: "ACTIVATION", action: "POST /onboarding/refresh" });
+    assert.equal(waiting.account.status_remark, "KYC Check is pending", "the reason NSE gives is shown to the user");
+    assert.equal(waiting.ready_to_invest, false);
+
+    nse.on("clientDetail", (body) => nse.report([{ client_code: body.client_code, ucc_status: "Active", ucc_remediation: " ", auth_status: "SUCCESS", first_holder_fatca_exists: "Y", first_holder_eLog_exists: "Y" }]));
+    await call("POST", "/onboarding/refresh");
+    const done = (await call("GET", "/journey")).body.data;
+    assert.ok(done.steps.every((item) => item.state === "DONE"));
+    assert.equal(done.next_step, null);
+    assert.equal(done.ready_to_invest, true);
+  });
+});
