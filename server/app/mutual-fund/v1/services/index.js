@@ -11,10 +11,17 @@ const { createLinkService } = require("./linkService");
 const { createSettleService } = require("./settleService");
 const { createNavService } = require("./navService");
 const { createPortfolioService } = require("./portfolioService");
+const { createFundDataService } = require("./fundDataService");
+const { createExploreService } = require("./exploreService");
+const { createWatchlistService } = require("./watchlistService");
+const { createActivityService } = require("./activityService");
+const { createToolsService } = require("./toolsService");
+const { createPublicHttp } = require("../utils/publicHttp");
 
-function createServices({ repo, nse, config }) {
+function createServices({ repo, nse, config, publicHttp = createPublicHttp() }) {
   const vault = createVault(config.dataKey);
   const base = { repo, nse, vault, config };
+  const fundData = createFundDataService({ repo, http: publicHttp, log: (line) => console.error(line) });
 
   const schemes = createSchemeService(base);
   const mandates = createMandateService(base);
@@ -29,8 +36,13 @@ function createServices({ repo, nse, config }) {
     plans: createPlanService({ ...base, mandates, schemes }),
     reports: createReportService(base),
     links: createLinkService(base),
-    nav: createNavService({ ...base, schemes }),
+    nav: createNavService({ ...base, schemes, fundData }),
     portfolio: createPortfolioService(base),
+    fundData,
+    explore: createExploreService({ repo, fundData }),
+    watchlist: createWatchlistService({ repo }),
+    activity: createActivityService({ repo }),
+    tools: createToolsService(),
   };
   services.settle = createSettleService({ repo, ...services });
   return services;

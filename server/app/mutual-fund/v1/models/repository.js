@@ -14,7 +14,43 @@ const TABLES = Object.freeze({
   payments: "mf_payments",
   schemes: "mf_schemes",
   nav: "mf_nav",
+  fundMeta: "mf_fund_meta",
+  fundNav: "mf_fund_nav",
+  fundReturns: "mf_fund_returns",
+  watchlist: "mf_watchlist",
 });
+
+// Columns a fund list may be sorted by. Request input only ever picks a key here.
+const FUND_SORTS = Object.freeze({
+  name: "m.base_name",
+  return_1m: "r.return_1m", return_3m: "r.return_3m", return_6m: "r.return_6m",
+  return_1y: "r.return_1y", return_3y: "r.return_3y", return_5y: "r.return_5y",
+});
+// NSE's "-L1" style codes are higher-ticket duplicates of the same fund.
+const ONE_CODE_PER_FUND = `m.id IN (SELECT MIN(id) FROM mf_fund_meta WHERE scheme_code NOT REGEXP '-L[0-9]+$' GROUP BY amfi_code)`;
+const FUND_COLUMNS = `m.scheme_code, m.amfi_code, m.base_name, m.fund_house, m.category, m.scheme_class, m.plan, m.option_type,
+  s.scheme_name, s.min_purchase_amount, s.purchase_allowed, s.redemption_allowed,
+  r.latest_nav, r.latest_nav_date, r.history_start, r.return_1m, r.return_3m, r.return_6m, r.return_1y, r.return_3y, r.return_5y`;
+const FUND_FROM = `FROM mf_fund_meta m JOIN mf_schemes s ON s.scheme_code = m.scheme_code
+  LEFT JOIN mf_fund_returns r ON r.amfi_code = m.amfi_code`;
+
+function fundWhere(filters) {
+  const conditions = [ONE_CODE_PER_FUND];
+  const params = [];
+  const same = (column, value) => { if (value) { conditions.push(`${column} = ?`); params.push(value); } };
+  same("m.plan", filters.plan);
+  same("m.option_type", filters.option);
+  same("m.scheme_class", filters.schemeClass);
+  same("m.category", filters.category);
+  same("m.fund_house", filters.fundHouse);
+  if (filters.purchasable) conditions.push("s.purchase_allowed = 'Y'");
+  if (filters.search) {
+    const like = `%${filters.search.replace(/[\\%_]/g, "\\$&")}%`;
+    conditions.push("(m.base_name LIKE ? OR m.fund_house LIKE ? OR s.scheme_name LIKE ?)");
+    params.push(like, like, like);
+  }
+  return { sql: conditions.join(" AND "), params };
+}
 
 function identifier(name) {
   if (!/^[a-z][a-z0-9_]*$/.test(name)) throw new Error(`Unsafe SQL identifier: ${name}`);
@@ -89,6 +125,109 @@ function createRepository(db) {
          ON DUPLICATE KEY UPDATE ${columns.map((c) => `${identifier(c)} = VALUES(${identifier(c)})`).join(", ")}`,
         rows.flatMap((row) => columns.map((column) => row[column] ?? null)),
       );
+    },
+
+    /** Returns the number of rows removed. A WHERE condition is always required. */
+    async remove(table, where) {
+      const { sql, params } = whereClause(where);
+      const [result] = await db.execute(`DELETE FROM ${tableName(table)} WHERE ${sql}`, params);
+      return result.affectedRows;
+    },
+
+    /* ---------------- Fund discovery ---------------- */
+
+    async schemesForMapping() {
+      const [rows] = await db.query(`SELECT scheme_code, isin FROM ${TABLES.schemes} WHERE isin IS NOT NULL`);
+      return rows;
+    },
+
+    async upsertFundMeta(rows) {
+      if (!rows.length) return;
+      const columns = Object.keys(rows[0]);
+      const placeholders = `(${columns.map(() => "?").join(", ")})`;
+      await db.query(
+        `INSERT INTO ${TABLES.fundMeta} (${columns.map(identifier).join(", ")}) VALUES ${rows.map(() => placeholders).join(", ")}
+         ON DUPLICATE KEY UPDATE ${columns.map((c) => `${identifier(c)} = VALUES(${identifier(c)})`).join(", ")}`,
+        rows.flatMap((row) => columns.map((column) => row[column] ?? null)),
+      );
+    },
+
+    async upsertFundNavs(rows) {
+      if (!rows.length) return;
+      await db.query(
+        `INSERT INTO ${TABLES.fundNav} (amfi_code, nav_date, nav) VALUES ${rows.map(() => "(?, ?, ?)").join(", ")}
+         ON DUPLICATE KEY UPDATE nav = VALUES(nav)`,
+        rows.flatMap((row) => [row.amfi_code, row.nav_date, row.nav]),
+      );
+    },
+
+    async fundNavSeries(amfiCode, fromDate = "1900-01-01") {
+      const [rows] = await db.query(
+        `SELECT nav_date, nav FROM ${TABLES.fundNav} WHERE amfi_code = ? AND nav_date >= ? ORDER BY nav_date ASC`,
+        [amfiCode, fromDate],
+      );
+      return rows;
+    },
+
+    async upsertFundReturns(row) {
+      const columns = Object.keys(row);
+      await db.query(
+        `INSERT INTO ${TABLES.fundReturns} (${columns.map(identifier).join(", ")}) VALUES (${columns.map(() => "?").join(", ")})
+         ON DUPLICATE KEY UPDATE ${columns.map((c) => `${identifier(c)} = VALUES(${identifier(c)})`).join(", ")}`,
+        columns.map((column) => row[column] ?? null),
+      );
+    },
+
+    /** AMFI codes whose full history is stored, so they are kept current every day. */
+    async amfiCodesWithHistory() {
+      const [rows] = await db.query(`SELECT DISTINCT amfi_code FROM ${TABLES.fundMeta} WHERE history_synced_at IS NOT NULL`);
+      return rows.map((row) => row.amfi_code);
+    },
+
+    async listFunds(filters, { sort = "name", order = "asc", limit = 20, offset = 0 } = {}) {
+      const { sql, params } = fundWhere(filters);
+      const column = FUND_SORTS[sort] || FUND_SORTS.name;
+      const direction = String(order).toLowerCase() === "desc" ? "DESC" : "ASC";
+      const [rows] = await db.query(
+        `SELECT ${FUND_COLUMNS} ${FUND_FROM} WHERE ${sql}
+          ORDER BY ${column.startsWith("r.") ? `${column} IS NULL, ` : ""}${column} ${direction}, m.base_name ASC LIMIT ? OFFSET ?`,
+        [...params, Number(limit) | 0, Number(offset) | 0],
+      );
+      const [[count]] = await db.query(`SELECT COUNT(*) AS total ${FUND_FROM} WHERE ${sql}`, params);
+      return { total: Number(count.total), rows };
+    },
+
+    async fundCategories(filters) {
+      const { sql, params } = fundWhere(filters);
+      const [rows] = await db.query(
+        `SELECT m.scheme_class, m.category, COUNT(*) AS funds ${FUND_FROM} WHERE ${sql}
+          GROUP BY m.scheme_class, m.category ORDER BY m.scheme_class, m.category`,
+        params,
+      );
+      return rows.map((row) => ({ ...row, funds: Number(row.funds) }));
+    },
+
+    /** One fund by NSE scheme code, with its scheme-master fields and cached returns. */
+    async fundByCode(schemeCode) {
+      const [rows] = await db.query(`SELECT ${FUND_COLUMNS} ${FUND_FROM} WHERE m.scheme_code = ? LIMIT 1`, [schemeCode]);
+      return rows[0] || null;
+    },
+
+    /** Other plans/options of the same fund (Direct vs Regular, Growth vs IDCW). */
+    async fundVariants(baseName, fundHouse) {
+      const [rows] = await db.query(
+        `SELECT m.scheme_code, m.plan, m.option_type, s.min_purchase_amount, s.purchase_allowed
+           ${FUND_FROM.split("LEFT JOIN")[0]}
+          WHERE m.base_name = ? AND m.fund_house <=> ? AND ${ONE_CODE_PER_FUND}`,
+        [baseName, fundHouse],
+      );
+      return rows;
+    },
+
+    async fundsByCodes(codes) {
+      if (!codes.length) return [];
+      const [rows] = await db.query(`SELECT ${FUND_COLUMNS} ${FUND_FROM} WHERE m.scheme_code IN (?)`, [codes]);
+      return rows;
     },
 
     /** One NAV per scheme per date; re-running a day's sync just rewrites that day. */

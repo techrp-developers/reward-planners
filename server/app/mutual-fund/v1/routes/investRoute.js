@@ -44,6 +44,7 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   // Dashboard maintenance.
   router.post("/admin/schemes/sync", ...adminAuth, mf.syncSchemes);
   router.post("/admin/nav/sync", ...adminAuth, mf.syncNav);
+  router.post("/admin/funds/sync", ...adminAuth, mf.syncFunds);
   router.post("/admin/payments/:id/release", ...adminAuth, mf.releasePayment);
 
   // Everything below needs a signed-in app user.
@@ -70,6 +71,22 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   router.delete("/banks/:id", mf.removeBank);
   router.post("/banks/:id/cancelled-cheque", mf.uploadCheque);
   router.post("/banks/:id/consent", mf.bankElog);
+
+  // Explore funds (fixed paths first so "compare" is never read as a scheme code)
+  router.get("/funds", mf.funds);
+  router.get("/funds/categories", mf.fundCategories);
+  router.get("/funds/collections", mf.fundCollections);
+  router.get("/funds/compare", mf.fundCompare);
+  router.get("/funds/:code", mf.fundDetail);
+
+  // Watchlist, activity and calculators
+  router.get("/watchlist", mf.watchlist);
+  router.post("/watchlist", mf.watchlistAdd);
+  router.delete("/watchlist/:code", mf.watchlistRemove);
+  router.get("/activity", mf.activity);
+  router.get("/tools/sip", mf.toolSip);
+  router.get("/tools/lumpsum", mf.toolLumpsum);
+  router.get("/tools/goal", mf.toolGoal);
 
   // Schemes
   router.get("/schemes", mf.searchSchemes);

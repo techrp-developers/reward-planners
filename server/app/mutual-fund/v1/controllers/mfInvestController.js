@@ -52,7 +52,7 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
@@ -80,6 +80,20 @@ function createController(services) {
     searchSchemes: handle((req) => schemes.search(req.query)),
     syncSchemes: handle(() => schemes.sync(), { message: "Scheme master synced" }),
     syncNav: handle(() => nav.sync(), { message: "NAV synced" }),
+    syncFunds: handle(() => fundData.syncFunds(), { message: "Fund data synced" }),
+
+    funds: handle((req) => explore.list(req.query)),
+    fundCategories: handle((req) => explore.categories(req.query)),
+    fundCollections: handle((req) => explore.collections(req.query)),
+    fundCompare: handle((req) => explore.compare(req.query)),
+    fundDetail: handle((req) => explore.detail(req.params.code)),
+    watchlist: handle((req) => watchlist.list(uid(req))),
+    watchlistAdd: handle((req) => watchlist.add(uid(req), req.body), { status: 201, message: "Saved to watchlist" }),
+    watchlistRemove: handle((req) => watchlist.remove(uid(req), req.params.code), { message: "Removed from watchlist" }),
+    activity: handle((req) => activity.timeline(uid(req), req.query)),
+    toolSip: handle((req) => tools.sip(req.query)),
+    toolLumpsum: handle((req) => tools.lumpsum(req.query)),
+    toolGoal: handle((req) => tools.goal(req.query)),
     schemeNav: handle((req) => nav.history(req.params.code, req.query)),
     portfolio: handle((req) => portfolio.summary(uid(req))),
     portfolioHistory: handle((req) => portfolio.history(uid(req), req.query)),

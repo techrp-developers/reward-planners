@@ -2,7 +2,7 @@
 
 Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article and education CMS is separate and stays at `/v1/mutual-fund`.
 
-> **Not yet verified against NSE.** All testing uses a fake NSE built from the spec's samples. Complete the [UAT checklist](#uat-checklist) before releasing.
+> **Partly verified against NSE UAT (December 2026).** Confirmed live: API login, scheme master and NAV downloads, KYC status, UCC registration and modification, FATCA, client authorisation and the authorisation report. **Not yet run live:** orders, payments, mandates, SIP/XSIP/STP/SWP and redemptions, because the UAT test client stayed "inactive" (bank status `PENDING`). Complete the [UAT checklist](#uat-checklist) before releasing. For a screen-by-screen guide for app developers see [MOBILE_API.md](MOBILE_API.md).
 
 ## Setup
 
@@ -12,6 +12,9 @@ Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article
 4. Ask NSE to whitelist the server's outbound IP and enable the APIs for your API user.
 5. Run `npm run mf:sync-schemes`, then schedule it daily. It is not scheduled automatically.
 6. Schedule `npm run mf:settle` every 10-15 minutes. It asks NSE about every pending account, order, mandate, plan and UPI payment, so statuses move without the app calling `refresh`.
+7. Schedule these daily, in the evening and in this order (all are safe to re-run):
+   `npm run mf:sync-schemes` (what NSE lets you sell) → `npm run mf:sync-funds` (AMFI categories, plans and the day's NAV) → `npm run mf:sync-nav` (NSE's own NAV, used to value holdings).
+8. Once, after the first `mf:sync-funds`: `npm run mf:sync-funds -- --backfill 300` loads full price history and returns for the 300 most likely funds (resumable; run it again with a bigger number for more). Without it a fund's history loads the first time someone opens it.
 
 Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (local MySQL only; uses a temporary database and drops it).
 
@@ -63,9 +66,11 @@ Minimal UCC body for a single resident individual with a physical (non-demat) ac
   "mobile_declaration_flag": "SE", "email_declaration_flag": "SE",
   "nomination_opt": "Y", "nomination_authentication": "O",
   "banks": [{ "account_type": "SB", "account_no": "123456789012", "ifsc": "SBIN0000018" }],
-  "nominees": [{ "name": "SUNITA SHARMA", "relationship": "MOTHER", "applicable": "100", "minor_flag": "N" }]
+  "nominees": [{ "name": "SUNITA SHARMA", "relationship": "02", "applicable": "100", "minor_flag": "N" }]
 }
 ```
+
+NSE UAT rejects a nominee relationship written as a word and accepts only the codes `01` to `23`. Which code means which relationship still has to come from NSE's code master. Setting `nomination_opt` to `N` still needs a `nomination_authentication` (`O` is fine). Fix a registration that is not active yet (for example a wrong bank account) with `POST /onboarding/ucc/modify`, which takes the same body.
 
 Joint, minor and demat accounts need extra fields; the 400 response names each missing one. The full list is in `v1/payloads/ucc.js`.
 
@@ -137,6 +142,26 @@ A cancellation shows `CANCEL_REQUESTED` until `refresh` finds it in NSE's cancel
 - **Where the numbers come from:** holdings are computed from the user's own orders that have allotted units, with the average-cost method, and priced with the newest stored NAV. `nav_source: "ORDER"` means no stored NAV exists yet, so the last allotment NAV is used.
 - **Price history is built by us.** NSE's NAV file holds only the latest NAV per scheme, so run `npm run mf:sync-nav` **once a day, in the evening** (schedule it like `mf:sync-schemes`). History starts on the first run; the chart's `coverage.note` says so when there are fewer than two points. About 31,000 rows are stored per day (roughly 11 million a year), so plan to prune very old rows or restrict to held schemes if storage matters. Apply the table with `npm run migrate:mf`.
 - **Limits:** a switch placed by amount cannot tell how many units left the source scheme, so that holding is flagged `needs_review`. SIP/XSIP instalments show only once they exist as orders. The value chart dates each order by the day it was placed, so it is approximate around allotment days. Verified live: the NAV file download and parsing, and every SQL query. The holdings figures have been tested only with orders created by the tests, because no real order has been allotted on UAT yet.
+
+### 7. Explore funds, watchlist, calculators, activity
+
+| Endpoint | Returns |
+|---|---|
+| `GET /funds?search=&class=&category=&amc=&plan=&option=&sort=&order=&limit=&offset=` | Paged fund list with NAV and returns. `class` is `EQUITY, DEBT, HYBRID, SOLUTION, OTHER`. `sort` is `name` or `return_1m/3m/6m/1y/3y/5y` (funds with no history sort last) |
+| `GET /funds/categories` | Classes and categories with fund counts, for filter chips |
+| `GET /funds/collections` | Shelves such as "Top equity funds, 1 year", from funds that have returns |
+| `GET /funds/:code` | Fund page: details, returns, other plans of the same fund (`variants`), `has_history`, and `unavailable` (what is not published) |
+| `GET /funds/compare?codes=A,B,C` | 2 to 4 funds side by side |
+| `GET /watchlist`, `POST /watchlist` `{scheme_code}`, `DELETE /watchlist/:code` | The user's saved funds (adding twice is harmless, max 100) |
+| `GET /activity?limit=&before=` | One newest-first timeline of orders, payments, plans and mandates, each with `status_group` `DONE / IN_PROGRESS / FAILED`. Pass `next_before` as `before` for the next page |
+| `GET /tools/sip`, `/tools/lumpsum`, `/tools/goal` | Calculators (see MOBILE_API.md for parameters). Illustrations at an assumed rate, not forecasts |
+
+- **Regular plans by default.** This app is a distributor (NSE member type MFD), and NSE's master holds about 13,000 purchasable Regular plans but only 21 Direct Growth ones. Lists, categories and shelves default to `plan=REGULAR&option=GROWTH` and only purchasable funds; use `plan=DIRECT` or `plan=ALL` to widen. Funds hidden by default: the `-L1` style duplicate codes (higher-ticket copies of the same fund).
+- **Where the data comes from.** NSE says what can be bought and the minimum amounts. AMFI's public NAV file adds the fund house, category, plan and option, matched to NSE by ISIN (14,320 of 15,642 UAT schemes matched). Price history comes from mfapi.in, one fund at a time. Only AMFI scheme codes are sent to these hosts, never investor data, and the client refuses any other host (see `v1/utils/publicHttp.js`).
+- **What is not available:** expense ratio, AUM, risk level, fund manager and portfolio holdings are not in NSE's data or the free public files, so the fund page lists them under `unavailable` instead of inventing them. Adding them needs another data source or a paid provider.
+- **If the public sources are down** funds still list and can still be bought; fund pages simply show no history until the source is back (a failed download is not retried for an hour).
+- **Rankings only cover funds whose history is loaded.** Run the backfill (Setup step 8) so shelves and sorting are meaningful.
+- Returns up to 1 year are the plain change; longer periods are annualised (CAGR). A period is `null` when the history does not reach back that far.
 
 ## Statuses
 

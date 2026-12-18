@@ -15,6 +15,10 @@ const UNIQUE = {
   payments: [["user_id", "idempotency_key"], ["callback_token"], ["nse_ref_no"]],
   schemes: [["scheme_code"]],
   nav: [["scheme_code", "nav_date"]],
+  fundMeta: [["scheme_code"]],
+  fundNav: [["amfi_code", "nav_date"]],
+  fundReturns: [["amfi_code"]],
+  watchlist: [["user_id", "scheme_code"]],
 };
 
 const matches = (row, where) => Object.entries(where).every(([key, value]) => {
@@ -83,6 +87,106 @@ function memoryRepo() {
       }
       return [...latest.values()].map((row) => ({ ...row }));
     },
+    async remove(table, where) {
+      const before = tables[table].length;
+      tables[table] = tables[table].filter((row) => !matches(row, where));
+      return before - tables[table].length;
+    },
+    async schemesForMapping() { return tables.schemes.filter((row) => row.isin).map((row) => ({ scheme_code: row.scheme_code, isin: row.isin })); },
+    async upsertFundMeta(rows) {
+      for (const row of rows) {
+        if (!(await repo.update("fundMeta", { scheme_code: row.scheme_code }, row))) await repo.insert("fundMeta", row);
+      }
+    },
+    async upsertFundNavs(rows) {
+      for (const row of rows) {
+        const key = { amfi_code: row.amfi_code, nav_date: row.nav_date };
+        if (!(await repo.update("fundNav", key, { nav: row.nav }))) await repo.insert("fundNav", row);
+      }
+    },
+    async fundNavSeries(amfiCode, fromDate = "1900-01-01") {
+      return tables.fundNav
+        .filter((row) => row.amfi_code === amfiCode && String(row.nav_date) >= fromDate)
+        .sort((a, b) => String(a.nav_date).localeCompare(String(b.nav_date)))
+        .map((row) => ({ nav_date: row.nav_date, nav: row.nav }));
+    },
+    async upsertFundReturns(row) {
+      if (!(await repo.update("fundReturns", { amfi_code: row.amfi_code }, row))) await repo.insert("fundReturns", row);
+    },
+    async amfiCodesWithHistory() {
+      return [...new Set(tables.fundMeta.filter((row) => row.history_synced_at).map((row) => row.amfi_code))];
+    },
+    ...(() => {
+      // The same joins and rules as the SQL: one code per fund, "-L1" duplicates hidden.
+      const joined = (meta) => {
+        const scheme = tables.schemes.find((row) => row.scheme_code === meta.scheme_code);
+        if (!scheme) return null;
+        const returns = tables.fundReturns.find((row) => row.amfi_code === meta.amfi_code) || {};
+        return {
+          ...meta, scheme_name: scheme.scheme_name, min_purchase_amount: scheme.min_purchase_amount ?? null,
+          purchase_allowed: scheme.purchase_allowed ?? null, redemption_allowed: scheme.redemption_allowed ?? null,
+          latest_nav: returns.latest_nav ?? null, latest_nav_date: returns.latest_nav_date ?? null, history_start: returns.history_start ?? null,
+          return_1m: returns.return_1m ?? null, return_3m: returns.return_3m ?? null, return_6m: returns.return_6m ?? null,
+          return_1y: returns.return_1y ?? null, return_3y: returns.return_3y ?? null, return_5y: returns.return_5y ?? null,
+        };
+      };
+      const onePerFund = () => {
+        const first = new Map();
+        for (const meta of tables.fundMeta) {
+          if (/-L[0-9]+$/.test(meta.scheme_code)) continue;
+          if (!first.has(meta.amfi_code) || meta.id < first.get(meta.amfi_code).id) first.set(meta.amfi_code, meta);
+        }
+        return [...first.values()];
+      };
+      const filtered = (filters) => onePerFund().map(joined).filter(Boolean).filter((row) => {
+        if (filters.plan && row.plan !== filters.plan) return false;
+        if (filters.option && row.option_type !== filters.option) return false;
+        if (filters.schemeClass && row.scheme_class !== filters.schemeClass) return false;
+        if (filters.category && row.category !== filters.category) return false;
+        if (filters.fundHouse && row.fund_house !== filters.fundHouse) return false;
+        if (filters.purchasable && row.purchase_allowed !== "Y") return false;
+        if (filters.search) {
+          const text = filters.search.toLowerCase();
+          if (![row.base_name, row.fund_house, row.scheme_name].some((value) => String(value || "").toLowerCase().includes(text))) return false;
+        }
+        return true;
+      });
+      return {
+        async listFunds(filters, { sort = "name", order = "asc", limit = 20, offset = 0 } = {}) {
+          const rows = filtered(filters);
+          const key = sort === "name" ? "base_name" : sort;
+          const sign = String(order).toLowerCase() === "desc" ? -1 : 1;
+          rows.sort((a, b) => {
+            if (key !== "base_name") {
+              if (a[key] === null && b[key] !== null) return 1;
+              if (b[key] === null && a[key] !== null) return -1;
+            }
+            const diff = key === "base_name" ? String(a[key]).localeCompare(String(b[key])) : Number(a[key]) - Number(b[key]);
+            return sign * (diff || 0) || String(a.base_name).localeCompare(String(b.base_name));
+          });
+          return { total: rows.length, rows: rows.slice(offset, offset + limit) };
+        },
+        async fundCategories(filters) {
+          const counts = new Map();
+          for (const row of filtered(filters)) {
+            const key = `${row.scheme_class}|${row.category}`;
+            counts.set(key, { scheme_class: row.scheme_class, category: row.category, funds: (counts.get(key)?.funds || 0) + 1 });
+          }
+          return [...counts.values()].sort((a, b) => `${a.scheme_class}${a.category}`.localeCompare(`${b.scheme_class}${b.category}`));
+        },
+        async fundByCode(code) {
+          const meta = tables.fundMeta.find((row) => row.scheme_code === code);
+          return meta ? joined(meta) : null;
+        },
+        async fundVariants(baseName, fundHouse) {
+          return onePerFund().filter((meta) => meta.base_name === baseName && (meta.fund_house ?? null) === (fundHouse ?? null))
+            .map(joined).filter(Boolean);
+        },
+        async fundsByCodes(codes) {
+          return tables.fundMeta.filter((meta) => codes.includes(meta.scheme_code)).map(joined).filter(Boolean);
+        },
+      };
+    })(),
     async findScheme(code) { return tables.schemes.find((row) => row.scheme_code === code) || null; },
     async schemesByCode(codes) { return tables.schemes.filter((row) => codes.includes(row.scheme_code)); },
   };
@@ -141,6 +245,25 @@ function fakeNse() {
   };
 }
 
+/** Stands in for AMFI and mfapi.in. A test registers a reply by URL fragment. */
+function fakePublicHttp() {
+  const replies = [];
+  const calls = [];
+  const find = (url) => {
+    calls.push(url);
+    const hit = replies.find(([fragment]) => url.includes(fragment));
+    if (!hit) throw new Error(`No fake reply for ${url}`);
+    if (hit[1] instanceof Error) throw hit[1];
+    return typeof hit[1] === "function" ? hit[1](url) : hit[1];
+  };
+  return {
+    calls,
+    on(fragment, reply) { replies.unshift([fragment, reply]); },
+    getText: async (url) => find(url),
+    getJson: async (url) => find(url),
+  };
+}
+
 const TEST_ENV = {
   NSE_BASE_URL: "https://nse.test", NSE_MEMBER_CODE: "12345", NSE_LOGIN_USER_ID: "ADMIN",
   NSE_API_SECRET: "secret", NSE_MEMBER_LICENSE_KEY: "license",
@@ -151,8 +274,9 @@ const TEST_ENV = {
 /** The real router over HTTP. The x-user header stands in for the signed-in user. */
 async function startApp(env = TEST_ENV, { repo = memoryRepo() } = {}) {
   const nse = fakeNse();
+  const http = fakePublicHttp();
   const config = loadConfig(env);
-  const services = createServices({ repo, nse, config });
+  const services = createServices({ repo, nse, config, publicHttp: http });
   const auth = (req, res, next) => {
     const userId = Number(req.get("x-user"));
     if (!userId) return res.status(401).json({ success: false });
@@ -180,7 +304,7 @@ async function startApp(env = TEST_ENV, { repo = memoryRepo() } = {}) {
     return { status: response.status, body: await response.json() };
   }
 
-  return { repo, nse, services, config, call, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { repo, nse, http, services, config, call, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 const uccInput = (overrides = {}) => ({

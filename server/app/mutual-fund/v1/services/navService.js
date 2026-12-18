@@ -53,7 +53,7 @@ function thin(points, limit = MAX_POINTS) {
 
 const round = (value, places) => Number(Number(value).toFixed(places));
 
-function createNavService({ repo, schemes, now = () => new Date() }) {
+function createNavService({ repo, schemes, fundData = null, now = () => new Date() }) {
   /** Downloads today's NAV file and stores it. Safe to run more than once a day. */
   async function sync() {
     const text = await schemes.download("NAV");
@@ -75,7 +75,17 @@ function createNavService({ repo, schemes, now = () => new Date() }) {
 
     const scheme = await repo.findScheme(code);
     const from = addDays(todayIso(now()), -RANGES[range]);
-    const series = await repo.navSeries([code], from);
+
+    // A fund matched to AMFI has full history; otherwise only the days our own NSE sync has run.
+    let series = [];
+    let source = "NSE";
+    const meta = await repo.findOne("fundMeta", { scheme_code: code });
+    if (meta) {
+      if (fundData) await fundData.ensureHistory(code);
+      series = await repo.fundNavSeries(meta.amfi_code, from);
+      if (series.length) source = "AMFI";
+    }
+    if (!series.length) series = await repo.navSeries([code], from);
     if (!scheme && !series.length) throw notFound("Scheme");
 
     const points = series.map((row) => ({ date: String(row.nav_date).slice(0, 10), nav: round(row.nav, 4) }));
@@ -91,6 +101,7 @@ function createNavService({ repo, schemes, now = () => new Date() }) {
         : null,
       points: thin(points),
       coverage: {
+        source,
         stored_points: points.length,
         first_date: first?.date || null,
         note: points.length < 2 ? "Price history builds up one day at a time from the first NAV sync." : null,

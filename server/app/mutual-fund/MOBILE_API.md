@@ -1,0 +1,156 @@
+# Mutual funds: screen-by-screen guide for app developers
+
+Everything is under **`/v1/mf`**. This guide says which call each screen makes and what to show. Request fields, the full onboarding body and status tables are in [README.md](README.md). Examples below use real field names; values are illustrative.
+
+## 0. Basics
+
+- **Auth:** `Authorization: Bearer <customer token>` on every call. A missing or expired token is `401`.
+- **Envelope:** `{ "success": true, "message": "OK", "data": ... }`. Failures: `{ "success": false, "code": "...", "message": "...", "details": { "field": "..." } }`. `message` is safe to show to the user.
+- **Formats:** dates `YYYY-MM-DD`. Money and units in requests are strings (`"5000.50"`). Responses use numbers for amounts and returns.
+- **Never send** a client code, ARN, EUIN or NSE order number. Use the `id` values these APIs return.
+- **`Idempotency-Key` header** (8 to 64 characters) is required on creating orders, payments, mandates and plans. Make one key per user tap, and reuse it only when retrying that same tap.
+- **`202` with `pending: true`** means NSE's answer was lost. Show "processing", call that item's `refresh`, and **never** submit again with a new key.
+- **Rate limits:** KYC check 5 a minute; other writes 30 a minute. A `429` shows "please wait a minute".
+- **Until NSE is configured** every call answers `503 MF_NOT_CONFIGURED`. Show a "coming soon" state.
+
+## 1. App launch: which screen?
+
+`GET /journey`
+
+```json
+{ "account": { "client_code": "RP00000054", "status": "REGISTERED", "fatca_status": "SUBMITTED", "consent_status": "SUBMITTED" },
+  "ready_to_invest": false,
+  "next_step": { "key": "AUTHORIZATION", "action": "POST /links then POST /onboarding/refresh" },
+  "steps": [ { "key": "UCC_REGISTRATION", "state": "DONE" }, { "key": "FATCA", "state": "DONE" },
+             { "key": "CONSENT", "state": "DONE" }, { "key": "AUTHORIZATION", "state": "PENDING" } ] }
+```
+
+| `steps[].state` | Show |
+|---|---|
+| `DONE` | tick |
+| `PENDING` | the current step: take the user there |
+| `LOCKED` | greyed, an earlier step is first |
+| `VERIFYING` | "Checking with the exchange…" (call `POST /onboarding/ucc/reconcile`) |
+| `FAILED` | retry button and `account.status_remark` |
+
+If `ready_to_invest` is `true`, go straight to the home tabs. Otherwise open the screen for `next_step.key`.
+
+## 2. Onboarding screens
+
+1. **PAN and KYC** `POST /onboarding/kyc/status` `{pan}` → `kyc_status`, `remark`. If the user has no KYC, `POST /onboarding/kyc/register` returns a `link` to open in a browser.
+2. **Account details form** `POST /onboarding/ucc`. One long form in sections: personal, address, bank, nominee. A `400` names the missing field in `details.field`, so highlight that field. Nominee relationship is a **code `01` to `23`**, so use a dropdown (the code meanings are pending from NSE).
+   - `201` registered. `409 UCC_EXISTS` already registered. `409 PAN_ALREADY_REGISTERED` show "contact support".
+   - **Fix a mistake before activation** with `POST /onboarding/ucc/modify` (same body, PAN cannot change). The user must then authorise again (step 4).
+3. **FATCA declaration** `POST /onboarding/fatca`: place of birth, residency, income range, source of wealth, PEP. Show it as a short declaration screen.
+4. **Consent and authorisation.**
+   - Paperless single holder: `POST /onboarding/consent` `{ "consent": true }` after the user ticks the consent box. The server records IP and time.
+   - Then `POST /links` `{ "target": "ACCOUNT" }` returns a link to NSE's authorisation page. **Open it in an in-app browser or webview.** The user ticks "I Agree" and enters an OTP. Offer "Resend link" with `resend: true`.
+   - When the user returns to the app call `POST /onboarding/refresh`. It reads NSE's own record and also picks up FATCA or consent finished on NSE's page.
+5. **Waiting for activation.** `refresh` returns `status` (`REGISTERED` or `ACTIVE`) and `nse.remediation`. Poll on app resume or with a "Check status" button, not in a tight loop. Show `status_remark` if present.
+
+## 3. Explore tab
+
+All of these read-only calls work before the user is active. They show **Regular plans by default**, since the app sells through a distributor member. Pass `plan=DIRECT` or `plan=ALL` to widen.
+
+**Home shelves** `GET /funds/collections`
+
+```json
+[ { "key": "equity_1y", "title": "Top equity funds, 1 year", "sort": "return_1y", "funds": [ /* fund cards */ ] } ]
+```
+
+**Filter chips** `GET /funds/categories` → `[{ "scheme_class": "EQUITY", "funds": 567, "categories": [{ "category": "Large Cap Fund", "funds": 34 }] }]`
+
+**Fund list and search** `GET /funds?search=parag&class=EQUITY&category=Large%20Cap%20Fund&sort=return_3y&limit=20&offset=0`
+
+```json
+{ "total": 34, "limit": 20, "offset": 0, "funds": [ {
+  "scheme_code": "IIIFCRG-GR", "name": "360 ONE Flexicap Fund", "fund_house": "360 ONE Mutual Fund",
+  "category": "Flexi Cap Fund", "scheme_class": "EQUITY", "plan": "REGULAR", "option": "GROWTH",
+  "min_purchase_amount": 1000, "purchase_allowed": true,
+  "nav": 16.7567, "nav_date": "2026-12-17",
+  "returns": { "1m": -0.03, "3m": 4.12, "6m": 8.45, "1y": 11.48, "3y": 12.9, "5y": null }, "history_start": "2023-07-06" } ] }
+```
+
+- `returns.*` is **`null` when there is not enough history**. Show "NA" or "-", never `0`. Up to `1y` is a plain change; `3y` and `5y` are per year (CAGR). A just-loaded fund may show `nav: null` until its history loads.
+- Pagination: `limit` up to 50. Sort by `name` or `return_1m/3m/6m/1y/3y/5y`.
+
+**Fund page** `GET /funds/:code`: the card above plus `variants` (other plans/options of the same fund, with their own `scheme_code`), `has_history` and `unavailable`. The **first open of a fund can take around a second** while its history loads, so show a skeleton. Then call `GET /schemes/:code/nav?range=1Y` for the chart.
+
+- **Chart** `GET /schemes/:code/nav?range=1M|3M|6M|1Y|3Y|5Y|ALL` → `{ latest, change: { absolute, percent, from_date }, points: [{ date, nav }], coverage }`. Up to 366 points. If `points.length < 2` show "History is being built".
+- **Not available, do not draw them:** expense ratio, AUM, risk level, fund manager, holdings (see `unavailable`). Leave these rows out until a data source is added.
+
+**Compare** `GET /funds/compare?codes=A,B,C` (2 to 4) → an array of fund cards, in the order requested.
+
+**Watchlist** `GET /watchlist` (fund cards), `POST /watchlist` `{ "scheme_code" }` (heart icon; saving twice is harmless), `DELETE /watchlist/:code`.
+
+**Calculators** (no login state needed; show the `note` text under the result)
+
+| Call | Parameters |
+|---|---|
+| `GET /tools/sip` | `monthly_amount` (100+), `annual_return` (0 to 50), `years` (1 to 50, whole) → `invested, value, gain, yearly[]` |
+| `GET /tools/lumpsum` | `amount` (500+), `annual_return`, `years` |
+| `GET /tools/goal` | `target_amount`, `annual_return`, `years`, optional `current_savings` → `monthly_sip_needed` |
+
+`yearly` is `[{ year, invested, value }]`, ready for a chart. Invalid input is a `400` with the field name.
+
+## 4. Invest
+
+Only when `ready_to_invest` is true. Until then show "Complete your account" on any Invest button.
+
+1. **Lumpsum** `POST /orders/purchase` `{ "scheme_code", "amount" }` (+ `Idempotency-Key`). Check `amount >= min_purchase_amount` in the UI first. `422 NSE_REJECTED` shows NSE's reason (for example "Client status is inactive").
+2. **Pay** `POST /payments` `{ "payment_mode": "UPI", "order_ids": [id], "bank_id", "vpa" }`. `UPI` needs `bank_id, vpa`; `NETBANKING` needs `bank_id`; `MANDATE` needs `mandate_id`. Open `payment_url` if one is returned.
+   - **`INITIATED` does not mean paid.** Show "Waiting for payment confirmation" and poll `GET /payments/:id`.
+   - Never mark an order paid in the UI from a payment-app redirect alone.
+3. **Order status** `POST /orders/:id/refresh` → status, allotted units and NAV. Show "Units allotted" when `allotted_units` is set.
+4. **Autopay (mandate) and SIP:** `POST /mandates` → authorise with `POST /links` `{ target: "MANDATE", id }` → `POST /mandates/:id/refresh` until `APPROVED`. Then `POST /plans/sip` or `/plans/xsip`, authorise with `POST /links` `{ target: "PLAN", id, action: "REGISTER" }`. Manage with `pause`, `topup`, `modify`, `cancel` under `/plans/:id/...`.
+5. **Sell and switch:** `POST /orders/redeem`, `POST /orders/switch` (then authorise with `POST /links` `{ target: "ORDER", id }`).
+
+## 5. Portfolio tab
+
+**Summary** `GET /portfolio`
+
+```json
+{ "totals": { "invested": 1280, "current_value": 1800, "gain": 520, "gain_percent": 40.63, "holdings": 1 },
+  "allocation": [ { "scheme_type": "EQUITY", "value": 1800, "percent": 100 } ],
+  "holdings": [ { "scheme_code": "IIIFCRG-GR", "scheme_name": "...", "folio_no": null, "units": 120, "invested": 1280,
+                  "average_nav": 10.67, "current_nav": 15, "nav_date": "2026-12-17", "nav_source": "NSE_NAV",
+                  "current_value": 1800, "gain": 520, "gain_percent": 40.63, "needs_review": false } ],
+  "notes": [] }
+```
+
+- **Empty state:** `holdings: []` means "You have no investments yet", with an Explore button.
+- `needs_review: true` or a non-empty `notes` list: show a small "check this holding" badge.
+- `nav_source: "ORDER"` means no recent price, so the value uses the last allotment price. Show "Price as of last purchase".
+- Tapping a holding opens that fund's page (`GET /funds/:code`) with Buy more and Sell buttons.
+
+**Value chart** `GET /portfolio/history?range=1Y` → `{ points: [{ date, invested, value }], note }`. Draw two lines (invested and value). It is approximate around allotment days, so show the `note` text in small print. An empty `points` list means no chart yet.
+
+## 6. Activity tab
+
+`GET /activity?limit=30` → `{ "events": [...], "next_before": "2026-12-17 10:00:00" }`
+
+```json
+{ "type": "ORDER", "id": 12, "at": "2026-12-17 10:00:00", "title": "Purchase: 360 ONE Flexicap Fund",
+  "subtitle": null, "amount": 1000, "units": 59.676, "status": "SUBMITTED", "status_group": "DONE", "detail": "Units allotted" }
+```
+
+- `type` is `ORDER`, `PLAN`, `MANDATE` or `PAYMENT`. Colour by **`status_group`**: `DONE` green, `IN_PROGRESS` amber, `FAILED` red. Show `detail` and `subtitle` as the second line.
+- **Infinite scroll:** pass `next_before` back as `before`. When it is `null` there is nothing more.
+- Tapping an item opens the matching detail call: `GET /orders/:id`, `/payments/:id`, `/plans/:id`.
+
+## 7. Profile
+
+- **Bank accounts** `GET /banks` (shows `XXXX1234` only). Add or remove with `POST /banks` and `DELETE /banks/:id` (only for active accounts; before activation use `POST /onboarding/ucc/modify`). The default bank cannot be removed.
+- **Account status** `GET /journey` as in section 1.
+
+## 8. Things the app must not do
+
+- Show a payment or order as successful before the server says so.
+- Retry a `202` or a timed-out order with a new `Idempotency-Key`.
+- Store PAN or bank numbers on the device. Responses only ever return masked values.
+- Draw returns of `null` as 0, or invent figures for the unavailable fields.
+- Present calculator results as promises of return.
+
+## 9. Not built yet (plan screens without these)
+
+Notifications for allotments and SIP dues, tax and capital-gains statements, downloadable account statements, non-individual (company) accounts, nominee and contact changes after registration, and fund risk, expense-ratio and AUM data.
