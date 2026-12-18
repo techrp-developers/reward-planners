@@ -134,6 +134,15 @@ function createRepository(db) {
       return result.affectedRows;
     },
 
+    /** Rows of a table changed since a time (UTC "YYYY-MM-DD HH:MM:SS"), newest first. */
+    async changedSince(table, since, limit = 500) {
+      const [rows] = await db.query(
+        `SELECT * FROM ${tableName(table)} WHERE updated_at >= ? ORDER BY updated_at DESC, id DESC LIMIT ?`,
+        [since, Number(limit) | 0],
+      );
+      return rows;
+    },
+
     /* ---------------- Fund discovery ---------------- */
 
     async schemesForMapping() {

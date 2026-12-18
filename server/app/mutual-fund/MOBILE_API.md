@@ -138,12 +138,49 @@ Only when `ready_to_invest` is true. Until then show "Complete your account" on 
 - **Infinite scroll:** pass `next_before` back as `before`. When it is `null` there is nothing more.
 - Tapping an item opens the matching detail call: `GET /orders/:id`, `/payments/:id`, `/plans/:id`.
 
-## 7. Profile
+## 7. Statements and tax reports
+
+All three work as JSON (to show on screen) or as a file with `&format=csv` (to share or save). Open the file with the system share sheet; the name is fixed and holds no personal detail.
+
+| Screen | Call |
+|---|---|
+| Transaction history | `GET /statements/transactions?from=2026-04-01&to=2026-12-18` → `rows: [{ date, type, scheme_name, units, amount, nav, folio_no, order_id }]`. `type` is `PURCHASE, REDEMPTION, SWITCH_IN, SWITCH_OUT` |
+| Holdings statement | `GET /statements/holdings` |
+| Realised gains (for tax time) | `GET /statements/gains?fy=2026-27` → `summary` per financial year and `rows` per sale (buy date, sell date, cost, proceeds, gain, `holding_days`, `period`) |
+
+- **Show the `note` field on every statement screen** ("Not tax advice. Dates are order dates...").
+- `period` is `SHORT` or `LONG` only for equity funds. For other funds it is `null`: show "depends on the fund type" or leave the column empty. Never colour or total it as a tax figure.
+- If `warnings` is not empty, show "Some sales could not be matched to purchases. Figures may be incomplete."
+- Dates are the day the order was placed, not the allotment date.
+
+## 8. Notifications and deep links
+
+The server sends push notifications and in-app inbox entries through the app's normal notification system. Nothing new to register on the device; the app only has to open the right screen. Each notification carries:
+
+| Field | Example | Use |
+|---|---|---|
+| `module` | `mutual_fund` | group them under Mutual funds in the inbox |
+| `type` | `mf_order_allotted` | icon and wording |
+| `screen` | `MfOrderDetails` | the screen to open |
+| `reference_type`, `reference_id` | `mf_order`, `12` | the item to load (`GET /orders/12`) |
+| `action_url` | `/mutual-funds/orders/12` | web-style fallback link |
+
+| `screen` | Open | Load with |
+|---|---|---|
+| `MfOrderDetails` | order details | `GET /orders/:id` |
+| `MfPaymentDetails` | payment details | `GET /payments/:id` |
+| `MfMandateDetails` | autopay details | `GET /mandates` and pick the id |
+| `MfPlanDetails` | SIP details | `GET /plans/:id` |
+| `MfHome` | the Mutual funds home (also "account ready") | `GET /journey` |
+
+Types: `mf_order_allotted`, `mf_redemption_processed`, `mf_switch_completed`, `mf_order_cancelled`, `mf_payment_success`, `mf_payment_failed`, `mf_mandate_approved`, `mf_mandate_failed`, `mf_plan_registered`, `mf_plan_cancelled`, `mf_plan_paused`, `mf_account_active`, `mf_sip_due` (day before), `mf_mandate_expiring` (15 days before). Always re-read the item from the API when the user taps; never trust the notification text as the current status.
+
+## 9. Profile
 
 - **Bank accounts** `GET /banks` (shows `XXXX1234` only). Add or remove with `POST /banks` and `DELETE /banks/:id` (only for active accounts; before activation use `POST /onboarding/ucc/modify`). The default bank cannot be removed.
 - **Account status** `GET /journey` as in section 1.
 
-## 8. Things the app must not do
+## 10. Things the app must not do
 
 - Show a payment or order as successful before the server says so.
 - Retry a `202` or a timed-out order with a new `Idempotency-Key`.
@@ -151,6 +188,6 @@ Only when `ready_to_invest` is true. Until then show "Complete your account" on 
 - Draw returns of `null` as 0, or invent figures for the unavailable fields.
 - Present calculator results as promises of return.
 
-## 9. Not built yet (plan screens without these)
+## 11. Not built yet (plan screens without these)
 
-Notifications for allotments and SIP dues, tax and capital-gains statements, downloadable account statements, non-individual (company) accounts, nominee and contact changes after registration, and fund risk, expense-ratio and AUM data.
+A consolidated account statement (CAS) from the registrars, a tax-ready capital gains report (the current one is FIFO by order date and not tax advice), non-individual (company) accounts, nominee and contact changes after registration, and fund risk, expense-ratio and AUM data.

@@ -16,9 +16,11 @@ const { createExploreService } = require("./exploreService");
 const { createWatchlistService } = require("./watchlistService");
 const { createActivityService } = require("./activityService");
 const { createToolsService } = require("./toolsService");
+const { createNotificationService } = require("./notificationService");
+const { createStatementService } = require("./statementService");
 const { createPublicHttp } = require("../utils/publicHttp");
 
-function createServices({ repo, nse, config, publicHttp = createPublicHttp() }) {
+function createServices({ repo, nse, config, publicHttp = createPublicHttp(), notify = () => {} }) {
   const vault = createVault(config.dataKey);
   const base = { repo, nse, vault, config };
   const fundData = createFundDataService({ repo, http: publicHttp, log: (line) => console.error(line) });
@@ -43,6 +45,8 @@ function createServices({ repo, nse, config, publicHttp = createPublicHttp() }) 
     watchlist: createWatchlistService({ repo }),
     activity: createActivityService({ repo }),
     tools: createToolsService(),
+    statements: createStatementService({ repo }),
+    notifications: createNotificationService({ repo, notify, windowHours: Number(process.env.MF_NOTIFY_WINDOW_HOURS) || undefined }),
   };
   services.settle = createSettleService({ repo, ...services });
   return services;

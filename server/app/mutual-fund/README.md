@@ -14,6 +14,7 @@ Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article
 6. Schedule `npm run mf:settle` every 10-15 minutes. It asks NSE about every pending account, order, mandate, plan and UPI payment, so statuses move without the app calling `refresh`.
 7. Schedule these daily, in the evening and in this order (all are safe to re-run):
    `npm run mf:sync-schemes` (what NSE lets you sell) → `npm run mf:sync-funds` (AMFI categories, plans and the day's NAV) → `npm run mf:sync-nav` (NSE's own NAV, used to value holdings).
+   `npm run mf:settle` now also sends the notifications for whatever changed (see section 8). Run `npm run mf:remind` once a day in the morning (India time) for SIP-due and mandate-expiry reminders. Both take `-- --dry-run` to print instead of send.
 8. Once, after the first `mf:sync-funds`: `npm run mf:sync-funds -- --backfill 300` loads full price history and returns for the 300 most likely funds (resumable; run it again with a bigger number for more). Without it a fund's history loads the first time someone opens it.
 
 Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (local MySQL only; uses a temporary database and drops it).
@@ -163,6 +164,41 @@ A cancellation shows `CANCEL_REQUESTED` until `refresh` finds it in NSE's cancel
 - **Rankings only cover funds whose history is loaded.** Run the backfill (Setup step 8) so shelves and sorting are meaningful.
 - Returns up to 1 year are the plain change; longer periods are annualised (CAGR). A period is `null` when the history does not reach back that far.
 
+### 8. Notifications
+
+Events go through the app's existing notification system (`notifyUserAndWait`: FCM push plus the in-app inbox, with its own consent and quiet-hours rules; these are all transactional types, which are always delivered). The module does not hook each status change. `mf:settle` reads the saved state after settling and emits one event per item and state, each with a fixed `idempotency_key` such as `mf:order:12:allotted`, and the inbox ignores a key it already has. So it is safe to run often, and it does not matter which code path (app refresh, settle job, payment callback, admin release) changed the status.
+
+| Event | When | Key |
+|---|---|---|
+| Units allotted / redemption processed / switch completed | order has allotted units | `mf:order:ID:allotted` |
+| Order cancelled | order status `CANCELLED` | `mf:order:ID:cancelled` |
+| Payment received / did not go through | payment `SUCCESS`, or `FAILED` after NSE started it | `mf:payment:ID:success` / `:failed` |
+| Autopay approved / setup failed | mandate `APPROVED`, or `FAILED` after NSE accepted it | `mf:mandate:ID:approved` / `:failed` |
+| SIP registered / cancelled / paused | plan status | `mf:plan:ID:registered` / `:cancelled` / `:paused:DATE` |
+| Account ready | investor `ACTIVE` | `mf:investor:ID:active` |
+| SIP due tomorrow | `mf:remind`, from the plan's start date, frequency, instalments and end date (no daily-SIP reminders) | `mf:plan:ID:due:DATE` |
+| Autopay expiring | `mf:remind`, mandate ends within 15 days | `mf:mandate:ID:expiring:DATE` |
+
+- Failures the user already saw on screen (an order or payment refused at once) are not sent again as push notifications.
+- Only changes in the last `MF_NOTIFY_WINDOW_HOURS` (default 24) are scanned, so keep `mf:settle` running. If it is down for longer than that window, events for that gap are not sent.
+- Payload fields the app can rely on: `module: "mutual_fund"`, `type` (`mf_order_allotted`, `mf_payment_failed`, ...), `reference_type` (`mf_order`, `mf_payment`, `mf_mandate`, `mf_plan`, `mf_account`), `reference_id`, `screen` (`MfOrderDetails`, `MfPaymentDetails`, `MfMandateDetails`, `MfPlanDetails`, `MfHome`) and `action_url`.
+- **Not verified live:** the dry run was checked against real data, but no real push has been sent, and the `screen` names are new, so the app must handle them.
+
+### 9. Statements
+
+| Endpoint | Returns |
+|---|---|
+| `GET /statements/transactions?from=&to=` | Allotted purchases, redemptions and switches (a switch is two rows) in the range (default last 12 months, at most 5 years) |
+| `GET /statements/holdings` | Current holdings with value and gain |
+| `GET /statements/gains?fy=2026-27` | Realised gains by financial year, FIFO, with a `summary` per year and any `warnings` |
+
+Add `&format=csv` for a spreadsheet file (`Content-Disposition: attachment`, never cached; text cells that could run as spreadsheet formulas are defused).
+
+- **Dates are the order date**, because NSE's allotment date is not stored.
+- **FIFO**, per scheme and folio. A switch placed by amount cannot be matched to units, so it appears in `warnings` instead of being guessed.
+- **Not tax advice.** `period` (`SHORT`/`LONG`, 12 months) is filled only for equity funds; it is `null` for debt, hybrid and others because the rules depend on the fund type and the law on the sale date. Show the `note` text with every statement.
+- Gains from funds bought before the app existed (or in another folio) are not known, so selling units with no recorded purchase gives a warning.
+
 ## Statuses
 
 | Item | Values |
@@ -192,6 +228,7 @@ Layout under `v1/`: `routes` → `controllers` → `services` → `nse` (transpo
 - A plan modification is submitted, and the stored amount or units change when `refresh` / `mf:settle` finds them changed in NSE's registration report (it may first need investor authorisation).
 - NSE's bank API supports only `ADD` and `DEL`, so the default bank cannot be changed after registration.
 - A consent document is only checked for a registrar rejection (eLOG / AOF upload report). A rejection resets consent to `PENDING` with the reason in `status_remark`; acceptance is not recorded.
+- Statements use order dates (no allotment date is stored), and there is no consolidated account statement (CAS) from the registrars.
 - The NAV file is parsed and stored daily (`mf:sync-nav`). The settlement calendar file (`SET`) can be downloaded but is not parsed or stored.
 - Folio numbers are not copied from NSE's allotment report into orders yet, so holdings are grouped by the folio the order was placed with (blank for a first purchase).
 - A UCC that is not yet active can be corrected with `POST /onboarding/ucc/modify` (same body as registration; the PAN cannot change). NSE applies it only after the investor authorises again.

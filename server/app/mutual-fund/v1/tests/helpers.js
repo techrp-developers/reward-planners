@@ -87,6 +87,13 @@ function memoryRepo() {
       }
       return [...latest.values()].map((row) => ({ ...row }));
     },
+    async changedSince(table, since, limit = 500) {
+      return tables[table]
+        .filter((row) => String(row.updated_at || row.created_at || "") >= since)
+        .sort((a, b) => String(b.updated_at || b.created_at).localeCompare(String(a.updated_at || a.created_at)) || b.id - a.id)
+        .slice(0, limit)
+        .map((row) => ({ ...row }));
+    },
     async remove(table, where) {
       const before = tables[table].length;
       tables[table] = tables[table].filter((row) => !matches(row, where));
@@ -304,7 +311,7 @@ async function startApp(env = TEST_ENV, { repo = memoryRepo() } = {}) {
     return { status: response.status, body: await response.json() };
   }
 
-  return { repo, nse, http, services, config, call, close: () => new Promise((resolve) => server.close(resolve)) };
+  return { repo, nse, http, services, config, call, origin, close: () => new Promise((resolve) => server.close(resolve)) };
 }
 
 const uccInput = (overrides = {}) => ({

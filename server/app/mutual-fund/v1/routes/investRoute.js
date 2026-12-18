@@ -84,6 +84,9 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   router.post("/watchlist", mf.watchlistAdd);
   router.delete("/watchlist/:code", mf.watchlistRemove);
   router.get("/activity", mf.activity);
+  router.get("/statements/transactions", mf.statementTransactions);
+  router.get("/statements/holdings", mf.statementHoldings);
+  router.get("/statements/gains", mf.statementGains);
   router.get("/tools/sip", mf.toolSip);
   router.get("/tools/lumpsum", mf.toolLumpsum);
   router.get("/tools/goal", mf.toolGoal);
