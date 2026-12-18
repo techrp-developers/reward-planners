@@ -9,6 +9,7 @@
  *    history on first open; the backfill job covers the popular ones ahead of time.
  */
 const { badRequest, notFound } = require("../utils/errors");
+const { parseSchemeRules, sipSummary } = require("../utils/schemeRules");
 
 const CLASSES = ["EQUITY", "DEBT", "HYBRID", "SOLUTION", "OTHER"];
 const SORTS = ["name", "return_1m", "return_3m", "return_6m", "return_1y", "return_3y", "return_5y"];
@@ -108,7 +109,11 @@ function createExploreService({ repo, fundData }) {
       await fundData.ensureHistory(code);
       row = (await repo.fundByCode(code)) || row;
     }
-    const variants = await repo.fundVariants(row.base_name, row.fund_house);
+    const [variants, scheme, sipRows] = await Promise.all([
+      repo.fundVariants(row.base_name, row.fund_house),
+      repo.findOne("schemes", { scheme_code: code }),
+      repo.sipRulesFor(code),
+    ]);
     return {
       ...publicFund(row),
       variants: variants
@@ -118,6 +123,10 @@ function createExploreService({ repo, fundData }) {
           min_purchase_amount: number(variant.min_purchase_amount), purchase_allowed: variant.purchase_allowed === "Y",
         })),
       has_history: row.latest_nav !== null && row.latest_nav !== undefined,
+      // What the form may ask for (minimums, multiples, cut-off times) and which SIPs exist.
+      // null when the stored master has no such columns. The server checks the same rules on every order.
+      rules: parseSchemeRules(scheme?.raw_data),
+      sip: sipSummary(sipRows),
       // Not published by NSE or AMFI's free files; shown as unavailable rather than invented.
       unavailable: ["expense_ratio", "aum", "risk_level", "fund_manager", "holdings"],
     };

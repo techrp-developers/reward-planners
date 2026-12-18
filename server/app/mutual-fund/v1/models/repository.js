@@ -18,6 +18,8 @@ const TABLES = Object.freeze({
   fundNav: "mf_fund_nav",
   fundReturns: "mf_fund_returns",
   watchlist: "mf_watchlist",
+  sipRules: "mf_sip_rules",
+  acceptances: "mf_acceptances",
 });
 
 // Columns a fund list may be sorted by. Request input only ever picks a key here.
@@ -149,6 +151,23 @@ function createRepository(db) {
       return rows;
     },
 
+    /** SIP rules are replaced on every sync (keyed by scheme, frequency and transaction mode). */
+    async upsertSipRules(rows) {
+      if (!rows.length) return;
+      const columns = Object.keys(rows[0]);
+      const placeholders = `(${columns.map(() => "?").join(", ")})`;
+      await db.query(
+        `INSERT INTO ${TABLES.sipRules} (${columns.map(identifier).join(", ")}) VALUES ${rows.map(() => placeholders).join(", ")}
+         ON DUPLICATE KEY UPDATE ${columns.map((c) => `${identifier(c)} = VALUES(${identifier(c)})`).join(", ")}`,
+        rows.flatMap((row) => columns.map((column) => row[column] ?? null)),
+      );
+    },
+
+    async sipRulesFor(schemeCode) {
+      const [rows] = await db.query(`SELECT * FROM ${TABLES.sipRules} WHERE scheme_code = ?`, [schemeCode]);
+      return rows;
+    },
+
     /* ---------------- Fund discovery ---------------- */
 
     async schemesForMapping() {
@@ -243,6 +262,24 @@ function createRepository(db) {
       if (!codes.length) return [];
       const [rows] = await db.query(`SELECT ${FUND_COLUMNS} ${FUND_FROM} WHERE m.scheme_code IN (?)`, [codes]);
       return rows;
+    },
+
+    /**
+     * Deletes stored NSE NAVs older than `beforeDate`, but never a scheme's newest one, so a fund
+     * that stopped publishing can still be valued. One date at a time keeps each delete short.
+     */
+    async pruneNav(beforeDate) {
+      const [dates] = await db.query(`SELECT DISTINCT nav_date FROM ${TABLES.nav} WHERE nav_date < ? ORDER BY nav_date LIMIT 400`, [beforeDate]);
+      let removed = 0;
+      for (const { nav_date: date } of dates) {
+        const [result] = await db.query(
+          `DELETE n FROM ${TABLES.nav} n JOIN ${TABLES.nav} newer ON newer.scheme_code = n.scheme_code AND newer.nav_date > n.nav_date
+            WHERE n.nav_date = ?`,
+          [date],
+        );
+        removed += result.affectedRows;
+      }
+      return removed;
     },
 
     /** One NAV per scheme per date; re-running a day's sync just rewrites that day. */

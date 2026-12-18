@@ -78,6 +78,7 @@ All of these read-only calls work before the user is active. They show **Regular
 
 **Fund page** `GET /funds/:code`: the card above plus `variants` (other plans/options of the same fund, with their own `scheme_code`), `has_history` and `unavailable`. The **first open of a fund can take around a second** while its history loads, so show a skeleton. Then call `GET /schemes/:code/nav?range=1Y` for the chart.
 
+- **Rules for the buy and SIP forms** come with the fund page: `rules.purchase` (`min_new`, `min_additional`, `max_additional`, `multiple`, `cutoff`), `rules.redemption` (`min_units`, `min_amount`, ...), `rules.settlement` (for example `T2`), `rules.lock_in_days`, `rules.has_exit_load`, and `sip`: one entry per frequency with `days_of_month` (null when it does not apply), `min_amount`, `max_amount`, `multiple`, `min_installments`, `max_installments`, `account_types`. Use them to validate as the user types and to show only the frequencies the fund offers. Show `rules.purchase.cutoff` as "Orders placed after this time get the next working day's NAV". `null` means no limit or not known; the server checks the same rules and answers `400` (with `details.field`) or `409 SIP_NOT_AVAILABLE` with a message you can show.
 - **Chart** `GET /schemes/:code/nav?range=1M|3M|6M|1Y|3Y|5Y|ALL` → `{ latest, change: { absolute, percent, from_date }, points: [{ date, nav }], coverage }`. Up to 366 points. If `points.length < 2` show "History is being built".
 - **Not available, do not draw them:** expense ratio, AUM, risk level, fund manager, holdings (see `unavailable`). Leave these rows out until a data source is added.
 
@@ -95,11 +96,15 @@ All of these read-only calls work before the user is active. They show **Regular
 
 `yearly` is `[{ year, invested, value }]`, ready for a chart. Invalid input is a `400` with the field name.
 
+## 3b. Terms and risk disclosure
+
+`GET /terms` (also inside `GET /journey` as `terms`) → `{ required, accepted, version, url }`. When `required` is true and `accepted` is false, show the terms (open `url`, or your own text for that `version`) before the user's first purchase, SIP or autopay, and send `POST /terms/accept` `{ "version": "<the version you showed>" }`. The server records the time and IP. `409 TERMS_VERSION_CHANGED` means the text you showed is out of date: reload `GET /terms` and show the new one. `409 TERMS_REQUIRED` from a buy, SIP or mandate means the user has not accepted yet. Selling is never blocked by terms.
+
 ## 4. Invest
 
 Only when `ready_to_invest` is true. Until then show "Complete your account" on any Invest button.
 
-1. **Lumpsum** `POST /orders/purchase` `{ "scheme_code", "amount" }` (+ `Idempotency-Key`). Check `amount >= min_purchase_amount` in the UI first. `422 NSE_REJECTED` shows NSE's reason (for example "Client status is inactive").
+1. **Lumpsum** `POST /orders/purchase` `{ "scheme_code", "amount" }` (+ `Idempotency-Key`). Validate the amount in the UI from the fund page's `rules.purchase`. For a fund the user already holds, send `"buy_sell_type": "ADDITIONAL"` and that holding's `folio_no` from `GET /portfolio`. For a first purchase omit both. A `400` with `details.field: "amount"` carries a message to show. `422 NSE_REJECTED` shows NSE's reason (for example "Client status is inactive").
 2. **Pay** `POST /payments` `{ "payment_mode": "UPI", "order_ids": [id], "bank_id", "vpa" }`. `UPI` needs `bank_id, vpa`; `NETBANKING` needs `bank_id`; `MANDATE` needs `mandate_id`. Open `payment_url` if one is returned.
    - **`INITIATED` does not mean paid.** Show "Waiting for payment confirmation" and poll `GET /payments/:id`.
    - Never mark an order paid in the UI from a payment-app redirect alone.

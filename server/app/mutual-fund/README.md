@@ -205,7 +205,25 @@ Add `&format=csv` for a spreadsheet file (`Content-Disposition: attachment`, nev
 - **Not tax advice.** `period` (`SHORT`/`LONG`, 12 months) is filled only for equity funds; it is `null` for debt, hybrid and others because the rules depend on the fund type and the law on the sale date. Show the `note` text with every statement.
 - Gains from funds bought before the app existed (or in another folio) are not known, so selling units with no recorded purchase gives a warning.
 
-### 10. Support view
+### 10. Rules enforced before an order is sent
+
+NSE's scheme master and SIP master carry each fund's rules. The server checks them **before** an order, redemption or SIP is saved or sent, so the investor gets a plain message at once (`400` with `details.field`, or `409 SIP_NOT_AVAILABLE`) instead of an NSE rejection afterwards, and nothing is written. The same rules are on the fund page (`GET /funds/:code` → `rules`, `sip`) so the form can validate as the user types.
+
+- **Purchase:** minimum for a new or an additional purchase, maximum additional purchase, and multiples. A multiple of Re 1 or less is not enforced (NSE's treatment of paise is not documented); only real steps such as multiples of ₹500 are.
+- **Redemption:** minimum and maximum units and amount. "Sell everything" skips the minimums.
+- **SIP/XSIP:** the frequency must exist for the fund and the investor's account type (demat or physical), then minimum, maximum and multiple of the amount, instalment count, and the start day for monthly and longer plans. Weekly and fortnightly start dates are left to NSE because the numbers in NSE's file are not clearly days of the month.
+- **Conservative by design:** a missing or zero rule is skipped, and a fund with no stored rules is never blocked. NSE still validates everything.
+- The SIP master (about 50,000 rows) is loaded by `mf:daily`.
+
+**Folios:** NSE assigns the folio when units are allotted. It is read from the allotment report (`foliono`) and saved on the order, so holdings, selling, switching and top-ups can use it. A folio the user typed is never overwritten.
+
+**Terms and risk disclosure:** set `MF_TERMS_VERSION` (for example `2026-12-01`, and optionally `MF_TERMS_URL`) and a purchase, SIP, XSIP or autopay mandate needs that version accepted first (`409 TERMS_REQUIRED`). `GET /terms` returns the status (also in `GET /journey` as `terms`) and `POST /terms/accept {version}` records user, version, time and the server-seen IP. Changing the version asks everyone again. Selling is never blocked. Empty = off.
+
+**Abuse limits:** signed-in reads are limited to 120 a minute per user, and fund pages, comparisons and price charts to 40 (opening a fund can make the server call a free public data source). The server also caps those outside downloads at 4 at once and 120 a minute in total; past that a fund page simply shows without history for now, and the paced backfill job is exempt.
+
+**Retention:** `npm run mf:prune` (weekly) deletes stored NSE prices older than 90 days (`-- --days N`), always keeping each fund's newest. Charts use the full AMFI history, so only recent NSE prices are needed.
+
+### 11. Support view
 
 `GET /admin/investors?status=&limit=&offset=` (dashboard login) returns counts per status and the investors in a status, with masked PAN only, so support can see who is stuck (`UCC_UNKNOWN`, `UCC_FAILED`, `REGISTERED` for days).
 

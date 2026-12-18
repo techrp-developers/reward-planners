@@ -43,7 +43,7 @@ test("migration and SQL repository work end to end", { skip: isLocal ? false : "
   const quiet = console.error;
 
   try {
-    const sql = ["20261201_01_mf_nse_invest.sql", "20261216_01_mf_nav.sql", "20261218_01_mf_funds.sql"]
+    const sql = ["20261201_01_mf_nse_invest.sql", "20261216_01_mf_nav.sql", "20261218_01_mf_funds.sql", "20261219_01_mf_sip_rules_and_terms.sql"]
       .map((name) => fs.readFileSync(path.join(__dirname, "../../../../migrations", name), "utf8"))
       .join("\n")
       .replace(/^\s*--.*$/gm, "");
@@ -130,6 +130,52 @@ test("migration and SQL repository work end to end", { skip: isLocal ? false : "
     assert.equal((await expectStatus(200, "GET", "/schemes?amc_code=AXF")).length, 2);
     assert.deepEqual((await expectStatus(200, "GET", "/schemes?search=100%25")).map((row) => row.scheme_code), ["A-GR"]);
     assert.equal((await expectStatus(200, "GET", "/schemes?search=_&limit=1&offset=0")).length, 0);
+
+    // Fund discovery, SIP rules, terms and retention: the real SQL, not the in-memory copy.
+    const stamp = "2026-12-01 00:00:00";
+    await repo.insert("schemes", { scheme_code: "A-GR-L1", scheme_name: "Alpha 100% Fund (high ticket)", purchase_allowed: "Y", synced_at: stamp });
+    const alpha = { amfi_code: "1", isin: "INF1", fund_house: "Alpha MF", category: "Large Cap Fund", scheme_class: "EQUITY", base_name: "Alpha Fund", plan: "REGULAR", option_type: "GROWTH", synced_at: stamp };
+    const metas = [{ scheme_code: "A-GR", ...alpha }, { scheme_code: "A-GR-L1", ...alpha }, { scheme_code: "B-GR", ...alpha, amfi_code: "2", base_name: "Beta Fund", plan: "DIRECT" }];
+    await repo.upsertFundMeta(metas);
+    await repo.upsertFundMeta(metas);
+    assert.equal((await repo.findMany("fundMeta", { amfi_code: ["1", "2"] }, { limit: 20 })).length, 3, "upserting twice adds nothing");
+    await repo.upsertFundReturns({ amfi_code: "1", latest_nav: 12.5, latest_nav_date: "2026-12-17", history_start: "2023-01-01", return_1y: 10.5, computed_at: stamp });
+    await repo.upsertFundReturns({ amfi_code: "1", latest_nav: 12.5, latest_nav_date: "2026-12-17", history_start: "2023-01-01", return_1y: 10.5, computed_at: stamp });
+    const listed = await repo.listFunds({ plan: "REGULAR", option: "GROWTH", purchasable: true }, { sort: "return_1y", order: "desc" });
+    assert.deepEqual([listed.total, listed.rows.map((row) => row.scheme_code)], [1, ["A-GR"]], "the -L1 copy and the non-purchasable fund are hidden");
+    assert.equal(Number(listed.rows[0].return_1y), 10.5);
+    assert.equal((await repo.listFunds({ plan: "DIRECT" }, {})).total, 1);
+    assert.deepEqual((await repo.fundCategories({ plan: "REGULAR", option: "GROWTH" })).map((row) => [row.category, row.funds]), [["Large Cap Fund", 1]]);
+    assert.equal((await repo.fundVariants("Alpha Fund", "Alpha MF")).length, 1);
+    assert.equal((await repo.fundsByCodes(["A-GR", "B-GR"])).length, 2);
+    assert.equal((await repo.fundByCode("A-GR")).base_name, "Alpha Fund");
+    await repo.upsertFundNavs([{ amfi_code: "1", nav_date: "2026-12-16", nav: "12" }, { amfi_code: "1", nav_date: "2026-12-17", nav: "12.5" }]);
+    await repo.upsertFundNavs([{ amfi_code: "1", nav_date: "2026-12-17", nav: "12.6" }]);
+    assert.deepEqual((await repo.fundNavSeries("1")).map((row) => [row.nav_date, Number(row.nav)]), [["2026-12-16", 12], ["2026-12-17", 12.6]]);
+
+    const rule = { scheme_code: "A-GR", frequency: "MONTHLY", txn_mode: "DP", dates: "1,2", status: 1, min_amount: 1000, max_amount: null, multiplier: 1, min_installments: 6, max_installments: null, pause_flag: "Y", synced_at: stamp };
+    await repo.upsertSipRules([rule]);
+    await repo.upsertSipRules([{ ...rule, min_amount: 2000 }]);
+    const stored = await repo.sipRulesFor("A-GR");
+    assert.deepEqual([stored.length, Number(stored[0].min_amount)], [1, 2000], "a re-sync updates the rule instead of duplicating it");
+
+    await repo.insert("acceptances", { user_id: 1, document: "TERMS_AND_RISK", version: "v1" });
+    await assert.rejects(repo.insert("acceptances", { user_id: 1, document: "TERMS_AND_RISK", version: "v1" }), { code: "ER_DUP_ENTRY" });
+    await repo.insert("watchlist", { user_id: 1, scheme_code: "A-GR" });
+    assert.equal(await repo.remove("watchlist", { user_id: 1, scheme_code: "A-GR" }), 1);
+    assert.equal(await repo.remove("watchlist", { user_id: 1, scheme_code: "A-GR" }), 0);
+
+    assert.ok((await repo.countByStatus("investors")).ACTIVE >= 1);
+    assert.ok((await repo.changedSince("investors", "2000-01-01 00:00:00", 5)).length >= 1);
+
+    // Retention: old prices go, each fund keeps its newest, even when that is old.
+    await repo.upsertNavs([
+      { scheme_code: "LIVE", nav_date: "2026-12-17", nav: "10" }, { scheme_code: "LIVE", nav_date: "2026-06-01", nav: "9" },
+      { scheme_code: "LIVE", nav_date: "2026-05-01", nav: "8" }, { scheme_code: "SHUT", nav_date: "2025-03-01", nav: "7" },
+      { scheme_code: "SHUT", nav_date: "2025-02-01", nav: "6" },
+    ]);
+    assert.equal(await repo.pruneNav("2026-09-01"), 3);
+    assert.deepEqual((await repo.navSeries(["LIVE", "SHUT"], "2000-01-01")).map((row) => `${row.scheme_code} ${row.nav_date}`).sort(), ["LIVE 2026-12-17", "SHUT 2025-03-01"]);
   } finally {
     console.error = quiet;
     if (app) await app.close();

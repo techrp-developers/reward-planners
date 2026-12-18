@@ -60,7 +60,7 @@ function applyOrder(positions, order) {
   }
 }
 
-function createPortfolioService({ repo, now = () => new Date() }) {
+function createPortfolioService({ repo, fundData = null, now = () => new Date() }) {
   /** All of the user's orders that actually moved units, oldest first. */
   async function movedOrders(userId) {
     const rows = await repo.findMany("orders", { user_id: userId, order_type: ["PURCHASE", "REDEMPTION", "SWITCH"] }, { limit: MAX_ORDERS });
@@ -134,7 +134,21 @@ function createPortfolioService({ repo, now = () => new Date() }) {
 
     const codes = [...new Set(orders.flatMap((order) => [order.scheme_code, order.to_scheme_code].filter(Boolean)))];
     const from = addDays(todayIso(now()), -RANGES[range]);
-    const series = await repo.navSeries(codes, "1900-01-01");
+    // Full history from AMFI where the fund has it (valuing past dates properly from day one);
+    // otherwise the days our own NSE NAV sync has run.
+    const series = [];
+    const fromNse = [];
+    for (const code of codes) {
+      const meta = await repo.findOne("fundMeta", { scheme_code: code });
+      let amfi = [];
+      if (meta) {
+        if (fundData) await fundData.ensureHistory(code);
+        amfi = await repo.fundNavSeries(meta.amfi_code);
+      }
+      if (amfi.length) series.push(...amfi.map((row) => ({ scheme_code: code, nav_date: row.nav_date, nav: row.nav })));
+      else fromNse.push(code);
+    }
+    if (fromNse.length) series.push(...(await repo.navSeries(fromNse, "1900-01-01")));
     const dates = [...new Set(series.map((row) => day(row.nav_date)).filter((date) => date >= from))].sort();
     if (!dates.length) return { range, points: [], note: "Price history builds up one day at a time from the first NAV sync." };
 

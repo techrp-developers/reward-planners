@@ -76,12 +76,23 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin, terms } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
   return {
-    journey: handle((req) => onboarding.journey(uid(req))),
+    journey: handle(async (req) => ({ ...(await onboarding.journey(uid(req))), terms: await terms.status(uid(req)) })),
+    terms: handle((req) => terms.status(uid(req))),
+    acceptTerms: handle((req) => terms.accept(uid(req), req.body, req.ip), { message: "Terms accepted" }),
+    // Router middleware: new money-in actions need the current terms accepted. Selling never does.
+    requireTerms: async (req, res, next) => {
+      try {
+        await terms.assertAccepted(uid(req));
+        next();
+      } catch (error) {
+        next(error);
+      }
+    },
     kycStatus: handle((req) => onboarding.kycStatus(req.body)),
     kycRegister: handle((req) => onboarding.kycRegister(req.body)),
     registerUcc: handle((req) => onboarding.registerUcc(uid(req), req.body), { status: 201, message: "Account registered" }),

@@ -19,6 +19,8 @@ const UNIQUE = {
   fundNav: [["amfi_code", "nav_date"]],
   fundReturns: [["amfi_code"]],
   watchlist: [["user_id", "scheme_code"]],
+  sipRules: [["scheme_code", "frequency", "txn_mode"]],
+  acceptances: [["user_id", "document", "version"]],
 };
 
 const matches = (row, where) => Object.entries(where).every(([key, value]) => {
@@ -87,6 +89,20 @@ function memoryRepo() {
       }
       return [...latest.values()].map((row) => ({ ...row }));
     },
+    async pruneNav(beforeDate) {
+      const newest = new Map();
+      for (const row of tables.nav) if (!newest.has(row.scheme_code) || String(row.nav_date) > newest.get(row.scheme_code)) newest.set(row.scheme_code, String(row.nav_date));
+      const before = tables.nav.length;
+      tables.nav = tables.nav.filter((row) => String(row.nav_date) >= beforeDate || String(row.nav_date) === newest.get(row.scheme_code));
+      return before - tables.nav.length;
+    },
+    async upsertSipRules(rows) {
+      for (const row of rows) {
+        const key = { scheme_code: row.scheme_code, frequency: row.frequency, txn_mode: row.txn_mode };
+        if (!(await repo.update("sipRules", key, row))) await repo.insert("sipRules", row);
+      }
+    },
+    async sipRulesFor(code) { return tables.sipRules.filter((row) => row.scheme_code === code).map((row) => ({ ...row })); },
     async countByStatus(table) {
       const counts = {};
       for (const row of tables[table]) counts[row.status] = (counts[row.status] || 0) + 1;

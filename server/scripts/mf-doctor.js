@@ -18,7 +18,7 @@ const { todayIso, addDays, dash, daysBetween } = require("../app/mutual-fund/v1/
 
 const TABLES = [
   "mf_investors", "mf_investor_banks", "mf_mandates", "mf_orders", "mf_plans", "mf_payments", "mf_schemes",
-  "mf_nav", "mf_fund_meta", "mf_fund_nav", "mf_fund_returns", "mf_watchlist",
+  "mf_nav", "mf_fund_meta", "mf_fund_nav", "mf_fund_returns", "mf_watchlist", "mf_sip_rules", "mf_acceptances",
 ];
 const lines = [];
 const report = (level, text) => { lines.push(level); console.log(`${level.padEnd(5)} ${text}`); };
@@ -42,6 +42,8 @@ function checkConfig(config) {
   if (!config.distributor.arn || !config.distributor.euin) fail("ARN or EUIN is missing: orders would be refused");
   if (String(process.env.MF_SCHEDULER || "").toLowerCase() === "on") ok("MF_SCHEDULER=on: this app runs settlement, daily data and reminders itself");
   else warn("MF_SCHEDULER is off: nothing runs on its own. Turn it on, or schedule npm run mf:settle (10 min), mf:daily (evening) and mf:remind (morning) externally");
+  if (!config.termsVersion) warn("MF_TERMS_VERSION is empty: investors are not asked to accept terms and a risk disclosure before investing");
+  else ok(`Terms and risk disclosure version ${config.termsVersion} must be accepted before investing`);
   if (config.elogEnabled) ok("eLOG consent is ON (the app records consent itself)");
   else ok("eLOG consent is OFF: consent is given on NSE's authorisation page (the safe default)");
 }
@@ -69,6 +71,10 @@ async function checkData() {
   if (!schemes) fail("Scheme master is empty. Run: npm run mf:daily");
   else if (stale(schemeSync, 2)) warn(`Scheme master is ${schemes} schemes but last synced ${String(schemeSync).slice(0, 10)}. Is mf:daily scheduled?`);
   else ok(`Scheme master: ${schemes} schemes, synced ${String(schemeSync).slice(0, 10)}`);
+
+  const sipRules = Number(await scalar("SELECT COUNT(*) FROM mf_sip_rules"));
+  if (!sipRules) warn("No SIP rules stored: SIP forms cannot show allowed dates and amounts. Run: npm run mf:daily");
+  else ok(`SIP rules: ${sipRules} (scheme, frequency) rules`);
 
   const matched = Number(await scalar("SELECT COUNT(*) FROM mf_fund_meta"));
   if (!matched) warn("No fund categories yet (AMFI). Run: npm run mf:daily");

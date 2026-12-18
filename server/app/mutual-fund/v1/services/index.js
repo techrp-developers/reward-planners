@@ -19,6 +19,7 @@ const { createToolsService } = require("./toolsService");
 const { createNotificationService } = require("./notificationService");
 const { createStatementService } = require("./statementService");
 const { createAdminService } = require("./adminService");
+const { createTermsService } = require("./termsService");
 const { createPublicHttp } = require("../utils/publicHttp");
 
 function createServices({ repo, nse, config, publicHttp = createPublicHttp(), notify = () => {} }) {
@@ -40,7 +41,7 @@ function createServices({ repo, nse, config, publicHttp = createPublicHttp(), no
     reports: createReportService(base),
     links: createLinkService(base),
     nav: createNavService({ ...base, schemes, fundData }),
-    portfolio: createPortfolioService(base),
+    portfolio: createPortfolioService({ ...base, fundData }),
     fundData,
     explore: createExploreService({ repo, fundData }),
     watchlist: createWatchlistService({ repo }),
@@ -48,6 +49,7 @@ function createServices({ repo, nse, config, publicHttp = createPublicHttp(), no
     tools: createToolsService(),
     statements: createStatementService({ repo }),
     admin: createAdminService({ repo }),
+    terms: createTermsService({ repo, config }),
     notifications: createNotificationService({ repo, notify, windowHours: Number(process.env.MF_NOTIFY_WINDOW_HOURS) || undefined }),
   };
   services.settle = createSettleService({ repo, ...services });

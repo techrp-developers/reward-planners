@@ -2,7 +2,7 @@
  * The daily data jobs in the right order, so only one thing needs scheduling:
  *   npm run mf:daily        (every evening, once AMFI and NSE have published the day's NAVs)
  *
- *   1. scheme master   what NSE lets you sell today
+ *   1. scheme master   what NSE lets you sell today, then the SIP rules for each fund
  *   2. fund data       AMFI categories, plans and the day's NAV for funds with stored history
  *   3. NSE NAV         prices used to value holdings
  *
@@ -27,6 +27,7 @@ async function main() {
 
   const steps = [
     ["Scheme master", async () => `${(await services.schemes.sync()).schemes} schemes`],
+    ["SIP rules", async () => `${(await services.schemes.syncSipRules()).sip_rules} rules`],
     ["Fund data (AMFI)", async () => {
       const r = await services.fundData.syncFunds();
       return `${r.matched} of ${r.nse_schemes} funds matched, ${r.navs_appended} NAVs added`;

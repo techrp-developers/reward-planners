@@ -21,6 +21,7 @@ function createMfJobs({ services, cron, runExclusive, logger = console, timezone
   async function dailyData() {
     const steps = [
       ["scheme master", async () => `${(await services.schemes.sync()).schemes} schemes`],
+      ["SIP rules", async () => `${(await services.schemes.syncSipRules()).sip_rules} rules`],
       ["fund data", async () => `${(await services.fundData.syncFunds()).matched} funds matched`],
       ["NSE NAV", async () => `${(await services.nav.sync()).navs} prices`],
     ];

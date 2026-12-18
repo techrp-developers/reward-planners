@@ -16,8 +16,18 @@ const BATCH = 500;
 const RETRY_AFTER_FAILURE_MS = 60 * 60 * 1000;
 const sqlDateTime = (date) => date.toISOString().slice(0, 19).replace("T", " ");
 
-function createFundDataService({ repo, http, now = () => new Date(), log = () => {} }) {
+function createFundDataService({ repo, http, now = () => new Date(), log = () => {}, maxConcurrent = 4, maxPerMinute = 120 }) {
   const inFlight = new Map(); // amfi code -> promise, so two requests share one download
+  // Opening fund pages makes us call a free public service on the user's behalf. These caps stop a
+  // loop over scheme codes from turning this server into a hammer on that service: past them the
+  // page simply shows without history for now. The batch backfill has its own pacing and skips them.
+  let fetching = 0;
+  const startedAt = [];
+  const mayFetch = () => {
+    const minuteAgo = now().getTime() - 60000;
+    while (startedAt.length && startedAt[0] < minuteAgo) startedAt.shift();
+    return fetching < maxConcurrent && startedAt.length < maxPerMinute;
+  };
 
   /** Matches AMFI schemes to NSE scheme codes by ISIN and stores the fund details. */
   async function syncFunds() {
@@ -65,7 +75,7 @@ function createFundDataService({ repo, http, now = () => new Date(), log = () =>
    * Downloads one fund's full NAV history (once a day at most) and works out its returns.
    * Never throws: a failure is remembered for an hour so a down service is not hammered.
    */
-  function ensureHistory(schemeCode) {
+  function ensureHistory(schemeCode, { background = false } = {}) {
     const run = async () => {
       const meta = await repo.findOne("fundMeta", { scheme_code: schemeCode });
       if (!meta) return { ok: false, reason: "UNKNOWN_FUND" };
@@ -76,6 +86,9 @@ function createFundDataService({ repo, http, now = () => new Date(), log = () =>
       }
       if (!/^\d{1,12}$/.test(meta.amfi_code)) return { ok: false, reason: "BAD_CODE" };
 
+      if (!background && !mayFetch()) return { ok: false, reason: "BUSY" };
+      fetching += 1;
+      startedAt.push(now().getTime());
       try {
         const series = parseHistory(await http.getJson(URLS.history(meta.amfi_code)));
         if (!series.length) throw new Error("empty history");
@@ -93,6 +106,8 @@ function createFundDataService({ repo, http, now = () => new Date(), log = () =>
         if ([429, 502, 503, 504].includes(status)) return { ok: false, reason: "THROTTLED" };
         await repo.update("fundMeta", { amfi_code: meta.amfi_code }, { history_failed_at: sqlDateTime(now()) });
         return { ok: false, reason: "SOURCE_FAILED" };
+      } finally {
+        fetching -= 1;
       }
     };
 
@@ -126,7 +141,7 @@ function createFundDataService({ repo, http, now = () => new Date(), log = () =>
     await Promise.all(Array.from({ length: Math.min(concurrency, work.length) }, async () => {
       while (work.length && !stopped) {
         const code = work.shift();
-        const result = await ensureHistory(code);
+        const result = await ensureHistory(code, { background: true });
         if (result.ok) { loaded += 1; await sleep(gapMs); continue; }
         if (result.reason === "THROTTLED") {
           work.unshift(code);

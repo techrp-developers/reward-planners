@@ -45,6 +45,10 @@ function loadConfig(env = process.env) {
     // Off by default: on UAT NSE refused it ("MEMBER IS NOT TRUSTED"), and the investor's consent
     // is then recorded on NSE's own authorisation page instead, which works for every member.
     elogEnabled: text(env.MF_ELOG_ENABLED).toLowerCase() === "true",
+    // Version label of the terms and risk disclosure investors must accept before investing (empty = off),
+    // and where the app can show them.
+    termsVersion: text(env.MF_TERMS_VERSION).slice(0, 30),
+    termsUrl: text(env.MF_TERMS_URL),
   };
 }
 
