@@ -364,7 +364,7 @@ const uccInput = (overrides = {}) => ({
   email: "rahul@example.com", communication_mode: "E", indian_mobile_no: "9876543210", paperless_flag: "Z",
   mobile_declaration_flag: "SE", email_declaration_flag: "SE", nomination_opt: "Y", nomination_authentication: "O",
   banks: [{ account_type: "SB", account_no: "123456789012", ifsc: "SBIN0000018" }],
-  nominees: [{ name: "SUNITA SHARMA", relationship: "MOTHER", applicable: "100", minor_flag: "N" }],
+  nominees: [{ name: "SUNITA SHARMA", relationship: "13", applicable: "100", minor_flag: "N" }],
   ...overrides,
 });
 

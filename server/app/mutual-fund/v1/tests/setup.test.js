@@ -93,15 +93,20 @@ test("the masters endpoint is for signed-in users and is honest about what is un
     const response = await call("GET", "/masters");
     const { groups, ready_for_launch: ready, incomplete } = response.body.data;
     assert.equal(ready, false);
-    assert.ok(incomplete.includes("occupation") && incomplete.includes("nominee_relationship") && incomplete.includes("state"));
-    assert.deepEqual(groups.occupation.options, [{ code: "02", label: "Services", verified: true }]);
-    assert.deepEqual(groups.tax_status.options, [{ code: "01", label: "Individual", verified: true }]);
+    // Only the bank account type is still unconfirmed (NSE's dropdown is empty until a bank is added).
+    assert.deepEqual(incomplete, ["bank_account_type"]);
+    assert.equal(groups.occupation.options.length, 8);
+    assert.deepEqual(groups.occupation.options[1], { code: "02", label: "Services", verified: true });
+    assert.equal(groups.tax_status.options.find((option) => option.code === "04").label, "Company");
+    // Only individuals are registered through the app today.
+    assert.deepEqual(groups.tax_status.options.filter((option) => option.supported).map((option) => option.code), ["01"]);
     assert.equal(groups.gender.complete, true);
+    assert.equal(groups.state.options.find((option) => option.code === "MA").label, "Maharashtra");
 
-    // NSE accepts 01 to 23 for a nominee relationship, and we do not pretend to know what they mean.
+    // NSE accepts the codes 01 to 23 for a nominee relationship.
     const relationships = groups.nominee_relationship.options;
     assert.equal(relationships.length, 23);
-    assert.ok(relationships.every((option) => option.label === null && option.verified === false));
+    assert.equal(relationships.find((option) => option.code === "13").label, "Mother");
     for (const group of Object.values(groups)) {
       for (const option of group.options) assert.equal(option.verified === false, option.label === null, `${group.field} ${option.code}`);
     }
@@ -129,6 +134,9 @@ test("every code the masters publish is accepted by our own validator", () => {
     }
   }
   assert.ok(checked > 20);
+  for (const option of GROUPS.nominee_relationship.options) {
+    assert.doesNotThrow(() => parseUcc({ ...uccInput(), nominees: [{ name: "A B", relationship: option.code, applicable: "100", minor_flag: "N" }] }), option.code);
+  }
   const bank = (code) => parseUcc({ ...uccInput(), banks: [{ account_type: code, account_no: "123456789012", ifsc: "SBIN0000018" }] });
   for (const option of GROUPS.bank_account_type.options) assert.doesNotThrow(() => bank(option.code), option.code);
   assert.equal(mastersResponse().groups.gender.options.length, 4);

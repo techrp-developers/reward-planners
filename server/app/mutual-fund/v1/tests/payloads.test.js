@@ -38,7 +38,10 @@ test("UCC cross-field rules", () => {
   bad({ client_type: "D" }, "default_dp");
   bad({ primary_holder_dob: "2020-01-01" }, "guardian_first_name");
   bad({ banks: [] }, "banks");
-  bad({ nominees: [{ name: "A", relationship: "X", applicable: "60", minor_flag: "N" }] }, "nominees");
+  bad({ nominees: [{ name: "A", relationship: "13", applicable: "60", minor_flag: "N" }] }, "nominees");
+  // NSE takes the code, not the word.
+  bad({ nominees: [{ name: "A", relationship: "MOTHER", applicable: "100", minor_flag: "N" }] }, "relationship");
+  bad({ nominees: [{ name: "A", relationship: "24", applicable: "100", minor_flag: "N" }] }, "relationship");
   bad({ address_1: "FLAT|12" }, "address_1");
   bad({ email: "not-an-email" }, "email");
 });

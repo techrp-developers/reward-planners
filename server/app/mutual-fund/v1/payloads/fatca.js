@@ -18,8 +18,8 @@ const FATCA_SHAPE = {
   tax_res2: str({ max: 3, upper: true }), tpin2: str({ max: 20 }), id2_type: str({ max: 2, upper: true }),
   tax_res3: str({ max: 3, upper: true }), tpin3: str({ max: 20 }), id3_type: str({ max: 2, upper: true }),
   tax_res4: str({ max: 3, upper: true }), tpin4: str({ max: 20 }), id4_type: str({ max: 2, upper: true }),
-  source_of_wealth: str({ required: true, max: 2 }),
-  income_slab: str({ required: true, max: 2 }),
+  source_of_wealth: oneOf(["01", "02", "03", "04", "05", "06", "07", "08"], { required: true }), // NSE Member Desk list
+  income_slab: oneOf(["31", "32", "33", "34", "35", "36"], { required: true }), // NSE Member Desk list
   net_worth: amount(),
   net_worth_date: date(),
   pep_flag: oneOf(["Y", "N", "R"], { required: true }),
