@@ -92,9 +92,9 @@ test("the masters endpoint is for signed-in users and is honest about what is un
     assert.equal((await call("GET", "/masters", { user: 0 })).status, 401);
     const response = await call("GET", "/masters");
     const { groups, ready_for_launch: ready, incomplete } = response.body.data;
-    assert.equal(ready, false);
-    // Only the bank account type is still unconfirmed (NSE's dropdown is empty until a bank is added).
-    assert.deepEqual(incomplete, ["bank_account_type"]);
+    assert.equal(ready, true);
+    // Every list the individual form uses has been copied from NSE's Member Desk.
+    assert.deepEqual(incomplete, []);
     assert.equal(groups.occupation.options.length, 8);
     assert.deepEqual(groups.occupation.options[1], { code: "02", label: "Services", verified: true });
     assert.equal(groups.tax_status.options.find((option) => option.code === "04").label, "Company");

@@ -10,7 +10,7 @@
  *   verified: false  the code is accepted by our validator but its meaning is not confirmed,
  *                    so `label` is null. Never guess a label: a wrong code becomes a compliance
  *                    error on a real investor's record.
- * The form must not go live while a group the form uses is incomplete (see `incomplete`).
+ * Every list the individual-investor form uses is now confirmed (`ready_for_launch`). Re-copy them if NSE changes its lists.
  */
 const ok = (code, label) => ({ code, label, verified: true });
 const unknown = (code) => ({ code, label: null, verified: false });
@@ -70,8 +70,9 @@ const GROUPS = Object.freeze({
   nominee_identity_type: { label: "Nominee ID type", field: "nominees[].identity_type", complete: true, options: pairs(["1:PAN", "2:Aadhaar", "3:Driving licence", "4:OCI / passport"]) },
   guardian_relationship: { label: "Guardian relationship (minor's account)", field: "guardian_relation", complete: true, options: pairs(["06:Father", "13:Mother", "23:Court appointed legal guardian"]) },
   bank_account_type: {
-    label: "Bank account type", field: "banks[].account_type", complete: false,
-    options: [ok("SB", "Savings"), unknown("CB"), unknown("NE"), unknown("NO")],
+    label: "Bank account type", field: "banks[].account_type", complete: true,
+    note: "As NSE lists it for an individual (Member Desk, 2026-12-19). NRI accounts (NRE / NRO) are not supported by the app.",
+    options: pairs(["SB:Savings", "CB:Current"]),
   },
   state: {
     label: "State", field: "state", complete: true,
