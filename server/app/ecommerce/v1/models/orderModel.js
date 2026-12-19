@@ -539,9 +539,9 @@ class orderModel {
       p.product_name,
       p.brand_name,
       p.open_box_delivery,
-      p.is_returnable,
-      p.is_replaceable,
-      p.return_window_days,
+      COALESCE(oi.is_returnable, p.is_returnable) AS is_returnable,
+      COALESCE(oi.is_replaceable, p.is_replaceable) AS is_replaceable,
+      COALESCE(oi.return_window_days, p.return_window_days) AS return_window_days,
 
       v.variant_attributes,
       os.id AS shipment_id,

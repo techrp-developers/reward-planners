@@ -30,7 +30,9 @@ class ReturnRequestModel {
 
       const [[item]] = await conn.execute(
         `SELECT oi.order_item_id, oi.fulfillment_status, vo.vendor_id,
-                p.is_returnable, p.is_replaceable, p.return_window_days,
+                COALESCE(oi.is_returnable, p.is_returnable) AS is_returnable,
+                COALESCE(oi.is_replaceable, p.is_replaceable) AS is_replaceable,
+                COALESCE(oi.return_window_days, p.return_window_days) AS return_window_days,
                 (
                   SELECT MAX(s.delivered_at) FROM order_shipments s
                   WHERE s.vendor_order_id = oi.vendor_order_id

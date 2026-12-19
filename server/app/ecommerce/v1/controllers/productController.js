@@ -617,8 +617,20 @@ class ProductController {
         );
       }
 
+      const isReplaceable = Number(product.is_replaceable) === 1;
+
       const processedProduct = {
         ...product,
+        // Mobile app: explicit return/replacement policy. A damaged-product
+        // video is mandatory whenever the product is replaceable.
+        return_policy: {
+          is_returnable: Number(product.is_returnable) === 1,
+          is_replaceable: isReplaceable,
+          open_box_delivery: Number(product.open_box_delivery) === 1,
+          return_window_days: Number(product.return_window_days || 0),
+          damaged_video_required: isReplaceable,
+          damaged_video_label: isReplaceable ? "Required" : "Not applicable",
+        },
         variants: await Promise.all(
           product.variants.map(async (variant) => {
             const isOfferPrice = variant.is_offer_price;

@@ -464,8 +464,8 @@ class CheckoutModel {
         await conn.execute(
           `
         INSERT INTO eorder_items
-        (order_id, vendor_order_id, product_id, variant_id, quantity, price, reward_discount, reward_coins_used, reward_earned, reward_coins_earned, final_price, flash_sale_campaign_id, promotional_content_id, original_price)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (order_id, vendor_order_id, product_id, variant_id, quantity, price, reward_discount, reward_coins_used, reward_earned, reward_coins_earned, final_price, flash_sale_campaign_id, promotional_content_id, original_price, is_returnable, is_replaceable, return_window_days)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
           [
             orderId,
@@ -482,6 +482,9 @@ class CheckoutModel {
             item.flash_sale_campaign_id,
             item.promotional_content_id,
             item.base_sale_price,
+            item.is_returnable ?? null,
+            item.is_replaceable ?? null,
+            item.return_window_days ?? null,
           ],
         );
 
@@ -853,8 +856,9 @@ class CheckoutModel {
       (order_id, vendor_order_id, product_id, variant_id, quantity, price,
        reward_discount, reward_coins_used,
        reward_earned, reward_coins_earned,
-       final_price, flash_sale_campaign_id, promotional_content_id, original_price)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       final_price, flash_sale_campaign_id, promotional_content_id, original_price,
+       is_returnable, is_replaceable, return_window_days)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `,
         [
           orderId,
@@ -871,6 +875,9 @@ class CheckoutModel {
           item.flash_sale_campaign_id,
           item.promotional_content_id,
           item.base_sale_price,
+          item.is_returnable ?? null,
+          item.is_replaceable ?? null,
+          item.return_window_days ?? null,
         ],
       );
 
