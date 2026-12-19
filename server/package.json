@@ -13,6 +13,8 @@
     "test:celebrations": "node --test tests/celebrations.test.js",
     "migrate:clean-and-restoration": "node scripts/migrate-external-services.js",
     "migrate:external-services": "node scripts/migrate-external-services.js",
+    "seed:clean-restoration-pricing": "node scripts/seed-clean-restoration-pricing.js",
+    "test:clean-restoration": "node --test --test-force-exit tests/cleanAndRestoration.test.js app/Essential/CleanAndRestoration/tests/catalogueModel.test.js app/Essential/CleanAndRestoration/tests/errorHandling.test.js app/Essential/CleanAndRestoration/tests/pricing.test.js app/Essential/CleanAndRestoration/tests/enquiryPricing.test.js app/Essential/CleanAndRestoration/tests/payment.db.test.js",
     "migrate:corporate-gifting": "node scripts/migrate-corporate-gifting.js",
     "test:corporate-gifting": "node --test tests/corporateGifting.test.js tests/integration/corporateGifting.db.test.js",
     "migrate:poster-redirect-screen": "node scripts/migrate-poster-redirect-screen.js",

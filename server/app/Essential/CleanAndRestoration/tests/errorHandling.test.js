@@ -33,14 +33,14 @@ function run(error) {
 
 const dbError = (code, message = code) => Object.assign(new Error(message), { code });
 
-test("a missing svc_* table answers 503 CLEAN_AND_RESTORATION_NOT_MIGRATED, not a bare 500", async () => {
+test("a missing essential_clean_restoration_* table answers 503 CLEAN_AND_RESTORATION_NOT_MIGRATED, not a bare 500", async () => {
   const { res, forwarded } = await run(
-    dbError("ER_NO_SUCH_TABLE", "Table 'db.svc_external_providers' doesn't exist"),
+    dbError("ER_NO_SUCH_TABLE", "Table 'db.essential_clean_restoration_providers' doesn't exist"),
   );
   assert.equal(forwarded, undefined);
   assert.equal(res.statusCode, 503);
   assert.equal(res.body.code, "CLEAN_AND_RESTORATION_NOT_MIGRATED");
-  assert.doesNotMatch(JSON.stringify(res.body), /svc_external_providers/);
+  assert.doesNotMatch(JSON.stringify(res.body), /essential_clean_restoration_providers/);
 });
 
 test("database outages reach the global handler unchanged so it can answer 503 DATABASE_UNAVAILABLE", async () => {

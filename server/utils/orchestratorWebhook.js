@@ -4,6 +4,7 @@ const serviceWebhook = require("../app/service/v1/utils/webhook");
 const mpsServiceWebhook = require("../mps-connect/common/utils/webhook");
 const bbpsWebhook = require("../app/bbps/v1/utils/webhook");
 const busBookingWebhook = require("../app/busboooking/utils/webhook");
+const cleanRestorationPayments = require("../app/Essential/CleanAndRestoration/services/paymentService");
 
 async function handleWebhook(req, res) {
   try {
@@ -84,6 +85,8 @@ async function handleWebhook(req, res) {
               ? bbpsWebhook
               : moduleType === "busbooking"
                 ? busBookingWebhook
+              : moduleType === "clean_restoration"
+                ? { processEvent: cleanRestorationPayments.processWebhook }
               : null;
 
     if (!handler) {

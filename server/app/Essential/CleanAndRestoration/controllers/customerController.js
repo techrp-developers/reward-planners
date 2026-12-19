@@ -2,6 +2,8 @@ const cat = require("../models/catalogueModel");
 const svc = require("../services/enquiryService");
 const v = require("../validators/enquiryValidator");
 const wrap = require("./wrap");
+const pricing = require("../services/pricingService");
+const userId = (req) => req.user?.user_id || null;
 
 exports.types = wrap(async (req, res) =>
   res.json({ success: true, data: await cat.types() }),
@@ -9,11 +11,17 @@ exports.types = wrap(async (req, res) =>
 exports.categories = wrap(async (req, res) =>
   res.json({
     success: true,
-    data: await cat.categories(v.id(req.params.typeId, "typeId")),
+    data: await pricing.attachCategoryPricing(await cat.categories(v.id(req.params.typeId, "typeId")), null, userId(req)),
   }),
 );
-exports.form = wrap(async (req, res) =>
-  res.json({ success: true, data: await svc.form(req.params.categoryId) }),
+// data stays the field array older clients expect; pricing is added alongside it.
+exports.form = wrap(async (req, res) => {
+  const data = await svc.form(req.params.categoryId);
+  const providerId = req.query.providerId ? v.id(req.query.providerId, "providerId") : null;
+  res.json({ success: true, data, ...(await pricing.formPricing(req.params.categoryId, providerId, userId(req))) });
+});
+exports.estimate = wrap(async (req, res) =>
+  res.json({ success: true, data: await pricing.customerEstimate(req.body, req.user.user_id) }),
 );
 exports.create = wrap(async (req, res) =>
   res
@@ -60,9 +68,13 @@ exports.providerTypes = wrap(async (req, res) =>
 exports.providerCategories = wrap(async (req, res) =>
   res.json({
     success: true,
-    data: await cat.providerCategories(
+    data: await pricing.attachCategoryPricing(
+      await cat.providerCategories(
+        v.id(req.params.providerId, "providerId"),
+        v.id(req.params.typeId, "typeId"),
+      ),
       v.id(req.params.providerId, "providerId"),
-      v.id(req.params.typeId, "typeId"),
+      userId(req),
     ),
   }),
 );

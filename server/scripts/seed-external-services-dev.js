@@ -122,22 +122,22 @@ async function main() {
       inTransaction = true;
     }
     await write(
-      "INSERT INTO svc_external_providers (code,name,is_active) VALUES ('UNITED_SHINE','United Shine',1) ON DUPLICATE KEY UPDATE name=VALUES(name),is_active=1",
+      "INSERT INTO essential_clean_restoration_providers (code,name,is_active) VALUES ('UNITED_SHINE','United Shine',1) ON DUPLICATE KEY UPDATE name=VALUES(name),is_active=1",
     );
     for (const [type, categories] of Object.entries(types)) {
       await write(
-        "INSERT INTO svc_service_types (code, name, sort_order, is_active) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE name=VALUES(name), sort_order=VALUES(sort_order)",
+        "INSERT INTO essential_clean_restoration_service_types (code, name, sort_order, is_active) VALUES (?, ?, ?, 1) ON DUPLICATE KEY UPDATE name=VALUES(name), sort_order=VALUES(sort_order)",
         [type, label(type), type === "CLEANING" ? 1 : 2],
       );
       for (const [index, name] of categories.entries()) {
         const categoryCode = codeFor(name);
         const [iconKey, shortDescription] = metadata[type][categoryCode];
         await write(
-          "INSERT INTO svc_categories (service_type_id, code, name, icon_key, short_description, sort_order, is_active) SELECT t.id, ?, ?, ?, ?, ?, 1 FROM svc_service_types t WHERE t.code=? ON DUPLICATE KEY UPDATE name=VALUES(name), icon_key=VALUES(icon_key), short_description=VALUES(short_description), sort_order=VALUES(sort_order)",
+          "INSERT INTO essential_clean_restoration_categories (service_type_id, code, name, icon_key, short_description, sort_order, is_active) SELECT t.id, ?, ?, ?, ?, ?, 1 FROM essential_clean_restoration_service_types t WHERE t.code=? ON DUPLICATE KEY UPDATE name=VALUES(name), icon_key=VALUES(icon_key), short_description=VALUES(short_description), sort_order=VALUES(sort_order)",
           [categoryCode, name, iconKey, shortDescription, index + 1, type],
         );
         await write(
-          "INSERT IGNORE INTO svc_provider_categories (provider_id, category_id) SELECT p.id, c.id FROM svc_external_providers p JOIN svc_categories c JOIN svc_service_types t ON t.id=c.service_type_id WHERE p.code=? AND t.code=? AND c.code=?",
+          "INSERT IGNORE INTO essential_clean_restoration_provider_categories (provider_id, category_id) SELECT p.id, c.id FROM essential_clean_restoration_providers p JOIN essential_clean_restoration_categories c JOIN essential_clean_restoration_service_types t ON t.id=c.service_type_id WHERE p.code=? AND t.code=? AND c.code=?",
           ["UNITED_SHINE", type, categoryCode],
         );
         const treatments =
@@ -165,7 +165,7 @@ async function main() {
                 ? "Select all conditions you have noticed."
                 : "Add details about the item.";
           await write(
-            "INSERT INTO svc_category_fields (category_id, field_key, label, input_type, options_json, is_required, field_group, help_text, sort_order, is_active) SELECT c.id, ?, ?, ?, ?, ?, ?, ?, ?, 1 FROM svc_categories c JOIN svc_service_types t ON t.id=c.service_type_id WHERE t.code=? AND c.code=? ON DUPLICATE KEY UPDATE label=VALUES(label), input_type=VALUES(input_type), options_json=VALUES(options_json), is_required=VALUES(is_required), field_group=VALUES(field_group), help_text=VALUES(help_text), sort_order=VALUES(sort_order)",
+            "INSERT INTO essential_clean_restoration_category_fields (category_id, field_key, label, input_type, options_json, is_required, field_group, help_text, sort_order, is_active) SELECT c.id, ?, ?, ?, ?, ?, ?, ?, ?, 1 FROM essential_clean_restoration_categories c JOIN essential_clean_restoration_service_types t ON t.id=c.service_type_id WHERE t.code=? AND c.code=? ON DUPLICATE KEY UPDATE label=VALUES(label), input_type=VALUES(input_type), options_json=VALUES(options_json), is_required=VALUES(is_required), field_group=VALUES(field_group), help_text=VALUES(help_text), sort_order=VALUES(sort_order)",
             [...field, fieldGroup, helpText, order + 1, type, categoryCode],
           );
         }

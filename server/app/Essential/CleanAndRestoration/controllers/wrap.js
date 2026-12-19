@@ -1,6 +1,6 @@
 const { isDatabaseUnavailable } = require("../../../../middleware/errorHandler");
 
-// The svc_* tables or columns are missing: the Clean and Restoration migration
+// The essential_clean_restoration_* tables or columns are missing: the Clean and Restoration migration
 // has not been applied to this database. That is a configuration problem, not a
 // crash, so it answers 503 with a code an operator can act on.
 const SCHEMA_MISSING_CODES = new Set(["ER_NO_SUCH_TABLE", "ER_BAD_FIELD_ERROR"]);
@@ -17,6 +17,7 @@ module.exports = (fn) => async (req, res, next) => {
           ...(e.code ? { code: e.code } : {}),
           message: e.message,
           ...(e.fields ? { errors: e.fields } : {}),
+          ...(e.data ? { data: e.data } : {}),
         });
     // Connection, credential and unknown-database errors: the global handler
     // answers 503 DATABASE_UNAVAILABLE for these, so pass them on unchanged.
