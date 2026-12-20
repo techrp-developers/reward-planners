@@ -1662,7 +1662,7 @@ const blockSeat =
           message: validatedBlock.error,
         });
       }
-      const validatedPassengers = validatedBlock.value.Passengers;
+      const normalizedPassengers = validatedBlock.value.Passengers;
 
 
       /*
