@@ -1,96 +1,91 @@
-const { getSudoku } = require("sudoku-gen");
-const db = require("../../../../config/database");
-const { notifyUser } = require("../../../common/utils/notification");
+const { getSudoku } = require('sudoku-gen');
+const db = require('../../../../config/database');
+const { notifyUser } = require('../../../common/utils/notification');
+
+const points = { easy: 1, medium: 2, hard: 4, expert: 7 };
+const fail = (res, status, message) =>
+  res.status(status).json({ success: false, message });
 
 exports.startGame = async (req, res) => {
   try {
-    const { difficulty } = req.body;
-
-    // const userId=req.user?.user_id;
-    const userId = 1;
-
-    const sudoku = getSudoku(difficulty || "easy");
-
-    const puzzle = sudoku.puzzle;
-    const solution = sudoku.solution;
-
-    const board = [];
-
-    for (let i = 0; i < 9; i++) {
-      const row = puzzle
-        .slice(i * 9, i * 9 + 9)
-        .split("")
-        .map((v) => (v === "-" ? 0 : Number(v)));
-
-      board.push(row);
-    }
-
-    const solutionBoard = [];
-
-    for (let i = 0; i < 9; i++) {
-      const row = solution
-        .slice(i * 9, i * 9 + 9)
-        .split("")
-        .map(Number);
-
-      solutionBoard.push(row);
-    }
-
+    const { difficulty = 'easy' } = req.body || {};
+    if (typeof difficulty !== 'string' || !Object.hasOwn(points, difficulty))
+      return fail(res, 400, 'Invalid difficulty');
+    const { puzzle, solution } = getSudoku(difficulty);
     const [result] = await db.execute(
-      `INSERT INTO sudoku_games
-      (user_id,difficulty, puzzle, solution)
-      VALUES (?, ?, ?, ?)`,
-      [userId, difficulty, puzzle, solution],
+      'INSERT INTO sudoku_games (user_id,difficulty,puzzle,solution) VALUES (?,?,?,?)',
+      [req.user.user_id, difficulty, puzzle, solution],
     );
-
-    return res.json({
-      success: true,
-      game_id: result.insertId,
-      board,
-      solution: solutionBoard,
-    });
+    const board = puzzle
+      .match(/.{9}/g)
+      .map(row => Array.from(row, v => (v === '-' ? 0 : Number(v))));
+    return res.json({ success: true, game_id: result.insertId, board });
   } catch (error) {
-    console.log(error);
+    console.error(error.message);
+    return fail(res, 500, 'Could not start game');
+  }
+};
 
-    return res.status(500).json({
-      success: false,
-      message: "Server error",
-    });
+exports.hint = async (req, res) => {
+  try {
+    const { game_id, index } = req.body || {};
+    if (
+      !Number.isSafeInteger(game_id) ||
+      !Number.isInteger(index) ||
+      index < 0 ||
+      index >= 81
+    )
+      return fail(res, 400, 'Invalid cell');
+    const [[game]] = await db.execute(
+      "SELECT solution FROM sudoku_games WHERE game_id=? AND user_id=? AND status <> 'completed'",
+      [game_id, req.user.user_id],
+    );
+    if (!game) return fail(res, 404, 'Game unavailable');
+    return res.json({ success: true, digit: Number(game.solution[index]) });
+  } catch (error) {
+    console.error(error.message);
+    return fail(res, 500, 'Hint unavailable');
   }
 };
 
 exports.completeGame = async (req, res) => {
+  let connection;
   try {
-    const { game_id, completion_time, username } = req.body;
-
-    // const userId=req.user?.user_id;
-    const userId = 1;
-
-    const [games] = await db.execute(
-      `SELECT * FROM sudoku_games
-       WHERE game_id = ?`,
-      [game_id],
+    const { game_id, completion_time, board } = req.body || {};
+    const { user_id: userId, name } = req.user;
+    if (
+      !Number.isSafeInteger(game_id) ||
+      !Number.isSafeInteger(completion_time) ||
+      completion_time < 1 ||
+      completion_time > 2147483647 ||
+      !Array.isArray(board) ||
+      board.length !== 81 ||
+      !board.every(v => Number.isInteger(v) && v >= 1 && v <= 9)
+    )
+      return fail(res, 400, 'Invalid game submission');
+    connection = await db.getConnection();
+    await connection.beginTransaction();
+    const [[game]] = await connection.execute(
+      'SELECT * FROM sudoku_games WHERE game_id=? AND user_id=? FOR UPDATE',
+      [game_id, userId],
     );
-
-    if (games.length === 0) {
-      return res.status(404).json({
-        success: false,
-        message: "Game not found",
-      });
+    if (
+      !game ||
+      board.join('') !== game.solution ||
+      !Object.hasOwn(points, game.difficulty)
+    ) {
+      await connection.rollback();
+      return fail(
+        res,
+        game ? 422 : 404,
+        game ? 'Check your entries and try again.' : 'Game not found',
+      );
     }
-
-    const game = games[0];
-
-    // Difficulty Points
-    const difficultyPoints = {
-      easy: 1,
-      medium: 2,
-      hard: 4,
-      expert: 7,
-    };
-
-    const basePoints = difficultyPoints[game.difficulty] || 1;
-
+    if (game.status === 'completed') {
+      await connection.rollback();
+      return res.json({ success: true, points_earned: game.points_earned });
+    }
+    const basePoints = points[game.difficulty];
     // Speed Bonus
     let speedBonus = 0;
 
@@ -107,7 +102,7 @@ exports.completeGame = async (req, res) => {
     const totalPoints = basePoints + speedBonus;
 
     // Update Game
-    await db.execute(
+    await connection.execute(
       `UPDATE sudoku_games
        SET completion_time = ?,
            status = 'completed',
@@ -116,21 +111,21 @@ exports.completeGame = async (req, res) => {
       [completion_time, totalPoints, game_id],
     );
 
-    await db.execute(
-      `INSERT IGNORE INTO sudoku_leaderboard
+    await connection.execute(
+      `INSERT INTO sudoku_leaderboard
       (
         user_id,
         username
       )
-      VALUES (?, ?)`,
-      [userId, username],
+      VALUES (?, ?) ON DUPLICATE KEY UPDATE username = VALUES(username)`,
+      [userId, name || 'Player'],
     );
 
     // Difficulty column update
     let difficultyColumn = `${game.difficulty}_completed`;
 
     // Update leaderboard
-    await db.execute(
+    await connection.execute(
       `UPDATE sudoku_leaderboard
        SET total_points =
             total_points + ?,
@@ -145,38 +140,42 @@ exports.completeGame = async (req, res) => {
       [totalPoints, userId],
     );
 
+    await connection.commit();
     notifyUser(
       {
         userId,
-        module: "games",
-        type: "sudoku_completed",
-        title: "Sudoku completed",
+        module: 'games',
+        type: 'sudoku_completed',
+        title: 'Sudoku completed',
         message: `You earned ${totalPoints} points for completing a ${game.difficulty} Sudoku.`,
-        icon: "gamepad-2",
-        reference_type: "sudoku_game",
+        icon: 'gamepad-2',
+        reference_type: 'sudoku_game',
         reference_id: game_id,
-        action_url: "/games/sudoku/leaderboard",
+        action_url: '/games/sudoku/leaderboard',
         metadata: {
           difficulty: game.difficulty,
           completion_time,
           points_earned: totalPoints,
         },
       },
-      "sudoku completed notification",
+      'sudoku completed notification',
     );
 
     return res.json({
       success: true,
-      message: "Game completed",
+      message: 'Game completed',
       points_earned: totalPoints,
     });
   } catch (error) {
+    await connection?.rollback();
     console.log(error.message);
 
     return res.status(500).json({
       success: false,
-      message: "Server error",
+      message: 'Server error',
     });
+  } finally {
+    connection?.release();
   }
 };
 
@@ -195,7 +194,7 @@ exports.getLeaderboard = async (req, res) => {
 
       FROM sudoku_leaderboard
 
-      ORDER BY total_points DESC
+      ORDER BY total_points DESC, user_id ASC
 
       LIMIT 10`,
     );
@@ -209,7 +208,7 @@ exports.getLeaderboard = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "Server error",
+      message: 'Server error',
     });
   }
 };
