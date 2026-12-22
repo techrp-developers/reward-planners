@@ -96,7 +96,7 @@ export interface BulkCampaignRow {
   row_number: number; name: string; module: string; category: string; destination: string; audience: string;
   title_en: string; body_en: string; send_date: string; send_time: string; timezone: string;
   recipients: number | null; status: "ready" | "invalid"; errors: string[]; warnings: string[];
-  result?: "scheduled" | "draft" | "failed"; campaign_id?: string;
+  result?: "scheduled" | "draft" | "failed" | "deleted"; campaign_id?: string | number;
 }
 export interface BulkCampaignResult {
   review?: string; options?: BulkOptions;
@@ -153,6 +153,7 @@ export const notificationApi = {
     api.post<{ success: boolean; data: Campaign; warning?: string | null }>(`${BASE}/campaigns/${id}/send`, body).then((response) => response.data),
   retryCampaign: (id: number) => api.post<{ success: boolean; requeued: number; data: Campaign }>(`${BASE}/campaigns/${id}/retry`).then((response) => response.data),
   cancelCampaign: (id: number) => unwrap<Campaign>(api.post(`${BASE}/campaigns/${id}/cancel`)),
+  cancelCampaigns: (ids: number[]) => unwrap<{ cancelled: number[] }>(api.post(`${BASE}/campaigns/bulk/cancel`, { ids }, { timeout: 300000 })),
   recipients: (id: number, params: Record<string, string | number>) =>
     unwrap<Paged<RecipientRow>>(api.get(`${BASE}/campaigns/${id}/recipients`, { params })),
   attempts: (id: number, params: Record<string, string | number>) =>

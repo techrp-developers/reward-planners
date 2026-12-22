@@ -4,7 +4,8 @@ import userEvent from "@testing-library/user-event";
 import { makeMeta } from "./fixtures";
 import type { Campaign, CampaignDiagnostics } from "../notificationTypes";
 
-const api = vi.hoisted(() => ({ campaigns: vi.fn(), campaign: vi.fn(), diagnostics: vi.fn(), testDevices: vi.fn(), testCampaign: vi.fn(), sendCampaign: vi.fn() }));
+const api = vi.hoisted(() => ({ campaigns: vi.fn(), campaign: vi.fn(), diagnostics: vi.fn(), testDevices: vi.fn(), testCampaign: vi.fn(), sendCampaign: vi.fn(), cancelCampaign: vi.fn(), confirm: vi.fn() }));
+vi.mock("../../../../common/utils/confirmDialog", () => ({ confirmDialog: api.confirm }));
 vi.mock("../notificationApi", () => ({ notificationApi: api, assignmentApi: {} }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 
@@ -23,6 +24,43 @@ const diwali = {
 } as unknown as Campaign;
 
 describe("scheduled campaign status is truthful", () => {
+  it("confirms only manageable selections and keeps failed cancellations selected", async () => {
+    const user = userEvent.setup();
+    api.campaigns.mockResolvedValue({ total: 3, rows: [
+      { ...diwali, can_manage: true },
+      { ...diwali, campaign_id: 4, can_manage: true },
+      { ...diwali, campaign_id: 5, can_manage: false },
+    ] });
+    api.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    const batch = vi.fn().mockResolvedValue({ cancelled: [3] });
+    Object.assign(api, { cancelCampaigns: batch });
+    render(<CampaignsTab meta={makeMeta()} nav={{ go: vi.fn() }} mode="scheduled" />);
+    await user.click(await screen.findByLabelText("Select all on this page"));
+    await user.click(screen.getByText("Delete selected (2)"));
+    expect(batch).not.toHaveBeenCalled();
+    expect(api.cancelCampaign).not.toHaveBeenCalled();
+    await user.click(screen.getByText("Delete selected (2)"));
+    await screen.findByText("Delete selected (1)");
+    expect(batch.mock.calls).toEqual([[[3, 4]]]);
+    expect((screen.getByLabelText("Select Diwali Ussav #4") as HTMLInputElement).checked).toBe(true);
+  });
+
+  it("edits by ID and collects all pages before deleting schedules", async () => {
+    const user = userEvent.setup();
+    const nav = { go: vi.fn() };
+    const batch = vi.fn().mockResolvedValue({ cancelled: [3, 4] });
+    Object.assign(api, { cancelCampaigns: batch });
+    api.confirm.mockResolvedValueOnce(true);
+    api.campaigns.mockImplementation(async ({ page }) => ({
+      total: 2, rows: [{ ...diwali, campaign_id: page === 1 ? 3 : 4, can_manage: true, expires_at: null }],
+    }));
+    render(<CampaignsTab meta={makeMeta()} nav={nav} mode="scheduled" />);
+    await user.click(await screen.findByText("Edit"));
+    expect(nav.go).toHaveBeenCalledWith("compose", { campaign: "3" });
+    await user.click(screen.getByText("Delete all schedules (2)"));
+    await waitFor(() => expect(batch).toHaveBeenCalledWith([3, 4]));
+  });
+
   it("explains why a queued campaign has not started, and never invents progress", () => {
     expect(waitingNote(diwali, false)).toBe("Scheduler not running here");
     expect(waitingNote(diwali, true, new Date("2026-10-30T10:44:30Z"))).toBe("Due · waiting for the worker");

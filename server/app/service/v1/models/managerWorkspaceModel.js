@@ -1,6 +1,7 @@
 const P = require('../utils/managerPolicy');
 const { createServiceMasterModel } = require('./serviceMasterModel');
 const { nextCode } = require('../utils/serviceCodes');
+const { processingTime, processingDaysSql } = require('../utils/serviceProcessingTime');
 
 const ENTITIES = {
   categories: { table: 'service_categories', alias: 'c', fields: ['name','description','sort_order','status','icon','service_scope'] },
@@ -118,7 +119,7 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
         if (!data.name || !data.category_id) throw P.invalid('Service name and category are required.');
         // New services get a code from their name (e.g. Income Tax Return -> IT001) unless one was given.
         if (!before && !data.service_code) data.service_code = await nextCode(conn, data.name);
-      } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:P.integer(body.estimated_days ?? 0,3650), sort_order:P.integer(body.sort_order ?? before?.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
+      } else if (kind === 'services') Object.assign(data, { category_id:P.id(body.category_id), name:P.text(body.name,'Service name'), description:P.text(body.description,'Description',20000,false), price: before?.price ?? P.money(body.price ?? '0'), estimated_days:processingTime(body.estimated_days ?? before?.estimated_days), sort_order:P.integer(body.sort_order ?? before?.sort_order ?? 0), is_featured:P.status(body.is_featured ?? 0) });
       if (kind === 'variants') Object.assign(data, { service_id:P.id(body.service_id), variant_name:P.text(body.variant_name,'Variant name'), title:P.text(body.title,'Title'), short_description:P.text(body.short_description,'Description',5000,false), price:before?.price ?? P.money(body.price ?? '0') });
       if (kind !== 'categories') await parent(conn,kind,data);
       // A variant can reuse its service's image instead of uploading its own.
@@ -201,9 +202,14 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       return after;
     });
   }
-  // Tables that keep a reference to a catalogue record. A record any of them
-  // points to is never deleted (orders, carts, offers and history would lose
-  // their context); it can be deactivated instead.
+  // Customer and merchandising references block deletion. Owned pricing/content
+  // records are preserved in the deletion audit before being removed atomically.
+  const DELETE_OWNED = {
+    services: [['service_master_staging','service_id'], ['service_pricing_history','service_id'], ['service_sections','service_id'],
+      ['service_document_versions','service_id'], ['service_documents','service_id'],
+      ['service_booking_form_versions','service_id'], ['service_enquiry_fields','service_id']],
+    variants: [['service_master_staging','variant_id'], ['service_pricing_history','variant_id'], ['service_variant_sections','variant_id']],
+  };
   const DELETE_REFERENCES = {
     categories: [['services','category_id','services'],['service_home_section_items','category_id','home screen items']],
     services: [['service_variants','service_id','variants'],['service_orders','service_id','orders'],['service_enquiries','service_id','enquiries'],
@@ -220,9 +226,10 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       ['service_order_document_requirements','variant_id','order documents'],['service_master_staging','variant_id','Service Master staging'],
       ['service_pricing_history','variant_id','pricing history'],['service_variant_sections','variant_id','description sections']],
   };
-  async function referencesTo(conn, kind, recordId) {
+  async function referencesTo(conn, kind, recordId, ownedTables = DELETE_OWNED[kind] || []) {
     const found = [];
     for (const [table, column, label] of DELETE_REFERENCES[kind]) {
+      if (ownedTables.some(([ownedTable]) => ownedTable === table)) continue;
       try {
         const [[row]] = await conn.execute(`SELECT COUNT(*) AS total FROM ${table} WHERE ${column}=?`, [recordId]);
         if (Number(row.total)) found.push(`${row.total} ${label}`);
@@ -241,10 +248,28 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       const before = await record(conn, kind, recordId);
       if (body?.version && String(body.version) !== JSON.stringify(before)) throw P.invalid('This record changed. Refresh before deleting.', 409);
       if (kind === 'services' && before.publication_status === 'published') throw P.invalid('This service is published. Deactivate it before deleting.', 409);
-      const used = await referencesTo(conn, kind, recordId);
+      const ownedTables = [...(DELETE_OWNED[kind] || [])];
+      if (body?.remove_test_drafts === true && ['services','variants'].includes(kind)) {
+        const column = kind === 'services' ? 'service_id' : 'variant_id';
+        ownedTables.unshift(['service_booking_drafts', column], ['service_cart_items', column]);
+      }
+      const used = await referencesTo(conn, kind, recordId, ownedTables);
       if (used.length) throw P.invalid(`This ${singular} cannot be deleted because it is used by ${used.join(', ')}. Deactivate it instead to keep that history.`, 409);
+      const owned = {};
+      for (const [table, column] of ownedTables) {
+        try {
+          const [rows] = await conn.execute(`SELECT * FROM ${table} WHERE ${column}=? FOR UPDATE`, [recordId]);
+          if (rows.length) owned[table] = rows;
+        } catch (error) {
+          if (error.code !== 'ER_NO_SUCH_TABLE' && error.code !== 'ER_BAD_FIELD_ERROR') throw error;
+        }
+      }
+      await audit(conn, actor, kind, recordId, 'deleted', reason,
+        Object.keys(owned).length ? { ...before, deleted_related_records: owned } : before, null);
+      for (const [table, column] of ownedTables) {
+        if (owned[table]) await conn.execute(`DELETE FROM ${table} WHERE ${column}=?`, [recordId]);
+      }
       await conn.execute(`DELETE FROM ${e.table} WHERE id=?`, [recordId]);
-      await audit(conn, actor, kind, recordId, 'deleted', reason, before, null);
       return { id: recordId, deleted: true };
     });
   }
@@ -297,7 +322,7 @@ function createWorkspaceModel(db, { serviceMaster = createServiceMasterModel(db)
       COALESCE(SUM(o.status IN ('payment_done','documents_pending','documents_uploaded','in_progress')),0) AS active_orders,
       COALESCE(SUM(o.status='completed'),0) AS completed_orders,
       COALESCE(SUM(CASE WHEN o.status='completed' AND o.payment_status='paid' THEN o.price ELSE 0 END),0) AS revenue,
-      COALESCE(SUM(o.status IN ('documents_pending','documents_uploaded','in_progress') AND s.estimated_days>0 AND UNIX_TIMESTAMP(o.created_at)<UNIX_TIMESTAMP()-s.estimated_days*86400),0) AS delayed_orders
+      COALESCE(SUM(o.status IN ('documents_pending','documents_uploaded','in_progress') AND ${processingDaysSql('s.estimated_days')}>0 AND UNIX_TIMESTAMP(o.created_at)<UNIX_TIMESTAMP()-${processingDaysSql('s.estimated_days')}*86400),0) AS delayed_orders
       FROM service_orders o JOIN services s ON s.id=o.service_id WHERE s.service_scope='in_house'${orderRange.sql}`,orderRange.args);
     const [[enquiries]]=await db.execute(`SELECT COUNT(*) AS pending_enquiries FROM service_enquiries e
       WHERE ${enquiryScope('e')} AND e.status IN ('new','contacted')${enquiryRange.sql}`,enquiryRange.args);

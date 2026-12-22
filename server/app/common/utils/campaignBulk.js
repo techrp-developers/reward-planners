@@ -45,6 +45,7 @@ const COLUMNS = [
   ["expiry_date", "Expiry date (optional)", 19],
   ["expiry_time", "Expiry time (optional)", 19],
   ["timezone", "Timezone", 16],
+  ["media_id", "Image ID (optional)", 22],
 ];
 const EXPORT_COLUMNS = [...COLUMNS,
   ["status", "Status (export only)", 14], ["campaign_id", "Campaign ID (export only)", 16], ["export_note", "Check (export only)", 44]];
@@ -290,11 +291,16 @@ function rowToBody(row, { scopeGlobal, now = new Date(), catalog = {}, audienceO
   if (expiryTime === null) errors.push(`Expiry time "${text(row.expiry_time)}" is not a time. Use HH:MM in 24 hours or leave it blank.`);
   if (expiryTime && !expiryDate) errors.push("Expiry time needs an expiry date. Add the date or clear the time.");
 
+  const imageId = text(row.media_id);
+  if (imageId && (!/^[1-9]\d*$/.test(imageId) || !Number.isSafeInteger(Number(imageId)))) {
+    errors.push("Image ID must be a positive number from the notification media library.");
+  }
   const body = {
     name: text(row.name), module: moduleOption?.value, category: category?.value, announcement_type: announcement?.value || null,
     title_en: text(row.title_en), body_en: text(row.body_en),
     ...(destination ? { destination_type: destination.key, destination_id: item ? String(item.id) : null } : {}),
-    audience_type: audience.type, audience_filter: audience.filter, content_type: "standard",
+    audience_type: audience.type, audience_filter: audience.filter,
+    ...(imageId ? { content_type: "image", media: { default: Number(imageId) } } : { content_type: "standard" }),
     delivery_mode: "once", timezone: isValidTimezone(timezone) ? timezone : DEFAULT_TIMEZONE,
     send_date: sendDate || "", send_time: sendTime || "",
     ...(expiryDate ? { expiry_date: expiryDate, ...(expiryTime ? { expiry_time: expiryTime } : {}) } : {}),
@@ -375,6 +381,7 @@ function campaignToRow(campaign, { names = {}, companies = new Map() } = {}) {
     department: (filter.departments || []).join("; "), designation: (filter.designations || []).join("; "),
     send_date: send.date, send_time: send.time, expiry_date: expiry.date, expiry_time: expiry.date ? expiry.time : "",
     timezone: campaign.timezone || DEFAULT_TIMEZONE,
+    media_id: campaign.media?.default || campaign.media?.en || "",
     status: campaign.status || "", campaign_id: campaign.campaign_id || "", export_note: notes.join(" "),
   };
 }
@@ -478,6 +485,38 @@ async function buildWorkbook({ rows, exportMode = false, scopeGlobal = true, cat
   for (let r = 2; r <= MAX_ROWS + 1; r++) {
     // Dependent dropdown: Service details -> services only, Product details -> products only.
     sheet.getCell(`${itemLetter}${r}`).dataValidation = validation(`INDIRECT(VLOOKUP($${destinationLetter}${r},DestinationMap,2,FALSE))`, true);
+  }
+
+  // Excel uses a single company and department per dropdown. Multiple values
+  // fall back to the scope-wide list and are checked on import.
+  const groups = new Map();
+  for (const o of audienceOptions) {
+    const company = itemLabel({ id: o.company_id, name: o.company_name });
+    for (const key of [company + "|", ...(o.department ? ["|" + o.department, company + "|" + o.department] : [])]) {
+      if (!groups.has(key)) groups.set(key, new Set([ALL_DESIGNATIONS]));
+      if (o.designation) groups.get(key).add(o.designation);
+    }
+  }
+  if (groups.size) {
+    let index = 2, start = 2;
+    for (const [key, roles] of groups) {
+      const name = "Roles_" + index;
+      listSheet.getCell("O" + index).value = key;
+      listSheet.getCell("P" + index).value = name;
+      let end = start;
+      for (const role of roles) listSheet.getCell("Q" + end++).value = role;
+      workbook.definedNames.add("Lists!$Q$" + start + ":$Q$" + (end - 1), name);
+      start = end;
+      index++;
+    }
+    workbook.definedNames.add("Lists!$O$2:$P$" + (index - 1), "RoleMap");
+    for (let r = 2; r <= MAX_ROWS + 1; r++) {
+      const company = "$" + letterOf("company") + r;
+      const department = "$" + letterOf("department") + r;
+      const key = `${company}&"|"&IF(${department}="${ALL_DEPARTMENTS}","",${department})`;
+      sheet.getCell(letterOf("designation") + r).dataValidation =
+        validation(`INDIRECT(IFERROR(VLOOKUP(${key},RoleMap,2,FALSE),"List_designation"))`, false);
+    }
   }
 
   const guide = workbook.addWorksheet("How to fill");

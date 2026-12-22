@@ -25,8 +25,10 @@ const groups = [
     { label: 'Unpaid Orders', to: '/service/unpaid-orders', icon: Coins },
     { label: 'Cancellations & Refunds', to: routes.service.cancellations, icon: XCircle },
   ] },
-  { label: 'External Services', links: [
-    { label: 'Clean and Restoration', to: '/service/external-enquiries', icon: Inbox },
+  { label: 'Essential', links: [
+    { label: 'Clean and Restoration', to: '/service/essential/clean-and-restoration/enquiries', icon: Inbox },
+  ] },
+  { label: 'Partner Services', links: [
     { label: 'Overview', to: '/service/partners/overview', icon: BriefcaseBusiness },
     { label: 'Partner Catalogue', to: '/service/partners/catalogue', icon: Layers },
     { label: 'Partner Assignments', to: '/service/partners/assignments', icon: UsersRound },

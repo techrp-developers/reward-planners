@@ -27,6 +27,12 @@ test('standalone app mounts service APIs at both the CRM and customer prefixes',
 });
 
 const contracts = {
+  'app/Essential/CleanAndRestoration/routes/customerRoutes.js': [
+    'GET /providers', 'GET /providers/:providerId/types',
+    'GET /providers/:providerId/types/:typeId/categories', 'GET /types',
+    'GET /types/:typeId/categories', 'GET /categories/:categoryId/form',
+    'POST /photos', 'POST /enquiries', 'GET /enquiries', 'GET /enquiries/:enquiryId',
+  ],
   'app/service/v1/routes/serviceManagerRoute.js': [
     'GET /dashboard/summary', 'GET /in-house/summary', 'GET /audit-logs',
     'GET /catalog/:kind', 'POST /catalog/:kind', 'PATCH /catalog/:kind/:id',
@@ -45,7 +51,7 @@ const contracts = {
     'POST /approve-service-cancellation/:serviceOrderId', 'POST /reject-service-cancellation/:serviceOrderId',
     'POST /cancel-service/:serviceOrderId',
   ],
-  'app/ExternalServices/CleaningResto/routes/adminRoutes.js': [
+  'app/Essential/CleanAndRestoration/routes/adminRoutes.js': [
     'GET /enquiries', 'GET /enquiries/:enquiryId',
     'PATCH /enquiries/:enquiryId/status', 'POST /enquiries/:enquiryId/activities',
   ],

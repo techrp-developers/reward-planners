@@ -25,7 +25,7 @@ const NOMINEE_FIELDS = [
   "identity_type", "identity_number", "email", "mobile", "address1", "address2", "address3",
   "city", "pin", "country",
 ];
-const DECLARATION = ["SE", "SP", "DC", "DS", "DP"];
+const DECLARATION = ["SE", "SP", "DC", "DS", "DP", "GD", "PM", "CD", "PO"]; // NSE Member Desk list
 
 const textFields = (names, max) => Object.fromEntries(names.map((name) => [name, str({ max })]));
 
@@ -104,7 +104,8 @@ const BANK_SHAPE = {
 
 const NOMINEE_SHAPE = {
   name: str({ required: true, max: 40 }),
-  relationship: str({ required: true, max: 20 }),
+  // NSE accepts the code only (01 to 23, see masters.js); a word such as MOTHER is rejected.
+  relationship: oneOf(Array.from({ length: 23 }, (_, i) => String(i + 1).padStart(2, "0")), { required: true }),
   applicable: str({ required: true, max: 6 }),
   dob: date(),
   minor_flag: oneOf(["Y", "N"], { required: true }),

@@ -18,13 +18,16 @@ const ENDPOINTS = Object.freeze({
   elog: v2("registration/eLOG"),
   elogBank: v2("registration/ELOGBANK"),
   aofImage: v2("fileupload/AOFIMG"),
+  fatcaImage: v2("fileupload/FATCAIMG"),
   cancelCheque: v2("fileupload/CANCELCHEQUE"),
   poaUpload: v2("fileupload/POA_UPLOAD"),
   clientBank: v2("registration/CLIENTBANKDTL"),
   getLink: report("GET_LINK"),
   resendComm: v2("registration/RESEND_COMM"),
-  // Verified live on UAT: this is the report that shows authorisation, FATCA and consent.
-  clientDetail: report("CLIENT_AUTHORIZATION"),
+  // NSE's own verdict on a client: ucc_status (Active/Inactive) and ucc_remediation. Verified live on UAT.
+  clientDetail: report("CLIENT_DETAIL_REPORT"),
+  // Fallback: authorisation, FATCA and consent flags. Has no ucc_status, so it never decides readiness.
+  clientAuth: report("CLIENT_AUTHORIZATION"),
   clientMaster: report("client_master_report"),
   // Masters
   masterDownload: report("MASTER_DOWNLOAD"),

@@ -25,7 +25,7 @@ const clientOnboardingReviewRoutes = require("./clientOnboardingReviewRoutes");
 const supportTicketRoutes = require("./supportTicketRoutes");
 const pollRoutes = require("./pollRoutes");
 const quizScheduleRoutes = require("./quizScheduleRoutes");
-const { adminRouter: externalServicesAdmin } = require("../app/ExternalServices/CleaningResto");
+const essential = require("../app/Essential");
 
 // dashboard Routes
 router.use("/manager/app-settings", require("./appSettingsRoute"));
@@ -65,6 +65,8 @@ router.use("/client-onboarding/reviews", clientOnboardingReviewRoutes);
 router.use("/manager", supportTicketRoutes);
 router.use("/polls", pollRoutes);
 router.use("/quiz-schedules", quizScheduleRoutes);
-router.use("/admin/external-services", externalServicesAdmin);
+router.use("/admin/essential", essential.adminRouter);
+// Previous dashboard builds still use this prefix.
+router.use("/admin/external-services", essential.cleanAndRestoration.adminRouter);
 
 module.exports = router;

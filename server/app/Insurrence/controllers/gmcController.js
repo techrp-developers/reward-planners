@@ -4,7 +4,11 @@ const { generateInvoicePDF } = require("../../../services/Invoice/pdf-service");
 class GmcController {
   async getGmcDetails(req, res) {
     try {
-      const userId = req.user?.user_id || 37;
+      const userId = req.user?.user_id;
+
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized user" });
+      }
 
       const gmcDetails = await GmcModel.getByUserId(userId);
 
@@ -23,46 +27,87 @@ class GmcController {
 
   async downloadGmcPdf(req, res) {
     try {
-      const userId = req.query.userId || req.user?.user_id || 37;
+      const userId = req.query.userId || req.user?.user_id;
+
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized user" });
+      }
+
       const gmcDetails = await GmcModel.getByUserId(userId);
 
       if (!gmcDetails) {
-        return res.status(404).send("No GMC Insurance Card found for this user");
+        return res
+          .status(404)
+          .send("No GMC Insurance Card found for this user");
       }
 
       const isValid = (name) => {
         if (!name) return false;
         const n = name.trim().toLowerCase();
-        return n !== "" && n !== "n/a" && n !== "—" && n !== "null" && n !== "undefined";
+        return (
+          n !== "" &&
+          n !== "n/a" &&
+          n !== "—" &&
+          n !== "null" &&
+          n !== "undefined"
+        );
       };
 
       const members = [];
       if (isValid(gmcDetails.name)) {
-        members.push({ name: gmcDetails.name, clientId: gmcDetails.client_id || "—", dob: gmcDetails.dob || "—" });
+        members.push({
+          name: gmcDetails.name,
+          clientId: gmcDetails.client_id || "—",
+          dob: gmcDetails.dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_1_name)) {
-        members.push({ name: gmcDetails.member_1_name, clientId: gmcDetails.member_1_client_id || "—", dob: gmcDetails.member_1_dob || "—" });
+        members.push({
+          name: gmcDetails.member_1_name,
+          clientId: gmcDetails.member_1_client_id || "—",
+          dob: gmcDetails.member_1_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_2_name)) {
-        members.push({ name: gmcDetails.member_2_name, clientId: gmcDetails.member_2_client_id || "—", dob: gmcDetails.member_2_dob || "—" });
+        members.push({
+          name: gmcDetails.member_2_name,
+          clientId: gmcDetails.member_2_client_id || "—",
+          dob: gmcDetails.member_2_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_3_name)) {
-        members.push({ name: gmcDetails.member_3_name, clientId: gmcDetails.member_3_client_id || "—", dob: gmcDetails.member_3_dob || "—" });
+        members.push({
+          name: gmcDetails.member_3_name,
+          clientId: gmcDetails.member_3_client_id || "—",
+          dob: gmcDetails.member_3_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_4_name)) {
-        members.push({ name: gmcDetails.member_4_name, clientId: gmcDetails.member_4_client_id || "—", dob: gmcDetails.member_4_dob || "—" });
+        members.push({
+          name: gmcDetails.member_4_name,
+          clientId: gmcDetails.member_4_client_id || "—",
+          dob: gmcDetails.member_4_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_5_name)) {
-        members.push({ name: gmcDetails.member_5_name, clientId: gmcDetails.member_5_client_id || "—", dob: gmcDetails.member_5_dob || "—" });
+        members.push({
+          name: gmcDetails.member_5_name,
+          clientId: gmcDetails.member_5_client_id || "—",
+          dob: gmcDetails.member_5_dob || "—",
+        });
       }
 
-      const membersHtml = members.map(m => `
+      const membersHtml = members
+        .map(
+          (m) => `
         <tr>
           <td style="width: 50%; font-size: 10px; padding: 4px 0; color: #ffffff;">${m.name.toUpperCase()}</td>
           <td style="width: 27%; font-size: 10px; padding: 4px 0; color: #ffffff;">${m.clientId}</td>
           <td style="width: 23%; font-size: 10px; padding: 4px 0; color: #ffffff;">${m.dob}</td>
         </tr>
-      `).join("");
+      `,
+        )
+        .join("");
 
       const isGroup = gmcDetails.policy_type === "Group Health Card";
 
@@ -298,7 +343,9 @@ class GmcController {
               </div>
             </div>
             
-            ${isGroup ? `
+            ${
+              isGroup
+                ? `
               <!-- GROUP CARD CONTENT -->
               <div class="policy-info">
                 <div class="policy-type">Policy Type : ${gmcDetails.policy_type || "Group Health Card"}</div>
@@ -316,7 +363,8 @@ class GmcController {
                   ${membersHtml}
                 </tbody>
               </table>
-            ` : `
+            `
+                : `
               <!-- PERSONAL CARD CONTENT -->
               <div class="policy-info">
                 <div class="policy-type">Policy Type : ${gmcDetails.policy_type || "Personal Health Card"}</div>
@@ -339,10 +387,13 @@ class GmcController {
               <div class="personal-family-bar">
                 Covered Family Members : ${members.length} Members
               </div>
-            `}
+            `
+            }
           </div>
 
-          ${isGroup ? `
+          ${
+            isGroup
+              ? `
             <!-- BACK CARD (Only for Group policies) -->
             <div class="ecard">
               <div class="back-header">
@@ -381,7 +432,9 @@ class GmcController {
                 </div>
               </div>
             </div>
-          ` : ""}
+          `
+              : ""
+          }
         </div>
       </body>
       </html>
@@ -390,56 +443,102 @@ class GmcController {
       const pdfBuffer = await generateInvoicePDF(htmlContent);
 
       res.setHeader("Content-Type", "application/pdf");
-      res.setHeader("Content-Disposition", `attachment; filename="care_ecard_${gmcDetails.policy_number}.pdf"`);
+      res.setHeader(
+        "Content-Disposition",
+        `attachment; filename="care_ecard_${gmcDetails.policy_number}.pdf"`,
+      );
       return res.send(pdfBuffer);
     } catch (error) {
       console.error("Download GMC PDF Error:", error);
-      return res.status(500).send("Failed to generate GMC PDF: " + error.message);
+      return res
+        .status(500)
+        .send("Failed to generate GMC PDF: " + error.message);
     }
   }
 
   async shareGmcPdfBase64(req, res) {
     try {
-      const userId = req.query.userId || req.user?.user_id || 37;
+      const userId = req.query.userId || req.user?.user_id;
+
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized user" });
+      }
+
       const gmcDetails = await GmcModel.getByUserId(userId);
 
       if (!gmcDetails) {
-        return res.status(404).json({ success: false, message: "No GMC Insurance Card found" });
+        return res
+          .status(404)
+          .json({ success: false, message: "No GMC Insurance Card found" });
       }
 
       const isValid = (name) => {
         if (!name) return false;
         const n = name.trim().toLowerCase();
-        return n !== "" && n !== "n/a" && n !== "—" && n !== "null" && n !== "undefined";
+        return (
+          n !== "" &&
+          n !== "n/a" &&
+          n !== "—" &&
+          n !== "null" &&
+          n !== "undefined"
+        );
       };
 
       const members = [];
       if (isValid(gmcDetails.name)) {
-        members.push({ name: gmcDetails.name, clientId: gmcDetails.client_id || "—", dob: gmcDetails.dob || "—" });
+        members.push({
+          name: gmcDetails.name,
+          clientId: gmcDetails.client_id || "—",
+          dob: gmcDetails.dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_1_name)) {
-        members.push({ name: gmcDetails.member_1_name, clientId: gmcDetails.member_1_client_id || "—", dob: gmcDetails.member_1_dob || "—" });
+        members.push({
+          name: gmcDetails.member_1_name,
+          clientId: gmcDetails.member_1_client_id || "—",
+          dob: gmcDetails.member_1_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_2_name)) {
-        members.push({ name: gmcDetails.member_2_name, clientId: gmcDetails.member_2_client_id || "—", dob: gmcDetails.member_2_dob || "—" });
+        members.push({
+          name: gmcDetails.member_2_name,
+          clientId: gmcDetails.member_2_client_id || "—",
+          dob: gmcDetails.member_2_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_3_name)) {
-        members.push({ name: gmcDetails.member_3_name, clientId: gmcDetails.member_3_client_id || "—", dob: gmcDetails.member_3_dob || "—" });
+        members.push({
+          name: gmcDetails.member_3_name,
+          clientId: gmcDetails.member_3_client_id || "—",
+          dob: gmcDetails.member_3_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_4_name)) {
-        members.push({ name: gmcDetails.member_4_name, clientId: gmcDetails.member_4_client_id || "—", dob: gmcDetails.member_4_dob || "—" });
+        members.push({
+          name: gmcDetails.member_4_name,
+          clientId: gmcDetails.member_4_client_id || "—",
+          dob: gmcDetails.member_4_dob || "—",
+        });
       }
       if (isValid(gmcDetails.member_5_name)) {
-        members.push({ name: gmcDetails.member_5_name, clientId: gmcDetails.member_5_client_id || "—", dob: gmcDetails.member_5_dob || "—" });
+        members.push({
+          name: gmcDetails.member_5_name,
+          clientId: gmcDetails.member_5_client_id || "—",
+          dob: gmcDetails.member_5_dob || "—",
+        });
       }
 
-      const membersHtml = members.map(m => `
+      const membersHtml = members
+        .map(
+          (m) => `
         <tr>
           <td style="width: 50%; font-size: 10px; padding: 4px 0; color: #ffffff;">${m.name.toUpperCase()}</td>
           <td style="width: 27%; font-size: 10px; padding: 4px 0; color: #ffffff;">${m.clientId}</td>
           <td style="width: 23%; font-size: 10px; padding: 4px 0; color: #ffffff;">${m.dob}</td>
         </tr>
-      `).join("");
+      `,
+        )
+        .join("");
 
       const isGroup = gmcDetails.policy_type === "Group Health Card";
 
@@ -674,7 +773,9 @@ class GmcController {
               </div>
             </div>
             
-            ${isGroup ? `
+            ${
+              isGroup
+                ? `
               <!-- GROUP CARD CONTENT -->
               <div class="policy-info">
                 <div class="policy-type">Policy Type : ${gmcDetails.policy_type || "Group Health Card"}</div>
@@ -692,7 +793,8 @@ class GmcController {
                   ${membersHtml}
                 </tbody>
               </table>
-            ` : `
+            `
+                : `
               <!-- PERSONAL CARD CONTENT -->
               <div class="policy-info">
                 <div class="policy-type">Policy Type : ${gmcDetails.policy_type || "Personal Health Card"}</div>
@@ -715,10 +817,13 @@ class GmcController {
               <div class="personal-family-bar">
                 Covered Family Members : ${members.length} Members
               </div>
-            `}
+            `
+            }
           </div>
 
-          ${isGroup ? `
+          ${
+            isGroup
+              ? `
             <!-- BACK CARD (Only for Group policies) -->
             <div class="ecard">
               <div class="back-header">
@@ -757,7 +862,9 @@ class GmcController {
                 </div>
               </div>
             </div>
-          ` : ""}
+          `
+              : ""
+          }
         </div>
       </body>
       </html>
@@ -769,11 +876,14 @@ class GmcController {
       return res.json({
         success: true,
         base64: base64,
-        filename: `care_ecard_${gmcDetails.policy_number}.pdf`
+        filename: `care_ecard_${gmcDetails.policy_number}.pdf`,
       });
     } catch (error) {
       console.error("Share GMC PDF Base64 Error:", error);
-      return res.status(500).json({ success: false, message: "Failed to generate base64 PDF: " + error.message });
+      return res.status(500).json({
+        success: false,
+        message: "Failed to generate base64 PDF: " + error.message,
+      });
     }
   }
 }

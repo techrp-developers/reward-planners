@@ -199,7 +199,7 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
     <fieldset><legend>Service settings</legend>
       <label>Default pricing mode<select name="pricing_mode" value={defaultMode} onChange={event => setDefaultMode(event.target.value as PricingMode)}>{choosablePricingModes(service?.pricing_mode).map(mode => <option key={mode.value} value={mode.value}>{mode.label}</option>)}</select>
         <small>{pricingModeHelp(defaultMode)} Variants use this unless they set their own mode.</small></label>
-      <label>Estimated processing days<input name="estimated_days" type="number" min="0" max="3650" defaultValue={service?.estimated_days ?? ''} /></label>
+      <label>Estimated processing days<input name="estimated_days" type="text" maxLength={100} placeholder="e.g. 5 or 2-7 days" defaultValue={service?.estimated_days ?? ''} /></label>
       <label>Featured<select name="is_featured" defaultValue={service?.is_featured || 0}><option value="0">No</option><option value="1">Yes</option></select></label>
     </fieldset>
     {service?.publication_status === 'published' && <label className="sm-checkbox"><input type="checkbox" name="confirm_live_change" />I confirm any pricing-mode change applies to customers immediately.</label>}
@@ -212,6 +212,7 @@ function BasicForm({ service, categories, categoryId, onSaved, onDirty }: { serv
 function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; onSaved: (message: string) => void; openSection: (section: Section, id: number) => void }) {
   const [editor, setEditor] = useState<Variant | 'new' | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null), [deleteError, setDeleteError] = useState('');
+  const [removeTestDrafts, setRemoveTestDrafts] = useState(false);
   const serviceId = data.service.id;
   const contentQuery = useServiceRead('content', 'detail', signal => getServiceContent(serviceId, signal), { serviceId, enabled: data.variants.length > 0 });
   const content: ServiceContent['by_variant'] | null = contentQuery.data?.by_variant ?? null;
@@ -225,13 +226,14 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
     return 'Content pending';
   };
   const deleteVariant = async (variant: Variant) => {
-    if (!window.confirm(`Permanently delete "${variant.title}"? This cannot be undone. Variants referenced by orders, carts, bundles, offers or pricing history cannot be deleted.`)) return;
+    if (!window.confirm(`Permanently delete "${variant.title}"? This cannot be undone. ${removeTestDrafts ? 'Also remove its test cart items and booking drafts. ' : ''}Removed configuration${removeTestDrafts ? ' and test records' : ''} will be retained in Activity Logs. Orders, bundles and offers still block deletion.`)) return;
     setDeletingId(variant.id);
     setDeleteError('');
     try {
       await api.delete(`${workspaceApi}/catalog/variants/${variant.id}`, {
-        data: { service_id: serviceId, reason: 'Deleted from Service Master' },
+        data: { service_id: serviceId, reason: removeTestDrafts ? 'Deleted test variant with test cart items and booking drafts' : 'Deleted from Service Master', ...(removeTestDrafts ? { remove_test_drafts: true } : {}) },
       });
+      setRemoveTestDrafts(false);
       onSaved(`Deleted variant "${variant.title}".`);
     } catch (err) {
       setDeleteError(workspaceError(err));
@@ -242,6 +244,7 @@ function VariantsPanel({ data, onSaved, openSection }: { data: ServiceDetail; on
   return <section className="sm-panel">
     <div className="sm-toolbar"><h2>Variants</h2><button className="sm-btn sm-primary" onClick={() => setEditor('new')}>Add variant</button></div>
     {deleteError && <ErrorState title="Variant not deleted" message={deleteError} />}
+    {(deleteError.includes('cart items') || deleteError.includes('booking drafts') || removeTestDrafts) && <label className="sm-checkbox"><input type="checkbox" checked={removeTestDrafts} disabled={deletingId !== null} onChange={event => setRemoveTestDrafts(event.target.checked)} />Also remove test cart items and booking drafts when deleting. I confirm these are test records.</label>}
     {data.variants.length ? <div className="sm-table-wrap"><table className="sm-table">
       <thead><tr><th>Variant</th><th className="sm-num">Pricing</th><th>Rewards configured</th><th>Content</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>{data.variants.map(variant => <tr key={variant.id}>

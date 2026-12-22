@@ -219,6 +219,61 @@ test("a PAN cannot be registered twice, and a refused UCC can be corrected", asy
   });
 });
 
+test("an inactive account can be corrected through UCC modification; PAN and active accounts cannot", async () => {
+  await withApp(async (app) => {
+    const { call, nse, repo } = app;
+    assert.equal((await call("POST", "/onboarding/ucc", { user: 1, body: uccInput() })).status, 201);
+    const registeredCode = nse.sent("ucc")[0].body.reg_details[0].client_code;
+
+    const newBank = [{ account_type: "SB", account_no: "50100504943821", ifsc: "HDFC0000029" }];
+    const changed = await call("POST", "/onboarding/ucc/modify", { user: 1, body: uccInput({ banks: newBank }) });
+    assert.equal(changed.status, 200);
+    // Same client code is re-sent, with the new bank in the first slot.
+    const sent = nse.sent("ucc")[1].body.reg_details[0];
+    assert.equal(sent.client_code, registeredCode);
+    assert.equal(sent.account_no_1, "50100504943821");
+    assert.equal(sent.ifsc_code_1, "HDFC0000029");
+    // The saved bank list now matches what NSE holds.
+    const banks = (await call("GET", "/banks", { user: 1 })).body.data;
+    assert.deepEqual(banks.map((bank) => bank.account_no), ["XXXX3821"]);
+    assert.equal(banks[0].is_default, true);
+
+    // The PAN cannot be swapped.
+    const other = await call("POST", "/onboarding/ucc/modify", { user: 1, body: uccInput({ primary_holder_pan: "AAAPL1234C", banks: newBank }) });
+    assert.equal(other.body.code, "PAN_CHANGE");
+
+    // A refusal leaves the saved registration alone.
+    nse.on("ucc", (body) => ({ reg_details: [{ ...body.reg_details[0], reg_status: "REG_FAILED", reg_remark: "Bad IFSC" }] }));
+    const refused = await call("POST", "/onboarding/ucc/modify", { user: 1, body: uccInput({ banks: [{ account_type: "SB", account_no: "111122223333", ifsc: "SBIN0000018" }] }) });
+    assert.equal(refused.status, 422);
+    assert.deepEqual((await call("GET", "/banks", { user: 1 })).body.data.map((bank) => bank.account_no), ["XXXX3821"]);
+    nse.reset("ucc");
+
+    // Once active, NSE wants the bank API instead.
+    await call("POST", "/onboarding/refresh", { user: 1 });
+    assert.equal((await call("POST", "/onboarding/ucc/modify", { user: 1, body: uccInput({ banks: newBank }) })).body.code, "UCC_ACTIVE");
+    assert.equal((await repo.findOne("investors", { user_id: 1 })).status, "ACTIVE");
+  });
+});
+
+test("refresh picks up FATCA and consent the investor finished on NSE's own page", async () => {
+  await withApp(async (app) => {
+    const { call, nse, repo } = app;
+    assert.equal((await call("POST", "/onboarding/ucc", { user: 1, body: uccInput() })).status, 201);
+    assert.equal((await repo.findOne("investors", { user_id: 1 })).consent_status, "PENDING");
+
+    const refreshed = await call("POST", "/onboarding/refresh", { user: 1 });
+    assert.equal(refreshed.body.data.fatca_status, "SUBMITTED");
+    assert.equal(refreshed.body.data.consent_status, "SUBMITTED");
+
+    // A report that says nothing never takes a finished step back.
+    nse.on("clientDetail", (body) => nse.report([{ client_code: body.client_code, auth_status: "-" }]));
+    const later = await call("POST", "/onboarding/refresh", { user: 1 });
+    assert.equal(later.body.data.consent_status, "SUBMITTED");
+    assert.equal(later.body.data.status, "REGISTERED");
+  });
+});
+
 test("a lost UCC response is verified with NSE, not resubmitted", async () => {
   await withApp(async (app) => {
     const { call, nse } = app;

@@ -188,6 +188,50 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     return reload(userId);
   }
 
+  /**
+   * Corrects the registration of a client that is not active yet (for example a wrong
+   * bank account). NSE refuses bank changes through the bank API for an inactive client
+   * ("KINDLY USE UCC MODIFICATION") and accepts the same registration call again for the
+   * same client code. Seen live on UAT: it succeeds but only takes effect once the
+   * investor authorises it again. The PAN cannot change.
+   *
+   * Local data is replaced only after NSE accepts, so a refusal or a lost reply leaves
+   * the saved registration as it was; the caller can retry.
+   */
+  async function modifyUcc(userId, body) {
+    const data = parseUcc(body);
+    const investor = await access.requireRegistered(repo, userId);
+    if (investor.status !== "REGISTERED") {
+      throw conflict("UCC_ACTIVE", "This account is already active. Use the bank account and profile services to change it.");
+    }
+    const pan = data.primary_holder_pan || "";
+    if (!pan || vault.fingerprint(pan) !== investor.pan_hash) {
+      throw conflict("PAN_CHANGE", "The PAN of a registered account cannot be changed");
+    }
+
+    const response = await nse.post("ucc", { reg_details: [buildUccRecord(data, investor.client_code)] });
+    const result = envelope.registration(response, "reg_details");
+
+    // Replace the saved bank accounts with the ones NSE now holds.
+    await repo.update("banks", { user_id: userId, status: "ACTIVE" }, { status: "DELETED", is_default: "N" });
+    for (const bank of data.banks) {
+      const row = bankRow(userId, bank);
+      const key = { user_id: userId, account_hash: row.account_hash };
+      if (!(await repo.update("banks", key, row))) await repo.insert("banks", row);
+    }
+    await setInvestor(investor, {
+      holder_name: [data.primary_holder_first_name, data.primary_holder_last_name].filter(Boolean).join(" "),
+      holding_nature: data.holding_nature,
+      client_type: data.client_type,
+      default_dp: data.default_dp || null,
+      paperless_flag: data.paperless_flag,
+      ucc_sealed: vault.seal(data),
+      ucc_reg_id: String(result.reg_id || investor.ucc_reg_id || ""),
+      status_remark: "Changes sent to NSE. The investor must authorise them again.",
+    });
+    return reload(userId);
+  }
+
   /** Settles a registration whose NSE response was lost. */
   async function reconcileUcc(userId) {
     const investor = await access.getInvestor(repo, userId);
@@ -229,6 +273,9 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
    * sent by the app, because NSE treats them as evidence of consent.
    */
   async function submitElog(userId, body, ipAddress) {
+    if (!config.elogEnabled) {
+      throw conflict("CONSENT_ON_NSE_PAGE", "Consent is given on the authorisation page. Open the authorisation link instead.");
+    }
     const { consent } = validate({ consent: bool({ required: true }) }, body);
     if (!consent) throw badRequest("The investor must give consent", { field: "consent" });
     const investor = await access.requireRegistered(repo, userId);
@@ -262,6 +309,26 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     }));
     await setInvestor(investor, { consent_status: "SUBMITTED" });
     return reload(userId);
+  }
+
+  /**
+   * The signed FATCA form of a NON-INDIVIDUAL client (company, trust, HUF and so on). The investor's own
+   * PAN is read from the saved registration, never from the request, so a file can only be filed for
+   * this account. Individuals give FATCA through the FATCA form instead and are refused here.
+   */
+  async function uploadFatcaImage(userId, body) {
+    const input = validate(FILE, body);
+    const investor = await access.requireRegistered(repo, userId);
+    const ucc = uccOf(investor);
+    if (String(ucc.tax_status) === "01") {
+      throw conflict("NOT_NON_INDIVIDUAL", "A FATCA image is only for companies and other non-individual accounts");
+    }
+    envelope.upload(await nse.post("fatcaImage", {
+      file_name: fileName(investor.client_code, "FATCA", input.file_extension),
+      pan_no: String(ucc.primary_holder_pan || "").toUpperCase(),
+      file_data: input.file_data,
+    }));
+    return { message: "FATCA image uploaded. NSE will review it." };
   }
 
   async function uploadPoa(userId, body) {
@@ -382,45 +449,75 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
   }
 
   /** Reads the activation state from NSE and stores it. */
+  /**
+   * Asks NSE where the account stands. The Client Detail report is NSE's own verdict: `ucc_status`
+   * (Active or Inactive) and `ucc_remediation`, which says in words what is still missing, for
+   * example "KYC Check is pending" or "FATCA Upload is pending". The account is ACTIVE only when
+   * NSE says so. That report can lag behind a registration made the same day, so the authorisation
+   * report is the fallback: it still syncs FATCA and consent, but it can never make an account ACTIVE.
+   */
   async function refreshStatus(userId) {
     const investor = await access.requireRegistered(repo, userId);
     const today = todayIso(now());
-    const response = await nse.post("clientDetail", {
-      from_date: dash(addDays(today, -7)), to_date: dash(today),
-      client_code: investor.client_code,
-    });
-    const row = access.onlyOwnRows(envelope.reportRows(response), investor.client_code)[0];
+    const window = { from_date: dash(addDays(today, -7)), to_date: dash(today), client_code: investor.client_code };
+    // NSE spells the same field differently across reports (eLOG vs elog), so keys are compared in lower case.
+    const ownRow = async (endpoint) => {
+      try {
+        const [first] = access.onlyOwnRows(envelope.reportRows(await nse.post(endpoint, window)), investor.client_code);
+        return first ? Object.fromEntries(Object.entries(first).map(([key, value]) => [key.toLowerCase(), value])) : null;
+      } catch (error) {
+        // "request data not found" means the report has nothing for this client yet, not that the call failed.
+        if (error instanceof MfError && error.code === "NSE_REJECTED" && /not found/i.test(error.message)) return null;
+        throw error;
+      }
+    };
+    let row = await ownRow("clientDetail");
+    const source = row ? "CLIENT_DETAIL" : "CLIENT_AUTHORIZATION";
+    if (!row) row = await ownRow("clientAuth");
     if (!row) return { ...publicInvestor(investor), nse: null };
 
-    const documentRemark = await checkDocuments(investor);
     const clean = (value) => String(value ?? "").trim() || null;
     const is = (value, word) => String(value ?? "").trim().toUpperCase() === word;
-    // Ready to invest once NSE reports the client authorised, FATCA on file, and a
-    // consent record (eLOG or signed form). Seen live on UAT: auth_status SUCCESS.
-    // Seen live on UAT: authorisation alone left NSE saying "Client status is inactive"
-    // while the bank was still PENDING, so the bank must also be past PENDING. NSE's
-    // other bank status words are not confirmed yet; anything unknown is treated as not ready.
-    const bankStatus = String(row.bank1_status ?? "").trim().toUpperCase();
-    const bankReady = Boolean(bankStatus) && !["PENDING", "REJECTED", "FAILED", "FAIL", "INVALID"].includes(bankStatus);
-    const active = is(row.auth_status, "SUCCESS") && is(row.first_holder_fatca_exists, "Y")
-      && (is(row.first_holder_elog_exists, "Y") || is(row.first_holder_aof_exists, "Y")) && bankReady;
-    const remark = [row.first_holder_auth_remarks, row.first_holder_fatca_remarks, row.first_holder_aof_elog_remarks]
+
+    // NSE is the record of what it holds: an investor may have finished FATCA or consent on
+    // NSE's own page, so a "PENDING" in our table is corrected from its report. Only upward:
+    // a missing flag proves nothing, so a SUBMITTED step is never taken back here.
+    const aofOnFile = is(row.first_holder_normal_aof_exists, "Y") || is(row.first_holder_direct_aof_exists, "Y") || is(row.first_holder_aof_exists, "Y");
+    const consentOnFile = is(row.first_holder_elog_exists, "Y") || aofOnFile;
+    const synced = {
+      ...(is(row.first_holder_fatca_exists, "Y") && investor.fatca_status !== "SUBMITTED" ? { fatca_status: "SUBMITTED" } : {}),
+      ...(consentOnFile && investor.consent_status !== "SUBMITTED" ? { consent_status: "SUBMITTED" } : {}),
+    };
+    if (Object.keys(synced).length) await setInvestor(investor, synced);
+    const documentRemark = await checkDocuments({ ...investor, ...synced });
+
+    const active = source === "CLIENT_DETAIL" && is(row.ucc_status, "ACTIVE");
+    const remediation = clean(row.ucc_remediation);
+    const authRemark = [row.first_holder_auth_remarks, row.first_holder_fatca_remarks, row.first_holder_aof_elog_remarks]
       .map((value) => String(value ?? "").trim()).filter(Boolean).join("; ");
     await setInvestor(investor, {
       status: active ? "ACTIVE" : "REGISTERED",
-      status_remark: remark.slice(0, 500) || documentRemark,
+      // An Active account has nothing outstanding from NSE, but a registrar's rejection of a document still shows.
+      status_remark: (active ? documentRemark : remediation || authRemark || documentRemark)?.slice(0, 500) || null,
       ...(active && !investor.activated_at ? { activated_at: sqlDateTime(now()) } : {}),
     });
     return {
       ...(await reload(userId)),
       nse: {
         ready: active,
-        remediation: clean(remark),
+        source,
+        ucc_status: clean(row.ucc_status),
+        remediation: active ? null : (remediation || clean(authRemark)),
         auth_status: clean(row.auth_status),
-        first_holder_auth_status: clean(row.first_holder_auth_status),
+        kyc_checked: clean(row.primary_holder_kyc_checked),
         kyc_status: clean(row.primary_holder_kyc_status),
-        fatca_exists: clean(row.first_holder_fatca_exists),
-        elog_exists: clean(row.first_holder_elog_exists),
+        // What NSE holds for this client, so support (and non-individual onboarding) can see what is missing.
+        documents: {
+          fatca: clean(row.first_holder_fatca_exists),
+          fatca_image: clean(row.first_holder_fatca_image_exists),
+          aof: aofOnFile ? "Y" : clean(row.first_holder_normal_aof_exists) || clean(row.first_holder_aof_exists),
+          consent_elog: clean(row.first_holder_elog_exists),
+        },
         bank_status: clean(row.bank1_status),
       },
     };
@@ -439,15 +536,42 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
       if (active || status === "SUBMITTED") return "DONE";
       return status === "FAILED" ? "FAILED" : "PENDING";
     };
+    // FATCA is a separate step for non-demat accounts only (NSE's own instruction). A demat account's
+    // FATCA comes from the depository, so the step is INCLUDED and never blocks the journey.
+    const fatcaOnNse = investor?.client_type === "D";
+    const fatcaState = fatcaOnNse && registered && !active && investor.fatca_status !== "SUBMITTED"
+      ? "INCLUDED" : documentState(investor?.fatca_status);
     const needsAof = Boolean(investor && (investor.paperless_flag === "P" || investor.holding_nature !== "SI"));
+    // Without eLOG access the investor consents on NSE's authorisation page, so there is no separate
+    // consent screen: INCLUDED means "happens during AUTHORIZATION". A signed form (AOF) is still its own step.
+    const consentOnNsePage = !config.elogEnabled && !needsAof;
+    const consentState = consentOnNsePage && registered && !active && investor.consent_status !== "SUBMITTED"
+      ? "INCLUDED" : documentState(investor?.consent_status);
+
+    // Without eLOG access the investor's consent is recorded on NSE's authorisation page, so a consent
+    // that NSE reports as on file means that page was completed: authorisation is done.
+    const authDone = active || (consentOnNsePage && investor?.consent_status === "SUBMITTED");
+    const authState = authDone ? "DONE" : registered ? "PENDING" : "LOCKED";
+    const fatcaDone = fatcaOnNse || investor?.fatca_status === "SUBMITTED";
+    const consentDone = investor?.consent_status === "SUBMITTED" || consentOnNsePage;
+    const activationState = active ? "DONE" : registered && fatcaDone && consentDone && authDone ? "IN_PROGRESS" : "LOCKED";
 
     const steps = [
       { key: "UCC_REGISTRATION", state: uccState, action: uccState === "VERIFYING" ? "POST /onboarding/ucc/reconcile" : "POST /onboarding/ucc" },
-      { key: "FATCA", state: documentState(investor?.fatca_status), action: "POST /onboarding/fatca" },
-      { key: "CONSENT", state: documentState(investor?.consent_status), action: needsAof ? "POST /onboarding/aof" : "POST /onboarding/consent" },
-      { key: "AUTHORIZATION", state: active ? "DONE" : registered ? "PENDING" : "LOCKED", action: "POST /links then POST /onboarding/refresh" },
+      {
+        key: "FATCA", state: fatcaState,
+        action: fatcaOnNse ? "Not needed for a demat account" : "POST /onboarding/fatca",
+      },
+      {
+        key: "CONSENT", state: consentState,
+        action: needsAof ? "POST /onboarding/aof" : consentOnNsePage ? "Given on the authorisation page (POST /links)" : "POST /onboarding/consent",
+      },
+      { key: "AUTHORIZATION", state: authState, action: "POST /links then POST /onboarding/refresh" },
+      // NSE's own checks (KYC check, due diligence for companies). Nothing for the investor to do but wait;
+      // the account's status_remark says what NSE is still waiting for.
+      { key: "ACTIVATION", state: activationState, action: "POST /onboarding/refresh" },
     ];
-    const next = steps.find((step) => step.state !== "DONE");
+    const next = steps.find((step) => !(["DONE", "INCLUDED"]).includes(step.state));
     return {
       account: publicInvestor(investor),
       ready_to_invest: Boolean(active),
@@ -457,7 +581,7 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
   }
 
   return {
-    clientCodeFor, kycStatus, kycRegister, registerUcc, reconcileUcc, submitFatca, submitElog, uploadAof,
+    clientCodeFor, kycStatus, kycRegister, registerUcc, modifyUcc, reconcileUcc, submitFatca, submitElog, uploadAof, uploadFatcaImage,
     uploadPoa, listBanks, addBank, removeBank, uploadCancelledCheque, bankElog, refreshStatus, journey,
   };
 }

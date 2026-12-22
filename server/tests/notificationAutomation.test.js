@@ -390,7 +390,7 @@ function deliveryDb({ preferences = { marketing_enabled: 1, engagement_enabled: 
     }
     if (/WHERE idempotency_key = \?/.test(sql)) return [[{ notification_id: 555 }]];
     if (/SELECT fcm_token FROM customer/.test(sql)) return [[{ fcm_token: null }]];
-    if (/FROM user_push_tokens\s+WHERE user_id/.test(sql)) return [devices];
+    if (/FROM user_push_tokens(?: upt)?\s+WHERE (?:upt\.)?user_id/.test(sql)) return [devices];
     if (/status = 'accepted'/.test(sql)) return [[{ total: 0 }]];
     return [[]];
   };

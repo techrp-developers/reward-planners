@@ -35,7 +35,7 @@ exports.list = async (req, res) => {
     const [rows] = await db.query(`${baseSelect} WHERE ${where} ORDER BY r.created_at DESC, r.request_id DESC LIMIT ? OFFSET ?`, [...params, limit, (page - 1) * limit]);
     return res.json({ success: true, total, rows: rows.map(({ video_key, ...row }) => ({ ...row, has_video: Boolean(video_key) })) });
   } catch (error) {
-    console.error("Return requests list failed:", error.code);
+    console.error("Return requests list failed:", error.code, error.sqlMessage || "");
     return res.status(500).json({ success: false, message: "Unable to load return requests" });
   }
 };

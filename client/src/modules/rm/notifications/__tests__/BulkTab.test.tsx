@@ -61,10 +61,13 @@ describe("Bulk upload campaigns", () => {
   it("downloads the template with dropdowns", async () => {
     const user = userEvent.setup();
     api.bulkSheet.mockResolvedValue(new Blob(["x"]));
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     URL.createObjectURL = vi.fn(() => "blob:x");
     URL.revokeObjectURL = vi.fn();
     render(<BulkTab meta={makeMeta()} nav={{ go: vi.fn() }} />);
     await user.click(screen.getByRole("button", { name: /Template \(\.xlsx/ }));
+    expect(click).toHaveBeenCalledOnce();
+    click.mockRestore();
     expect(api.bulkSheet).toHaveBeenCalledWith("template", "xlsx");
   });
 });
@@ -95,4 +98,21 @@ it("filters items and roles and requires a recheck before scheduling edits", asy
   expect((screen.getByRole("button", { name: /Create & schedule/ }) as HTMLButtonElement).disabled).toBe(true);
   await user.click(screen.getByRole("button", { name: /Recheck edits and/ }));
   expect(api.bulkUpload.mock.calls.at(-1)?.[1]).toMatchObject({ commit: false, edits: { 2: { destination_id: "3" } } });
+});
+
+it("lets an RM recheck global rows against assignments without changing selected companies or scheduling", async () => {
+  const user = userEvent.setup();
+  const global = row({ audience: "All companies", input: { designation: "Lead" }, status: "invalid", recipients: null });
+  const selected = row({ row_number: 3, audience: "Selected companies", input: { company: "Acme [#7]" } });
+  api.bulkUpload.mockResolvedValueOnce({ committed: false, options: {}, rows: [global, selected], summary: summary() })
+    .mockResolvedValueOnce({ committed: false, options: {}, rows: [row({ audience: "My assigned companies" }), selected], summary: summary({ ready: 2, invalid: 0 }) });
+  render(<BulkTab meta={makeMeta({ scope: { global: false, companyCount: 1, assignmentsAvailable: true } })} nav={{ go: vi.fn() }} />);
+  const file = new File(["x"], "plan.xlsx");
+  await user.upload(screen.getByLabelText(/Filled sheet/), file);
+  await user.click(screen.getByRole("button", { name: /Upload and check/ }));
+  await user.click(await screen.findByRole("button", { name: /Use My assigned companies and recheck 1/ }));
+  expect(api.bulkUpload).toHaveBeenLastCalledWith(file, {
+    commit: false, schedule: true, confirmLarge: false, edits: { 2: { audience: "My assigned companies" } },
+  });
+  expect(await screen.findByText("My assigned companies")).toBeTruthy();
 });

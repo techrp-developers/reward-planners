@@ -13,7 +13,12 @@ function parseDate(dateStr) {
 class ClaimsController {
   async submitEnquiry(req, res) {
     try {
-      const userId = req.user?.user_id || 37; // Fallback to 37 for local development
+      const userId = req.user?.user_id;
+
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized user" });
+      }
+
       const {
         claim_type,
         hospital_name,
@@ -25,13 +30,19 @@ class ClaimsController {
         discharge_date,
         actual_cost,
         acc_number,
-        ifsc_code
+        ifsc_code,
       } = req.body;
 
-      if (!claim_type || !hospital_name || !diagnosis || !admission_date || !contact_no) {
+      if (
+        !claim_type ||
+        !hospital_name ||
+        !diagnosis ||
+        !admission_date ||
+        !contact_no
+      ) {
         return res.status(400).json({
           success: false,
-          message: "Required fields are missing"
+          message: "Required fields are missing",
         });
       }
 
@@ -50,37 +61,43 @@ class ClaimsController {
         discharge_date: parsedDischargeDate,
         actual_cost: actual_cost ? parseFloat(actual_cost) : null,
         acc_number,
-        ifsc_code
+        ifsc_code,
       });
 
       return res.json({
         success: true,
         message: "Enquiry submitted successfully",
-        data: { insertId }
+        data: { insertId },
       });
     } catch (error) {
       console.error("Submit Enquiry Error:", error);
       return res.status(500).json({
         success: false,
-        message: "Failed to submit enquiry"
+        message: "Failed to submit enquiry",
       });
     }
   }
 
   async getEnquiries(req, res) {
     try {
-      const userId = req.user?.user_id || 37; // Fallback to 37 for local development
+      const userId = req.user?.user_id;
+
+      if (!userId) {
+        return res.status(401).json({ message: "Unauthorized user" });
+      }
+
+      // Fallback to 37 for local development
       const enquiries = await ClaimsModel.getEnquiriesByUserId(userId);
 
       return res.json({
         success: true,
-        data: enquiries
+        data: enquiries,
       });
     } catch (error) {
       console.error("Get Enquiries Error:", error);
       return res.status(500).json({
         success: false,
-        message: "Failed to fetch enquiries"
+        message: "Failed to fetch enquiries",
       });
     }
   }

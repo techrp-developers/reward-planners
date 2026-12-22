@@ -1,5 +1,8 @@
 const db = require("../../../config/database");
 const crypto = require("node:crypto");
+const { effectivePreferences } = require("../utils/notificationPolicy");
+const { checkPromotionalEligibility } = require("../utils/notificationTemplate");
+const { minutesInZone, zonedParts } = require("../utils/campaignSchedule");
 const Bulk = require("../utils/campaignBulk");
 const CampaignModel = require("../models/notificationCampaignModel");
 const AudienceModel = require("../models/notificationAudienceModel");
@@ -1134,6 +1137,23 @@ class RmNotificationController {
     }
   }
 
+  async cancelCampaigns(req, res) {
+    const ids = req.body?.ids;
+    if (!Array.isArray(ids) || !ids.length || ids.length > 100 || ids.some(id => !Number.isSafeInteger(id) || id <= 0)) {
+      return res.status(400).json({ success: false, message: "Choose 1 to 100 valid campaign IDs." });
+    }
+    try {
+      const cancelled = [];
+      for (const id of new Set(ids)) {
+        const result = await this.callInternal("cancelCampaign", req, { params: { id: String(id) } });
+        if (result.body?.success) cancelled.push(id);
+      }
+      return res.json({ success: true, data: { cancelled } });
+    } catch (error) {
+      return handleError(res, error, "cancel campaigns");
+    }
+  }
+
   async cancelCampaign(req, res) {
     try {
       const campaign = await this.loadManaged(req, res, "cancel");
@@ -1643,16 +1663,30 @@ class RmNotificationController {
         if (!errors.length) {
           const audienceKey = JSON.stringify([value.audience_type, value.audience_filter]);
           if (!audienceTotals.has(audienceKey)) {
-            audienceTotals.set(audienceKey, await AudienceModel.preview(value.audience_type, value.audience_filter, scope));
+            audienceTotals.set(audienceKey, await AudienceModel.bulkPreferences(value.audience_type, value.audience_filter, scope));
           }
-          const preview = audienceTotals.get(audienceKey);
-          recipients = preview.total;
-          const consented = preview[value.category + "Consented"];
-          if (consented < recipients) warnings.push(consented + " employees currently allow this category.");
+          recipients = 0;
+          let quiet = 0, excluded = 0;
+          const nowMinutes = minutesInZone(value.scheduled_at, EMPLOYEE_TIMEZONE);
+          for (const group of audienceTotals.get(audienceKey)) {
+            const size = Number(group.employees);
+            recipients += size;
+            const effective = effectivePreferences(value.category, group);
+            const reason = effective.reason || checkPromotionalEligibility({
+              category: value.category, preferences: effective.preferences, nowMinutes,
+            }).reason;
+            if (reason === "quiet_hours") quiet += size;
+            else if (reason) excluded += size;
+          }
+          if (excluded) warnings.push(excluded + " employees currently lack consent for this category.");
+          if (quiet) warnings.push(quiet + " employees currently have quiet hours at the scheduled time.");
           if (!recipients) errors.push("This audience has no active employees.");
           else if (recipients > LARGE_SEND_THRESHOLD) warnings.push(`Reaches ${recipients} employees.`);
         }
+        const employee = value.scheduled_at && zonedParts(value.scheduled_at, EMPLOYEE_TIMEZONE);
+        const employeeTime = employee && [employee.year, employee.month, employee.day, employee.hour, employee.minute].map(n => String(n).padStart(2, "0"));
         rows.push({
+          employeeTime: employeeTime && employeeTime.slice(0, 3).join("-") + " " + employeeTime.slice(3).join(":"),
           input: Bulk.rowInput(sheetRow), ...labels,
           expiry_date: body.expiry_date || "", expiry_time: body.expiry_date ? body.expiry_time || "23:59" : "",
           row_number: sheetRow.row_number, name: body.name, module: labels.module, category: labels.category, category_value: body.category,
@@ -1666,14 +1700,14 @@ class RmNotificationController {
       const perDay = new Map();
       for (const row of rows.filter((item) => item.status === "ready")) {
         const group = row.category_value === "announcement" ? "announcement" : "promotional";
-        const dayKey = `${row.send_date}|${group}`;
+        const dayKey = `${row.employeeTime.slice(0, 10)}|${group}`;
         perDay.set(dayKey, (perDay.get(dayKey) || 0) + 1);
       }
       for (const row of rows.filter((item) => item.status === "ready")) {
         const group = row.category_value === "announcement" ? "announcement" : "promotional";
-        const count = perDay.get(`${row.send_date}|${group}`);
+        const count = perDay.get(`${row.employeeTime.slice(0, 10)}|${group}`);
         if (count > caps[group]) {
-          row.warnings.push(`${count} ${group === "announcement" ? "announcements" : "Marketing/Engagement campaigns"} on ${row.send_date}. Each employee receives at most ${caps[group]} a day; the later ones are skipped for employees who already reached the limit.`);
+          row.warnings.push(`${count} ${group === "announcement" ? "announcements" : "Marketing/Engagement campaigns"} on ${row.employeeTime.slice(0, 10)} (${EMPLOYEE_TIMEZONE}). Each employee receives at most ${caps[group]} a day; the later ones are skipped for employees who already reached the limit.`);
         }
       }
       const ready = rows.filter((row) => row.status === "ready");
@@ -1681,20 +1715,20 @@ class RmNotificationController {
       const summary = () => ({
         total: rows.length, ready: ready.length, invalid: rows.length - ready.length, large, large_threshold: LARGE_SEND_THRESHOLD,
         with_warnings: rows.filter((row) => row.warnings.length).length,
-        first_send: ready.map((row) => `${row.send_date} ${row.send_time}`).sort()[0] || null,
-        last_send: ready.map((row) => `${row.send_date} ${row.send_time}`).sort().at(-1) || null,
+        first_send: ready.map((row) => row.employeeTime).sort()[0] || null,
+        last_send: ready.map((row) => row.employeeTime).sort().at(-1) || null,
         scheduled: rows.filter((row) => row.result === "scheduled").length,
         drafts: rows.filter((row) => row.result === "draft").length,
         failed: rows.filter((row) => row.result === "failed").length,
       });
-      const publicRows = () => rows.map(({ body, category_value, ...row }) => row);
+      const publicRows = () => rows.map(({ body, category_value, employeeTime, ...row }) => row);
       const review = crypto.createHash("sha256").update(JSON.stringify(ready.map((r) => [r.body, r.recipients]))).digest("hex");
       if (!commit) {
         const lists = Bulk.lists();
         lists.audiences = lists.audiences.filter(({ value }) => value === "company" || value === (scope.global ? "all_companies" : "assigned_companies"));
         return res.json({ success: true, data: { committed: false, schedule, summary: summary(), rows: publicRows(), options: { ...options, lists }, review } });
       }
-      if (req.body.review && req.body.review !== review) {
+      if (req.body.review !== review) {
         return res.status(409).json({ success: false, message: "Ready rows or recipient counts changed. Check the file again before confirming." });
       }
 

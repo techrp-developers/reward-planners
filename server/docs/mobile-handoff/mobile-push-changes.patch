@@ -175,7 +175,8 @@ index 5335f13..f5033d3 100644
        channelId: CHANNEL_ID,
        importance: AndroidImportance.HIGH,
        pressAction: { id: "default" },
-       smallIcon: "ic_launcher",
+-      smallIcon: "ic_launcher",
++      smallIcon: "ic_stat_notification",
        sound: "default",
 +      // Rich image when available; Notifee falls back to text if it fails to load.
 +      ...(imageUrl ? { largeIcon: imageUrl, style: { type: AndroidStyle.BIGPICTURE, picture: imageUrl } } : {}),
@@ -322,3 +323,22 @@ index 16c15b8..0c68e71 100644
        
  
      </AppStack.Navigator>
+diff --git a/android/app/src/main/res/drawable/ic_stat_notification.xml b/android/app/src/main/res/drawable/ic_stat_notification.xml
+new file mode 100644
+--- /dev/null
++++ b/android/app/src/main/res/drawable/ic_stat_notification.xml
+@@ -0,0 +1,14 @@
++<vector xmlns:android="http://schemas.android.com/apk/res/android"
++    android:width="24dp"
++    android:height="24dp"
++    android:viewportWidth="24"
++    android:viewportHeight="24">
++    <!-- Reward Planners gift and sparkles, simplified for the status bar. -->
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M4,9H11V12H4Z M13,9H20V12H13Z M5,13H11V21H5Z M13,13H19V21H13Z" />
++    <path android:fillColor="#00000000" android:strokeColor="#FFFFFFFF"
++        android:strokeWidth="1.7" android:strokeLineJoin="round"
++        android:pathData="M12,8L8,7C4,6 7,1 10,4Z M12,8L16,7C20,6 17,1 14,4Z" />
++    <path android:fillColor="#FFFFFFFF"
++        android:pathData="M3,4L3.6,5.4L5,6L3.6,6.6L3,8L2.4,6.6L1,6L2.4,5.4Z M21,3L21.6,4.4L23,5L21.6,5.6L21,7L20.4,5.6L19,5L20.4,4.4Z" />
++</vector>

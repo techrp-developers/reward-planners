@@ -248,6 +248,7 @@ class ServiceCartController {
         },
       });
     } catch (err) {
+      console.error("Service cart load failed:", err.code, err.sqlMessage || err.message);
       res.status(500).json({ success: false, message: err.message });
     }
   }

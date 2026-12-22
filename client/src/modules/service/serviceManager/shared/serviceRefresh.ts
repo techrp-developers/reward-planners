@@ -12,7 +12,7 @@ export const serviceNamespace = 'service-manager';
 export const ServiceRefreshContext = createContext<{ client: QueryClient; userId: number } | null>(null);
 
 export type ServiceReadGroup = 'overview' | 'categories' | 'catalogue' | 'master' | 'service' | 'content' | 'pricing'
-  | 'documents' | 'booking' | 'history' | 'activity' | 'home' | 'banners' | 'orders' | 'enquiries' | 'cancellations' | 'unpaid' | 'external';
+  | 'documents' | 'booking' | 'history' | 'activity' | 'home' | 'banners' | 'orders' | 'enquiries' | 'cancellations' | 'unpaid' | 'cleanAndRestoration';
 export type ServiceChange = { group: ServiceReadGroup; serviceId?: number };
 
 const isClientError = (error: unknown) => axios.isAxiosError(error) && Boolean(error.response)
@@ -78,12 +78,12 @@ export function changedServiceReads(url: string, method: string, body: unknown, 
   const result = response && typeof response === 'object' ? response as Record<string, unknown> : {};
   const saved = result.data && typeof result.data === 'object' ? result.data as Record<string, unknown> : {};
   if (result.success === false) return [];
-  if (path.startsWith('/admin/external-services/enquiries')) return groups('external');
+  if (path.startsWith('/admin/essential/clean-and-restoration/enquiries')) return groups('cleanAndRestoration');
   if (/^\/order\/[^/]*(cancel|refund)/.test(path)) return groups('orders', 'cancellations', 'unpaid', 'overview');
   if (module === 'service-enquiry') return groups('enquiries', 'overview');
   if (module === 'service-orders') return groups('orders', 'overview', 'unpaid');
   if (module.includes('cancellation')) return groups('cancellations', 'orders', 'overview', 'unpaid');
-  if (module.includes('cleaning') || module.includes('resto')) return groups('external');
+  if (module.includes('cleaning') || module.includes('resto')) return groups('cleanAndRestoration');
   if (module !== 'service-manager') return [];
   if (area === 'home') {
     if (['media', 'preview'].includes(resource) || id === 'validate') return [];
