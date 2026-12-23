@@ -129,13 +129,6 @@ exports.move = async (req, res, next) => {
   try {
     const quiz = await model.find(from);
     if (!quiz) return res.status(404).json({ success: false, message: "No quiz on this date" });
-    const started = (date) => date === now.date && `${String(quiz.start_time).slice(0, 5)}:00` <= now.time;
-    if (quiz.status === "published" && started(from)) {
-      return res.status(409).json({ success: false, message: "A live quiz cannot be moved" });
-    }
-    if (quiz.status === "published" && started(to)) {
-      return res.status(409).json({ success: false, message: "That start time has already passed today. Pick a later date." });
-    }
     await model.move(from, to, req.user.user_id);
     return res.json({ success: true, message: "Quiz moved" });
   } catch (error) {

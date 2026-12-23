@@ -231,7 +231,7 @@ function UpcomingList({ items, kind, now, questionCount, onOpen, onMoved }: Upco
           <button type="button" disabled={busy} onClick={() => { setMoving(null); setTarget(""); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">Cancel</button>
         </> : <>
           <button type="button" onClick={() => onOpen(item.quiz_date)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">Open</button>
-          {!live && <button type="button" onClick={() => { setMoving(item.quiz_date); setTarget(""); }} className="rounded-lg border border-purple-200 px-3 py-2 text-sm font-medium text-[#852BAF] hover:bg-purple-50">Change date</button>}
+          <button type="button" onClick={() => { setMoving(item.quiz_date); setTarget(""); }} className="rounded-lg border border-purple-200 px-3 py-2 text-sm font-medium text-[#852BAF] hover:bg-purple-50">Change date</button>
         </>}
       </li>;
     })}
