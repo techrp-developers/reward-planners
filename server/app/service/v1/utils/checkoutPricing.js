@@ -40,6 +40,7 @@ async function priceStandaloneLines(items, conn, { onEnquiry = 'throw' } = {}) {
     const quote = quoteLine(config, { offerPrice: offerFee });
     Object.assign(item, {
       pricing_mode: config.pricing_mode, pricing_config: config, pricing: publicQuote(quote),
+      display_price: quote.display_price,
       price: Number(quote.payable_without_redemption),
       regular_price: Number(quoteLine(config).payable_without_redemption),
       rewards: quote.rewards,
@@ -113,6 +114,7 @@ function billLine(item, states) {
     const regular = item.regular_price != null ? M.paise(String(Number(item.regular_price).toFixed(2))) : service;
     const split = splitGst(q.gst_amount, states || {});
     return { ...base, pricing_mode: 'fixed_price', gst_configured: true, gst_inclusive: Boolean(q.tax_inclusive),
+      display_price: q.display_price, mrp_excl_gst: q.mrp_excl_gst, rp_deduction: q.rp_deduction,
       professional_fee: q.professional_fee, effective_professional_fee: q.effective_professional_fee,
       regular_price: dec(regular), promo_discount: dec(regular - service), service_price: dec(service),
       rp_benefit: dec(service - final), taxable_amount: q.taxable_amount, gst_rate: q.gst_rate, gst_amount: q.gst_amount,
@@ -125,6 +127,7 @@ function billLine(item, states) {
   const service = final + coins * 100n;
   const regular = item.regular_price != null ? M.paise(String(Number(item.regular_price).toFixed(2))) : service;
   return { ...base, pricing_mode: item.bundle_id ? 'bundle' : 'legacy', gst_configured: false, gst_inclusive: true,
+    display_price: dec(service), mrp_excl_gst: null, rp_deduction: dec(coins * 100n),
     professional_fee: null, effective_professional_fee: null,
     regular_price: dec(regular > service ? regular : service), promo_discount: dec(regular > service ? regular - service : 0n), service_price: dec(service),
     rp_benefit: dec(coins * 100n), taxable_amount: null, gst_rate: null, gst_amount: null, cgst_amount: null, sgst_amount: null, igst_amount: null, supply_type: null,
@@ -145,6 +148,8 @@ function buildBill(items, states = null) {
   const taxed = lines.filter(line => line.gst_configured);
   const taxTotal = key => (taxed.length ? sumOrNull(taxed.map(line => times(line, key))) : null);
   const totals = {
+    // Use rp_deduction with the actual GST below. rp_benefit also includes any GST saving.
+    display_price: dec(total('display_price')), rp_deduction: dec(total('rp_deduction')),
     regular_price: dec(total('regular_price')), promo_discount: dec(total('promo_discount')), service_price: dec(total('service_price')),
     rp_coins: lines.reduce((sum, line) => sum + line.rp_coins * line.quantity, 0), rp_benefit: dec(total('rp_benefit')),
     taxable_amount: taxTotal('taxable_amount') === null ? null : dec(taxTotal('taxable_amount')),

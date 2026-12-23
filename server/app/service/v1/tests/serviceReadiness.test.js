@@ -143,3 +143,23 @@ test('zero-payable settlement is refused unless explicitly enabled (before any d
   await assert.rejects(settleZeroPayable(conn, { parentOrderId: 'x', userId: 1 }), e => e.code === 'SERVICE_ZERO_PAYABLE_DISABLED' && e.status === 503);
   if (saved !== undefined) process.env.SERVICE_ZERO_PAYABLE_ENABLED = saved;
 });
+
+test('card price excludes GST and statutory fees and stays unchanged after redemption', () => {
+  const { quoteLine } = require('../utils/servicePricing');
+  const { buildBill } = require('../utils/checkoutPricing');
+  for (const inclusive of [0, 1]) {
+    const config = fixed(inclusive ? '1180' : '1000', { price_includes_gst: inclusive, govt_fee_type: 'fixed', govt_fee: '75',
+      can_redeem_reward: 1, redemption_type: 'fixed', redemption_value: '100' });
+    const card = pricingFromConfig(config, null, on);
+    assert.equal(card.display_price, '1000.00');
+    assert.equal(card.payable, '1255.00');
+    for (const treatment of ['discount', 'payment']) {
+      const quote = quoteLine(config, { redeemCoins: 100, treatment });
+      const { totals } = buildBill([{ quote, redeem_coins: 100, final_price: quote.final_payable_amount }]);
+      assert.equal(totals.display_price, card.display_price);
+      assert.equal(totals.govt_fee, '75.00');
+      assert.equal((1075 + Number(totals.gst_amount) - Number(totals.rp_deduction)).toFixed(2), totals.final_payable);
+      assert.equal(totals.final_payable, !inclusive && treatment === 'discount' ? '1137.00' : '1155.00');
+    }
+  }
+});
