@@ -553,7 +553,7 @@ export default function Onboarding() {
         return value ? "" : "Select vendor type";
 
       case "gstin":
-        return value.trim() ? "" : "GSTIN is required";
+        return "";
 
       case "panNumber":
         if (!value.trim()) return "PAN Number is required";
@@ -1126,7 +1126,6 @@ export default function Onboarding() {
                 label="GSTIN"
                 value={formData.gstin}
                 onChange={handleChange}
-                required
               />
               <FormInput
                 id="panNumber"
