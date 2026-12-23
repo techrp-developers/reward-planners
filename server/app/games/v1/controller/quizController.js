@@ -95,7 +95,7 @@ exports.leaderboard = async (req, res) => {
   try {
     const [rows] = await db.execute(`SELECT p.user_id, c.name, p.best_score AS score, p.total_games
       FROM quiz_players p JOIN customer c ON c.user_id = p.user_id
-      WHERE p.best_score IS NOT NULL AND c.status = 1 ORDER BY p.best_score DESC, p.user_id ASC LIMIT 20`);
+      WHERE p.best_score IS NOT NULL AND c.status = 1 ORDER BY p.best_score DESC, p.user_id ASC LIMIT 10`);
     const [[player]] = await db.execute(
       'SELECT state, UNIX_TIMESTAMP(updated_at) * 1000 AS updated_ms FROM quiz_players WHERE user_id = ?',
       [req.user.user_id],
