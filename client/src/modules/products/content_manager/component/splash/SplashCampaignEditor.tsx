@@ -356,7 +356,7 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
                 </select>
               </label>}
               {source === "new" || editing
-                ? <ArtworkField file={file} existingUrl={entryImage(entry)} onFile={chooseFile} error={errors.artwork} replace={editing} />
+                ? <ArtworkField file={file} existingUrl={entryImage(entry)} onFile={chooseFile} error={errors.artwork} replace={editing} banner={isBanner} />
                 : <ExistingContentPicker selected={entry} onSelect={chooseExisting} error={errors.artwork} />}
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="sm:col-span-2"><span className={label}>Campaign title *</span>
@@ -518,7 +518,23 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function ArtworkField({ file, existingUrl, onFile, error, replace }: { file: File | null; existingUrl: string | null; onFile: (file: File | null) => void; error?: string; replace: boolean }) {
+function ArtworkField({ file, existingUrl, onFile, error, replace, banner = false }: { file: File | null; existingUrl: string | null; onFile: (file: File | null) => void; error?: string; replace: boolean; banner?: boolean }) {
+  // Size of the chosen file, to tell the manager whether it fits the phone-shaped splash.
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    setSize(null);
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => setSize({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const ratio = size ? size.h / size.w : 0;
+  const fit = !size ? null
+    : size.w === 1080 && size.h === 2400 ? "exact"
+    : ratio >= 2.1 && ratio <= 2.3 && size.w >= 1080 ? "good"
+    : ratio < 2.1 ? "short" : "tall";
   return (
     <div>
       <span className={label}>{replace ? "Campaign image" : "Upload campaign image *"}</span>
@@ -526,10 +542,35 @@ function ArtworkField({ file, existingUrl, onFile, error, replace }: { file: Fil
         {existingUrl && !file ? <img src={existingUrl} alt="" className="h-16 w-16 rounded-lg object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-lg bg-white text-purple-400"><FiUpload size={22} /></span>}
         <span className="text-sm">
           <span className="block font-semibold text-slate-800">{file ? file.name : replace ? "Replace the image" : "Choose an image"}</span>
-          <span className="text-xs text-slate-500">JPG, PNG or WebP, at least 600×300, up to 5 MB. Recommended 1080×1920 for splash and popups.</span>
+          <span className="text-xs text-slate-500">{banner
+            ? "JPG, PNG or WebP, at least 600×300, up to 5 MB."
+            : "Recommended 1080 × 2400 px (9:20, portrait). JPG or PNG under about 800 KB; at least 600×300, up to 5 MB."}</span>
         </span>
         <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => onFile(e.target.files?.[0] || null)} />
       </label>
+      {!banner && <div className="mt-3 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[110px_1fr]">
+        <div aria-hidden="true" className="mx-auto flex h-[244px] w-[110px] flex-col overflow-hidden rounded-xl border-2 border-slate-300 text-[9px] font-semibold">
+          <div className="flex h-[24px] items-center justify-center bg-slate-200 text-slate-500">240 px</div>
+          <div className="flex flex-1 flex-col items-center justify-center bg-purple-100 px-1 text-center text-purple-800">SAFE ZONE<br />1080 × 1920</div>
+          <div className="flex h-[24px] items-center justify-center bg-slate-200 text-slate-500">240 px</div>
+        </div>
+        <div className="space-y-2 text-xs text-slate-600">
+          <p className="text-sm font-semibold text-slate-800">Splash image guideline</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li><b>Size:</b> 1080 × 2400 px, portrait (9:20). Run the design to every edge, with no borders.</li>
+            <li><b>Top 240 px:</b> background only. The status bar and the Skip button sit here.</li>
+            <li><b>Middle 1080 × 1920 safe zone:</b> logo, title, offer text and products. Keep text about 60 px from the sides.</li>
+            <li><b>Bottom 240 px:</b> background only. It may be trimmed on shorter phones.</li>
+            <li>Have a 1080 × 1920 design? Use it as the centre band and extend the background 240 px at the top and bottom.</li>
+          </ul>
+          {fit && <p role="status" className={`rounded-lg px-3 py-2 font-semibold ${fit === "exact" || fit === "good" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+            Your image is {size!.w} × {size!.h} px. {fit === "exact" ? "Perfect fit."
+              : fit === "good" ? "Phone-shaped; it fills the screen."
+              : fit === "short" ? "Shorter than modern phones, so it shows with bands or gets cut. Use 1080 × 2400 px."
+              : "Taller than 9:20, so more of the top and bottom is trimmed. Use 1080 × 2400 px."}
+          </p>}
+        </div>
+      </div>}
       {error && <FieldError text={error} />}
     </div>
   );
