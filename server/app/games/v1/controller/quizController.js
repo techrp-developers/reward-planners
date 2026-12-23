@@ -2,6 +2,7 @@ const { randomUUID } = require('crypto');
 const db = require('../../../../config/database');
 const policy = require('../quizPolicy');
 const { liveQuestions } = require('../quizSchedule');
+const { awardQuizCoins } = require('../quizRewards');
 const parseJSON = value => typeof value === 'string' ? JSON.parse(value) : value;
 
 // Lock one player row for every mutation: concurrent requests cannot double-score
@@ -55,6 +56,7 @@ async function mutate(req, res, operation) {
     }
     policy.expire(state, now);
     const finished = !wasCompleted && state.status === 'completed';
+    if (finished) state.coinsEarned = await awardQuizCoins(connection, userId, state);
     await connection.execute(
       `UPDATE quiz_players SET state = ?, best_score = CASE WHEN ? THEN GREATEST(COALESCE(best_score, ?), ?) ELSE best_score END,
        total_games = total_games + ? WHERE user_id = ?`,
