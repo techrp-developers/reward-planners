@@ -311,6 +311,31 @@ async function generateInvoice(parentOrderId) {
     if (meta) doc.fontSize(8).fillColor(secondaryColor).text(meta, 50, position + 34 + lines.length * 18, { width: 240 });
   }
 
+  const bill = orderBill(orders);
+  if (bill) {
+    const t = bill.totals;
+    const rate = bill.gst_rates.length === 1 ? ` (${bill.gst_rates[0]}%)` : "";
+    const rows = [
+      ["MRP excl. GST", Number(t.display_price), "", primaryColor],
+      ...(t.rp_deduction ? [[`Redeem Rewards (${t.rp_coins} coins)`, Number(t.rp_deduction), "- ", successColor]] : []),
+      ...(Number(t.gst_amount) > 0 ? [[`GST${rate}`, Number(t.gst_amount), "+ ", secondaryColor]] : []),
+      ...(Number(t.govt_fee) > 0 ? [["Govt. / Statutory Fees", Number(t.govt_fee), "+ ", secondaryColor]] : []),
+      ...(Number(t.follow_up_fee) > 0 ? [["Follow-up Fees", Number(t.follow_up_fee), "+ ", secondaryColor]] : []),
+    ];
+    const boxHeight = 30 + rows.length * 22 + 40;
+    doc.roundedRect(300, position, 250, boxHeight, 8).fillAndStroke(lightBg, borderColor);
+    doc.fillColor(primaryColor).font("Helvetica-Bold").fontSize(11).text("Bill Details", 320, position + 12);
+    doc.font("Helvetica").fontSize(10);
+    rows.forEach(([label, value, sign, color], i) => {
+      const y = position + 34 + i * 22;
+      doc.fillColor(color).text(label, 320, y, { width: 140 }).text(`${sign}Rs. ${value.toFixed(2)}`, 430, y, { align: "right", width: 100 });
+    });
+    const totalY = position + 34 + rows.length * 22 + 4;
+    doc.moveTo(320, totalY - 4).lineTo(530, totalY - 4).strokeColor(borderColor).stroke();
+    doc.fillColor(successColor).font("Helvetica-Bold").fontSize(14)
+      .text("Total Payable", 320, totalY + 4)
+      .text(`Rs. ${Number(t.final_payable).toFixed(2)}`, 420, totalY + 4, { align: "right", width: 110 });
+  } else {
   // GST lines are listed at their charged amount; only legacy lines carry a separate reward discount.
   const shownSubtotal = tax ? tax.shownSubtotal : subtotal;
   const shownDiscount = tax ? tax.legacyRewardDiscount : rewardDiscount;
@@ -339,6 +364,7 @@ async function generateInvoice(parentOrderId) {
     .fontSize(18)
     .text("Total", 320, position + (shownDiscount > 0 ? 70 : 42))
     .text(`Rs. ${Number(total).toFixed(2)}`, 420, position + (shownDiscount > 0 ? 70 : 42), { align: "right", width: 110 });
+  }
 
   // --------------------------------------------------
   // FOOTER
@@ -465,7 +491,52 @@ function gstTotals(orders) {
   };
 }
 
+/**
+ * Order-time bill in the same shape as checkout's summary.bill, so the app and the invoice
+ * show exactly what the customer paid:
+ *   MRP excl. GST − Redeem Rewards + GST + Govt. / Statutory Fees + Follow-up Fees = Total Payable
+ * Only when every line is a Service Master (GST) line; legacy orders return null.
+ * MRP excl. GST is taken back from the stored total so the rows always add up to it.
+ */
+function orderBill(orders) {
+  const live = (orders || []).filter((order) => order.status !== "cancelled" || orders.every((o) => o.status === "cancelled"));
+  if (!live.length || !live.every((order) => order.pricing_mode === "fixed_price" && order.gst_amount != null && order.final_payable_amount != null)) return null;
+  const paise = (value) => Math.round(Number(value || 0) * 100);
+  const sum = (key) => live.reduce((total, row) => total + paise(row[key]), 0);
+  const money = (p) => (p / 100).toFixed(2);
+  const final = sum("final_payable_amount"), gst = sum("gst_amount"), govt = sum("govt_fee_amount"), followUp = sum("follow_up_fee_amount");
+  const redeem = sum("reward_redemption_amount");
+  const coins = live.reduce((total, row) => total + Math.max(0, Math.floor(Number(row.reward_coins_used || 0))), 0);
+  const display = final + redeem - gst - govt - followUp;
+  if (display < 0) return null;
+  const split = live.every((order) => order.cgst_amount != null || order.igst_amount != null);
+  const rates = [...new Set(live.map((order) => Number(order.gst_rate)).filter((rate) => rate > 0))];
+  return {
+    contract: "order_bill.v1",
+    totals: {
+      display_price: money(display),
+      rp_deduction: redeem > 0 ? money(redeem) : null,
+      rp_coins: redeem > 0 ? coins : 0,
+      gst_amount: money(gst),
+      cgst_amount: split ? money(sum("cgst_amount")) : null,
+      sgst_amount: split ? money(sum("sgst_amount")) : null,
+      igst_amount: split ? money(sum("igst_amount")) : null,
+      govt_fee: money(govt),
+      follow_up_fee: money(followUp),
+      final_payable: money(final),
+    },
+    gst_rates: rates,
+    lines: live.map((order) => ({
+      name: order.service_name || order.variant_name || "Service",
+      quantity: 1,
+      display_price: money(paise(order.final_payable_amount) + paise(order.reward_redemption_amount) - paise(order.gst_amount) - paise(order.govt_fee_amount) - paise(order.follow_up_fee_amount)),
+      gst_rate: order.gst_rate,
+    })),
+  };
+}
+
 module.exports = {
   generateInvoice,
   gstTotals,
+  orderBill,
 };
