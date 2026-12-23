@@ -271,3 +271,38 @@ test("once everything is done on our side the journey says it is waiting for NSE
     assert.equal(done.ready_to_invest, true);
   });
 });
+
+test("an active account is not taken back when NSE's detail report cannot be read", async () => {
+  await withApp(consentOnNsePage, async ({ call, nse }) => {
+    await call("POST", "/onboarding/ucc", { body: uccInput() });
+    await call("POST", "/onboarding/refresh");
+    assert.equal((await call("GET", "/journey")).body.data.ready_to_invest, true);
+
+    // The detail report has no row (NSE finds a client by its registration date); the older report has no ucc_status.
+    nse.on("clientDetail", () => ({ response_status: "F", error_remark: "request data not found" }));
+    nse.on("clientAuth", (body) => nse.report([{ client_code: body.client_code, auth_status: "SUCCESS", first_holder_fatca_exists: "Y", first_holder_elog_exists: "Y" }]));
+    const refreshed = await call("POST", "/onboarding/refresh");
+    assert.equal(refreshed.body.data.status, "ACTIVE", "no answer is not the same as inactive");
+    assert.equal(refreshed.body.data.nse.ready, true);
+    assert.equal((await call("GET", "/journey")).body.data.ready_to_invest, true);
+
+    // NSE saying Inactive in its own report does take the account back.
+    nse.on("clientDetail", (body) => nse.report([{ client_code: body.client_code, ucc_status: "Inactive", ucc_remediation: "KYC Check is pending", auth_status: "SUCCESS" }]));
+    assert.equal((await call("POST", "/onboarding/refresh")).body.data.status, "REGISTERED");
+  });
+});
+
+test("the status check looks in the week the client was registered, not only the last 7 days", async () => {
+  await withApp(consentOnNsePage, async ({ call, nse }) => {
+    await call("POST", "/onboarding/ucc", { body: uccInput() });
+    nse.calls.length = 0;
+    await call("POST", "/onboarding/refresh");
+    const windows = nse.sent("clientDetail").map((request) => request.body);
+    assert.ok(windows.length >= 1);
+    const [first] = windows;
+    const days = (value) => { const [d, m, y] = value.split("-").map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+    assert.ok(days(first.to_date) - days(first.from_date) <= 7, "NSE refuses a window longer than 7 days");
+    const today = new Date().toISOString().slice(0, 10).split("-").reverse().join("-");
+    assert.ok(days(first.from_date) <= days(today) && days(first.to_date) >= days(first.from_date));
+  });
+});

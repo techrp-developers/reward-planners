@@ -1,9 +1,16 @@
 const { randomUUID } = require('crypto');
 const db = require('../../../../config/database');
 const policy = require('../quizPolicy');
-const { liveQuestions } = require('../quizSchedule');
+const { liveQuestions, istNow } = require('../quizSchedule');
 const { awardQuizCoins } = require('../quizRewards');
 const parseJSON = value => typeof value === 'string' ? JSON.parse(value) : value;
+
+function completedToday(state, player, now) {
+  if (state?.status !== 'completed') return false;
+  // Older completed sessions predate the explicit completion date.
+  const date = state.completedOn ?? istNow(Number(player.updated_ms ?? state.deadline)).date;
+  return date === istNow(now).date;
+}
 
 // Lock one player row for every mutation: concurrent requests cannot double-score
 // answers, restart a timer, or finish the same round twice.
@@ -14,11 +21,15 @@ async function mutate(req, res, operation) {
     await connection.beginTransaction();
     const userId = req.user.user_id;
     await connection.execute('INSERT INTO quiz_players (user_id) VALUES (?) ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)', [userId]);
-    const [[player]] = await connection.execute('SELECT * FROM quiz_players WHERE user_id = ? FOR UPDATE', [userId]);
+    const [[player]] = await connection.execute('SELECT *, UNIX_TIMESTAMP(updated_at) * 1000 AS updated_ms FROM quiz_players WHERE user_id = ? FOR UPDATE', [userId]);
     let state = parseJSON(player.state);
     const wasCompleted = state?.status === 'completed';
     const now = Date.now();
     if (operation === 'start') {
+      if (completedToday(state, player, now)) {
+        await connection.commit();
+        return res.json({ success: true, data: policy.publicState(state, now) });
+      }
       const live = await liveQuestions(connection, now);
       const scheduleId = live[0]?.schedule_id ?? null;
       // An unfinished round is resumed, unless a scheduled quiz it does not belong to has gone live.
@@ -56,7 +67,10 @@ async function mutate(req, res, operation) {
     }
     policy.expire(state, now);
     const finished = !wasCompleted && state.status === 'completed';
-    if (finished) state.coinsEarned = await awardQuizCoins(connection, userId, state);
+    if (finished) {
+      state.completedOn = istNow(now).date;
+      state.coinsEarned = await awardQuizCoins(connection, userId, state);
+    }
     await connection.execute(
       `UPDATE quiz_players SET state = ?, best_score = CASE WHEN ? THEN GREATEST(COALESCE(best_score, ?), ?) ELSE best_score END,
        total_games = total_games + ? WHERE user_id = ?`,
@@ -82,7 +96,12 @@ exports.leaderboard = async (req, res) => {
     const [rows] = await db.execute(`SELECT p.user_id, c.name, p.best_score AS score, p.total_games
       FROM quiz_players p JOIN customer c ON c.user_id = p.user_id
       WHERE p.best_score IS NOT NULL AND c.status = 1 ORDER BY p.best_score DESC, p.user_id ASC LIMIT 20`);
-    res.json({ success: true, data: { players: rows, rules: policy.RULES } });
+    const [[player]] = await db.execute(
+      'SELECT state, UNIX_TIMESTAMP(updated_at) * 1000 AS updated_ms FROM quiz_players WHERE user_id = ?',
+      [req.user.user_id],
+    );
+    const playedToday = completedToday(parseJSON(player?.state), player, Date.now());
+    res.json({ success: true, data: { players: rows, rules: policy.RULES, playedToday } });
   } catch (error) {
     console.error('Quiz leaderboard failed:', error.code || error.message);
     res.status(500).json({ success: false, message: 'Leaderboard is unavailable. Please try again.' });

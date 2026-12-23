@@ -459,17 +459,32 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
   async function refreshStatus(userId) {
     const investor = await access.requireRegistered(repo, userId);
     const today = todayIso(now());
-    const window = { from_date: dash(addDays(today, -7)), to_date: dash(today), client_code: investor.client_code };
+    // NSE's reports allow at most 7 days between the two dates, and they find a client by its REGISTRATION
+    // date (verified on UAT: a client registered 15 Dec was invisible to a "last 7 days" window from 23 Dec).
+    // So look in the week the client was registered first, then in the last week.
+    // submitted_at is a Unix timestamp (seconds); created_at is a date string. The earlier of the two is used.
+    const epoch = Number(investor.submitted_at);
+    const submittedDay = Number.isFinite(epoch) && epoch > 1e9 ? new Date(epoch * 1000 + 330 * 60000).toISOString().slice(0, 10) : "";
+    const createdDay = String(investor.created_at || "").slice(0, 10);
+    const registered = [submittedDay, createdDay].filter((day) => /^\d{4}-\d{2}-\d{2}$/.test(day)).sort()[0] || "";
+    const lastWeek = { from_date: dash(addDays(today, -7)), to_date: dash(today), client_code: investor.client_code };
+    const windows = [lastWeek];
+    if (registered) {
+      const end = addDays(registered, 5);
+      windows.unshift({ from_date: dash(addDays(registered, -1)), to_date: dash(end < today ? end : today), client_code: investor.client_code });
+    }
     // NSE spells the same field differently across reports (eLOG vs elog), so keys are compared in lower case.
     const ownRow = async (endpoint) => {
-      try {
-        const [first] = access.onlyOwnRows(envelope.reportRows(await nse.post(endpoint, window)), investor.client_code);
-        return first ? Object.fromEntries(Object.entries(first).map(([key, value]) => [key.toLowerCase(), value])) : null;
-      } catch (error) {
-        // "request data not found" means the report has nothing for this client yet, not that the call failed.
-        if (error instanceof MfError && error.code === "NSE_REJECTED" && /not found/i.test(error.message)) return null;
-        throw error;
+      for (const window of windows) {
+        try {
+          const [first] = access.onlyOwnRows(envelope.reportRows(await nse.post(endpoint, window)), investor.client_code);
+          if (first) return Object.fromEntries(Object.entries(first).map(([key, value]) => [key.toLowerCase(), value]));
+        } catch (error) {
+          // "request data not found" means the report has nothing for this client in that window, not that the call failed.
+          if (!(error instanceof MfError && error.code === "NSE_REJECTED" && /not found/i.test(error.message))) throw error;
+        }
       }
+      return null;
     };
     let row = await ownRow("clientDetail");
     const source = row ? "CLIENT_DETAIL" : "CLIENT_AUTHORIZATION";
@@ -495,19 +510,24 @@ function createOnboardingService({ repo, nse, vault, config, now = () => new Dat
     const remediation = clean(row.ucc_remediation);
     const authRemark = [row.first_holder_auth_remarks, row.first_holder_fatca_remarks, row.first_holder_aof_elog_remarks]
       .map((value) => String(value ?? "").trim()).filter(Boolean).join("; ");
-    await setInvestor(investor, {
-      status: active ? "ACTIVE" : "REGISTERED",
-      // An Active account has nothing outstanding from NSE, but a registrar's rejection of a document still shows.
-      status_remark: (active ? documentRemark : remediation || authRemark || documentRemark)?.slice(0, 500) || null,
-      ...(active && !investor.activated_at ? { activated_at: sqlDateTime(now()) } : {}),
-    });
+    // The fallback report has no activation field, so when the detail report cannot be read an account that
+    // is already active stays active. Only NSE's own "Inactive" takes an account back.
+    const keepActive = !active && source !== "CLIENT_DETAIL" && investor.status === "ACTIVE";
+    if (!keepActive) {
+      await setInvestor(investor, {
+        status: active ? "ACTIVE" : "REGISTERED",
+        // An Active account has nothing outstanding from NSE, but a registrar's rejection of a document still shows.
+        status_remark: (active ? documentRemark : remediation || authRemark || documentRemark)?.slice(0, 500) || null,
+        ...(active && !investor.activated_at ? { activated_at: sqlDateTime(now()) } : {}),
+      });
+    }
     return {
       ...(await reload(userId)),
       nse: {
-        ready: active,
+        ready: active || keepActive,
         source,
         ucc_status: clean(row.ucc_status),
-        remediation: active ? null : (remediation || clean(authRemark)),
+        remediation: active || keepActive ? null : (remediation || clean(authRemark)),
         auth_status: clean(row.auth_status),
         kyc_checked: clean(row.primary_holder_kyc_checked),
         kyc_status: clean(row.primary_holder_kyc_status),
