@@ -170,6 +170,29 @@ async function fillNewCampaign() {
 }
 
 describe("Create campaign", () => {
+  it("saves the selected offer products across searches and validates an empty selection", async () => {
+    content.listContentTargetOptions.mockImplementation(async (_, search) =>
+      search === "bag" ? [{ id: 62, label: "Travel bag" }] : [{ id: 41, label: "Sneakers" }]);
+    wrap(<SplashCampaignEditor registry={REGISTRY} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.selectOptions(screen.getByLabelText("Banner type"), "offers_banner");
+    await user.click(screen.getByRole("button", { name: /Next/ }));
+    expect(screen.getByText(/Select a destination item/)).toBeTruthy();
+    await user.click(await screen.findByRole("checkbox", { name: "Sneakers" }));
+    await user.type(screen.getByPlaceholderText("Search product or brand..."), "bag");
+    await user.click(await screen.findByRole("checkbox", { name: "Travel bag" }));
+    expect(screen.getByRole("button", { name: "Remove Sneakers" })).toBeTruthy();
+    await fillNewCampaign();
+    expect(screen.getByText("Product offer (2 products)")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(content.createEntry).toHaveBeenCalled());
+    const form = content.createEntry.mock.calls[0][0] as FormData;
+    expect(form.get("zone")).toBe("offers_banner");
+    expect(form.get("target_type")).toBe("product");
+    expect(form.get("target_id")).toBe("41");
+    expect(form.get("target_ids")).toBe("[41,62]");
+  });
+
   it("creates the CMS entry as a draft, places it, then publishes it", async () => {
     const onSaved = vi.fn();
     wrap(<SplashCampaignEditor registry={REGISTRY} onClose={vi.fn()} onSaved={onSaved} />);
