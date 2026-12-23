@@ -504,12 +504,10 @@ export default function Onboarding() {
 
   /* ================= VALIDATORS ================= */
 
-  const allowOnlyAlphabets = (value: string) => /^[A-Za-z ]*$/.test(value);
-
   const allowOnlyNumbers = (value: string) => /^[0-9]*$/.test(value);
 
-  const allowAddressChars = (value: string) =>
-    /^[A-Za-z0-9\s,./-]*$/.test(value);
+  // Letters, numbers and common symbols (blocks only < > to avoid markup)
+  const allowAddressChars = (value: string) => /^[^<>]*$/.test(value);
 
   const panRegex = /^[A-Z]{5}[0-9]{4}[A-Z]{1}$/;
 
@@ -754,25 +752,13 @@ export default function Onboarding() {
     /* ================= HARD BLOCK RULES ================= */
 
     // Alphabet-only fields
-    const alphabetOnlyFields = [
-      // "fullName",
-      // "companyName",
-      // "state",
-      // "billingState",
-      // "shippingState",
+    // Free-text fields (letters, numbers and symbols allowed)
+    const addressFields = [
       "city",
       "billingCity",
       "shippingCity",
       "bankName",
       "branch",
-    ];
-
-    if (alphabetOnlyFields.includes(name)) {
-      if (!allowOnlyAlphabets(value)) return;
-    }
-
-    // Address fields (allow text + numbers, no special chars)
-    const addressFields = [
       "addressLine1",
       "addressLine2",
       "addressLine3",
