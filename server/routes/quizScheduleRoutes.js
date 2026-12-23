@@ -6,6 +6,7 @@ const router = express.Router();
 const managers = [authenticateToken, authorizeRoles("vendor_manager", "admin")];
 
 router.get("/", ...managers, controller.list);
+router.post("/:date/move", ...managers, controller.move);
 router.put("/:date", ...managers, controller.save);
 router.delete("/:date", ...managers, controller.remove);
 

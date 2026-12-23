@@ -73,3 +73,40 @@ exports.remove = async (date) => {
   const [result] = await db.execute("DELETE FROM quiz_schedules WHERE quiz_date = ?", [date]);
   return result.affectedRows > 0;
 };
+
+// Every draft and scheduled quiz from `from` onwards, whatever the month.
+exports.listUpcoming = async (from) => {
+  const [rows] = await db.execute(
+    `SELECT s.quiz_date, s.start_time, s.status, COUNT(q.id) AS question_count
+       FROM quiz_schedules s
+       LEFT JOIN quiz_questions q ON q.schedule_id = s.id
+      WHERE s.quiz_date >= ?
+      GROUP BY s.id
+      ORDER BY s.quiz_date`,
+    [from],
+  );
+  return rows.map((row) => ({
+    quiz_date: row.quiz_date,
+    start_time: String(row.start_time).slice(0, 5),
+    status: row.status,
+    question_count: Number(row.question_count),
+  }));
+};
+
+exports.find = async (date) => {
+  const [rows] = await db.execute(
+    "SELECT quiz_date, start_time, status FROM quiz_schedules WHERE quiz_date = ?",
+    [date],
+  );
+  return rows[0] || null;
+};
+
+// Questions follow the schedule row, so only the date changes. The unique
+// date key makes a taken date fail with ER_DUP_ENTRY instead of overwriting.
+exports.move = async (from, to, userId) => {
+  const [result] = await db.execute(
+    "UPDATE quiz_schedules SET quiz_date = ?, updated_by = ?, updated_at = CURRENT_TIMESTAMP WHERE quiz_date = ?",
+    [to, userId, from],
+  );
+  return result.affectedRows > 0;
+};

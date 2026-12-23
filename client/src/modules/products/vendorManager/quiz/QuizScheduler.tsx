@@ -18,6 +18,15 @@ interface Schedule {
   questions: Question[];
 }
 
+interface Upcoming {
+  quiz_date: string;
+  start_time: string;
+  status: "draft" | "published";
+  question_count: number;
+}
+
+type Tab = "calendar" | "draft" | "scheduled";
+
 // Server clock in India time; quiz dates and start times are all IST.
 interface Now {
   date: string;
@@ -168,6 +177,67 @@ function QuizEditor({ date, schedule, now, questionCount, onDirty, onChanged }: 
   </section>;
 }
 
+interface UpcomingListProps {
+  items: Upcoming[];
+  kind: "draft" | "scheduled";
+  now: Now;
+  questionCount: number;
+  onOpen: (date: string) => void;
+  onMoved: () => Promise<void>;
+}
+
+// Every draft or scheduled quiz from today on, with a quick way to change its date.
+function UpcomingList({ items, kind, now, questionCount, onOpen, onMoved }: UpcomingListProps) {
+  const [moving, setMoving] = useState<string | null>(null);
+  const [target, setTarget] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const move = async (from: string) => {
+    if (!target) {
+      await Swal.fire("Choose a date", "Pick the new date for this quiz.", "warning");
+      return;
+    }
+    try {
+      setBusy(true);
+      await api.post(`/quiz-schedules/${from}/move`, { to_date: target });
+      await Swal.fire({ icon: "success", title: "Quiz moved", text: formatDate(target, { dateStyle: "long" }), timer: 1500, showConfirmButton: false });
+      setMoving(null);
+      setTarget("");
+      await onMoved();
+    } catch (error) {
+      await Swal.fire("Could not move quiz", errorMessage(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!items.length) {
+    return <div className="rounded-xl border border-purple-100 bg-white p-12 text-center text-sm text-slate-500">
+      {kind === "draft" ? "No drafts. Quizzes saved as a draft appear here." : "No upcoming scheduled quizzes."}
+    </div>;
+  }
+
+  return <ul aria-label={kind === "draft" ? "Drafts" : "Scheduled quizzes"} className="divide-y divide-slate-100 rounded-xl border border-purple-100 bg-white">
+    {items.map((item) => {
+      const live = item.status === "published" && item.quiz_date === now.date && `${item.start_time}:00` <= now.time;
+      return <li key={item.quiz_date} className="flex flex-wrap items-center gap-3 px-5 py-4">
+        <div className="min-w-48 flex-1">
+          <p className="font-semibold text-slate-900">{formatDate(item.quiz_date, { weekday: "short", day: "numeric", month: "long", year: "numeric" })}</p>
+          <p className="text-sm text-slate-500">{item.start_time} IST · {item.question_count} of {questionCount} questions{live ? " · Live now" : ""}</p>
+        </div>
+        {moving === item.quiz_date ? <>
+          <input type="date" aria-label="New date" min={now.date} value={target} onChange={(event) => setTarget(event.target.value)} className={`${inputClass} max-w-44`} />
+          <button type="button" disabled={busy} onClick={() => void move(item.quiz_date)} className="rounded-lg bg-[#852BAF] px-3 py-2 text-sm font-medium text-white hover:bg-[#702393] disabled:opacity-60">Move here</button>
+          <button type="button" disabled={busy} onClick={() => { setMoving(null); setTarget(""); }} className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">Cancel</button>
+        </> : <>
+          <button type="button" onClick={() => onOpen(item.quiz_date)} className="rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-700 hover:bg-slate-50">Open</button>
+          {!live && <button type="button" onClick={() => { setMoving(item.quiz_date); setTarget(""); }} className="rounded-lg border border-purple-200 px-3 py-2 text-sm font-medium text-[#852BAF] hover:bg-purple-50">Change date</button>}
+        </>}
+      </li>;
+    })}
+  </ul>;
+}
+
 export default function QuizScheduler() {
   const [now, setNow] = useState<Now>(clientNow);
   const [month, setMonth] = useState(() => clientNow().date.slice(0, 7));
@@ -178,6 +248,8 @@ export default function QuizScheduler() {
   const [loadedMonth, setLoadedMonth] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [version, setVersion] = useState(0);
+  const [tab, setTab] = useState<Tab>("calendar");
+  const [upcoming, setUpcoming] = useState<{ drafts: Upcoming[]; scheduled: Upcoming[] }>({ drafts: [], scheduled: [] });
   const dirty = useRef(false);
   const latestRequest = useRef(0);
 
@@ -193,6 +265,13 @@ export default function QuizScheduler() {
       setLoadedMonth(month);
       // Remounts the editor so it shows what the server now holds.
       setVersion((value) => value + 1);
+      // Tab lists cover every month, so they refresh whenever anything changes.
+      api.get("/quiz-schedules", { params: { view: "upcoming" } })
+        .then((result) => {
+          if (request !== latestRequest.current) return;
+          setUpcoming({ drafts: result.data?.data?.drafts ?? [], scheduled: result.data?.data?.scheduled ?? [] });
+        })
+        .catch(() => undefined);
     } catch {
       if (request === latestRequest.current) setFailed(true);
     }
@@ -223,6 +302,20 @@ export default function QuizScheduler() {
     setSelected(next === now.date.slice(0, 7) ? now.date : `${next}-01`);
   };
 
+  const openFromList = async (date: string) => {
+    if (!(await leaveEditor())) return;
+    if (date.slice(0, 7) !== month) {
+      setLoadedMonth(null);
+      setMonth(date.slice(0, 7));
+    }
+    setSelected(date);
+    setTab("calendar");
+  };
+
+  const switchTab = async (next: Tab) => {
+    if (next !== tab && (await leaveEditor())) setTab(next);
+  };
+
   const [year, monthNumber] = month.split("-").map(Number);
   const leadingBlanks = new Date(Date.UTC(year, monthNumber - 1, 1)).getUTCDay();
   const dayCount = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
@@ -235,7 +328,16 @@ export default function QuizScheduler() {
       <p className="mt-1 text-sm text-slate-500">Add {questionCount} questions for a date and schedule them. Dates without a scheduled quiz use random questions from the general pool.</p>
     </header>
 
-    <div className="grid items-start gap-6 xl:grid-cols-[380px_1fr]">
+    <div role="tablist" aria-label="Quiz views" className="flex gap-1 border-b border-slate-200">
+      {([["calendar", "Calendar", null], ["draft", "Drafts", upcoming.drafts.length], ["scheduled", "Scheduled", upcoming.scheduled.length]] as const).map(([key, label, count]) =>
+        <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => void switchTab(key)} className={`-mb-px border-b-2 px-4 py-2.5 text-sm font-medium ${tab === key ? "border-[#852BAF] text-[#852BAF]" : "border-transparent text-slate-500 hover:text-slate-800"}`}>
+          {label}{count !== null && <span className="ml-2 rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-600">{count}</span>}
+        </button>)}
+    </div>
+
+    {tab !== "calendar" && <UpcomingList kind={tab} items={tab === "draft" ? upcoming.drafts : upcoming.scheduled} now={now} questionCount={questionCount} onOpen={(date) => void openFromList(date)} onMoved={load} />}
+
+    {tab === "calendar" && <div className="grid items-start gap-6 xl:grid-cols-[380px_1fr]">
       <section aria-label="Quiz calendar" className="rounded-xl border border-purple-100 bg-white p-4 xl:sticky xl:top-20">
         <div className="mb-3 flex items-center justify-between gap-2">
           <button type="button" onClick={() => void openMonth(shiftMonth(month, -1))} aria-label="Previous month" className="grid h-9 w-9 place-items-center rounded-lg border border-slate-200 text-slate-600 hover:text-[#852BAF]"><FiChevronLeft /></button>
@@ -263,6 +365,6 @@ export default function QuizScheduler() {
         <button type="button" onClick={() => void load()} className="mt-3 rounded-lg border border-slate-200 px-4 py-2 text-sm text-slate-700">Try again</button>
       </div> : !ready ? <div className="grid min-h-72 place-items-center rounded-xl border border-purple-100 bg-white"><FiRefreshCw aria-label="Loading" className="animate-spin text-3xl text-[#852BAF]" /></div>
         : <QuizEditor key={`${selected}:${version}`} date={selected} schedule={byDate.get(selected)} now={now} questionCount={questionCount} onDirty={() => { dirty.current = true; }} onChanged={async () => { dirty.current = false; await load(); }} />}
-    </div>
+    </div>}
   </div>;
 }

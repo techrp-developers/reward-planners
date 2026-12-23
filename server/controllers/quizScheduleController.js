@@ -65,6 +65,21 @@ function editableDate(req, res) {
 exports.validate = validate;
 
 exports.list = async (req, res, next) => {
+  if (req.query.view === "upcoming") {
+    try {
+      const items = await model.listUpcoming(istNow().date);
+      return res.json({
+        success: true,
+        data: {
+          drafts: items.filter((item) => item.status === "draft"),
+          scheduled: items.filter((item) => item.status === "published"),
+          now: istNow(),
+        },
+      });
+    } catch (error) {
+      return next(error);
+    }
+  }
   const month = String(req.query.month || istNow().date.slice(0, 7));
   if (!isDate(`${month}-01`)) return res.status(400).json({ success: false, message: "Invalid month" });
   const [year, number] = month.split("-").map(Number);
@@ -98,6 +113,35 @@ exports.remove = async (req, res, next) => {
       ? res.json({ success: true, message: "Quiz removed" })
       : res.status(404).json({ success: false, message: "No quiz on this date" });
   } catch (error) {
+    return next(error);
+  }
+};
+
+// Moves a quiz (draft or scheduled) to another date without retyping it.
+exports.move = async (req, res, next) => {
+  const from = editableDate(req, res);
+  if (!from) return;
+  const to = String(req.body?.to_date || "");
+  const now = istNow();
+  if (!isDate(to)) return res.status(400).json({ success: false, message: "Choose a valid new date" });
+  if (to === from) return res.status(400).json({ success: false, message: "Choose a different date" });
+  if (to < now.date) return res.status(409).json({ success: false, message: "Choose today or a future date" });
+  try {
+    const quiz = await model.find(from);
+    if (!quiz) return res.status(404).json({ success: false, message: "No quiz on this date" });
+    const started = (date) => date === now.date && `${String(quiz.start_time).slice(0, 5)}:00` <= now.time;
+    if (quiz.status === "published" && started(from)) {
+      return res.status(409).json({ success: false, message: "A live quiz cannot be moved" });
+    }
+    if (quiz.status === "published" && started(to)) {
+      return res.status(409).json({ success: false, message: "That start time has already passed today. Pick a later date." });
+    }
+    await model.move(from, to, req.user.user_id);
+    return res.json({ success: true, message: "Quiz moved" });
+  } catch (error) {
+    if (error.code === "ER_DUP_ENTRY") {
+      return res.status(409).json({ success: false, message: "A quiz already exists on that date" });
+    }
     return next(error);
   }
 };
