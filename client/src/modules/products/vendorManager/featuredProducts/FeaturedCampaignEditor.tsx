@@ -15,6 +15,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import Swal from "sweetalert2";
 import { api } from "../../../../common/api/api";
 import { routes } from "../../../../routes";
+import ProductSelectionPicker from "../../content_manager/component/ProductSelectionPicker";
 
 type Status = "draft" | "active" | "archived";
 type BackgroundType = "solid" | "gradient" | "image";
@@ -736,6 +737,17 @@ export default function FeaturedCampaignEditor() {
         <button type="button" disabled={savingProducts || publishing} onClick={() => void saveProducts()} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-[#852BAF] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#702393] disabled:opacity-50"><FiSave /> {savingProducts ? "Saving order…" : "Save product order"}</button>
       </div>
 
+      <div className="mb-4"><ProductSelectionPicker
+        note="Pick a saved Promotional Banner, Offers Banner or Splash Screen campaign, tick the products you want, then add them. They are added after the products already selected; duplicates are skipped."
+        onUse={(products) => setSelected((current) => {
+          const have = new Set(current.map((item) => item.product_id));
+          const added = products.filter((product) => !have.has(product.id)).map((product): ProductOption => ({
+            product_id: product.id, product_name: product.label, brand_name: null, category_name: null,
+            sale_price: null, mrp: null, image_url: product.imageUrl ?? null,
+          }));
+          return [...current, ...added];
+        })} /></div>
+
       {selected.length > 0 ? <ol className="space-y-2">
         {selected.map((product, index) => <Fragment key={product.product_id}>
           {index === 10 && <li key="home-preview-separator" className="my-3 flex items-center gap-3 text-xs font-semibold text-slate-500"><span className="h-px flex-1 bg-slate-200" />Explore More only<span className="h-px flex-1 bg-slate-200" /></li>}
@@ -759,6 +771,12 @@ export default function FeaturedCampaignEditor() {
         <label className="relative block"><span className="sr-only">Search catalogue products</span><FiSearch aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search catalogue…" className="w-full rounded-xl border border-slate-200 bg-white py-3 pl-10 pr-4 text-sm outline-none focus:border-purple-400 focus:ring-4 focus:ring-purple-100" /></label>
         <div className="mt-3 max-h-80 overflow-auto rounded-xl border border-slate-200">
           {searching ? <p className="p-6 text-center text-sm text-slate-500">Searching products…</p> : options.length ? <ul className="divide-y divide-slate-100">
+            {(() => {
+              const allTicked = options.every((product) => selected.some((item) => item.product_id === product.product_id));
+              return <li className="sticky top-0 z-10 flex items-center gap-3 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-700 sm:px-4">
+                <label className="flex cursor-pointer items-center gap-3"><input type="checkbox" checked={allTicked} onChange={() => options.forEach((product) => toggleProduct(product, !allTicked))} className="h-4 w-4 accent-[#852BAF]" />Select all {options.length} results</label>
+              </li>;
+            })()}
             {options.map((product, index) => {
               const checked = selected.some((item) => item.product_id === product.product_id);
               return <li key={product.product_id} className="flex items-center gap-3 px-3 py-3 transition hover:bg-purple-50/30 sm:px-4">

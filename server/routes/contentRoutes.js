@@ -83,6 +83,7 @@ router.get(
 );
 
 router.get("/targets", ...contentAdmin, contentController.getTargetOptions);
+router.get("/product-selections", ...contentAdmin, contentController.productSelections);
 
 router.get(
   "/entries/:id", ...contentAdmin,

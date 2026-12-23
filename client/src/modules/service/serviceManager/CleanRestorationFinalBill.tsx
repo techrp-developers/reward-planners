@@ -29,6 +29,23 @@ function defaultCoins(price: number, item: BillItem) {
 
 export function FinalBillPanel({ endpoint, enquiryId, status, items, bill, paymentState, estimatePickupFee, onEditingChange, onSaved }: { endpoint: string; enquiryId: string; status: string; items: BillItem[]; bill?: FinalBill | null; paymentState?: PaymentState; estimatePickupFee?: number | string | null; onEditingChange?: (editing: boolean) => void; onSaved: (message: string) => Promise<void> | void }) {
   const paid = bill?.payments.find(p => p.status === 'PAID');
+  const [downloading, setDownloading] = useState(false);
+  const downloadInvoice = async () => {
+    if (!paid) return;
+    setDownloading(true);
+    setError('');
+    try {
+      const { data } = await api.get<Blob>(`${endpoint}/${enquiryId}/invoice`, { responseType: 'blob' });
+      if (data.type !== 'application/pdf') throw new Error('Invalid PDF');
+      const link = document.createElement('a');
+      link.href = URL.createObjectURL(data);
+      link.download = `CR-${paid.id}.pdf`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+    } catch {
+      setError('Could not download the invoice. Refresh the enquiry and try again.');
+    } finally { setDownloading(false); }
+  };
   const editable = !paid && paymentState !== 'PAID' && ['NEW', 'CONTACTED', 'FOLLOW_UP', 'PAYMENT_PENDING'].includes(status);
   const [open, setOpenState] = useState(false), [pending, setPending] = useState(false), [error, setError] = useState('');
   const [prices, setPrices] = useState<Record<string, string>>({}), [pickup, setPickup] = useState(''), [note, setNote] = useState('');
@@ -56,6 +73,8 @@ export function FinalBillPanel({ endpoint, enquiryId, status, items, bill, payme
   };
   return <section className="sm-panel">
     <h2>Final bill & payment <PaymentStateBadge state={paymentState} /></h2>
+    {paid && <button type="button" className="sm-btn" disabled={downloading} onClick={() => void downloadInvoice()}>{downloading ? 'Downloading…' : 'Download invoice'}</button>}
+    {paid && error && <p role="alert" className="sm-notice">{error}</p>}
     {paid && <p className="sm-notice"><strong>Paid</strong> · {paid.method === 'COINS_ONLY' ? 'Coins only' : 'Razorpay'} · online {rupee(paid.payableAmount)} + {paid.coinsUsed} coins · {dateLabel(paid.paidAt ?? undefined)}{paid.razorpayPaymentId ? <> · Txn <code>{paid.razorpayPaymentId}</code></> : null}</p>}
     {bill ? <>
       <table className="sm-table"><tbody>

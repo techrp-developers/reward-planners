@@ -40,6 +40,7 @@ router.post("/enquiries", personal, auth, generalLimiter, c.create);
 router.get("/enquiries", auth, c.list);
 router.get("/enquiries/:enquiryId", personal, auth, c.detail);
 router.get("/enquiries/:enquiryId/bill", personal, auth, payments.bill);
+router.get("/enquiries/:enquiryId/invoice", personal, auth, generalLimiter, payments.invoice);
 router.post("/enquiries/:enquiryId/payment/order", personal, auth, generalLimiter, payments.createOrder);
 router.post("/enquiries/:enquiryId/payment/verify", personal, auth, generalLimiter, payments.verify);
 module.exports = router;

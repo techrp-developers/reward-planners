@@ -11,6 +11,18 @@ The dashboard opens at `/service/essential/clean-and-restoration/enquiries`. It 
 | Customer | `/v1/essential/clean-and-restoration` |
 | Service manager or admin | `/api/crm/admin/essential/clean-and-restoration` |
 
+### Paid Cleaning & Restoration invoices
+
+Append `/enquiries/:enquiryId/invoice` to either base URL and send an authenticated GET.
+The customer bill includes `invoiceAvailable`. When true, the mobile app can download
+the PDF as binary data using the customer's access token. The attachment name is
+`CR-<paymentId>.pdf`. Staff can also use **Download invoice** in Final bill & payment.
+
+The endpoint returns 404 for a missing enquiry or a different customer's enquiry.
+A 409 response means the current bill has no settled payment or the recorded amounts
+do not reconcile. The PDF uses final line totals, pickup and delivery charges, and
+coins actually redeemed. Only provider code `UNITED_SHINE` uses the United Shine logo.
+
 Catalogue and read endpoints return `{ "success": true, "data": ... }`. Status/activity writes return `{ "success": true, "message": ... }`. Customer endpoints that create enquiries or upload photos require a signed-in customer. Manager endpoints require a signed-in `service_manager` or `admin`.
 
 ### Customer APIs

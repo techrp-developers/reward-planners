@@ -28,6 +28,15 @@ const fakeModel = (overrides = {}) => ({
 });
 const resolve = (model, args = {}) => resolveSplash({ pageKey: "app_launch", slotKey: "promo_splash", platform: "android", audience: "guest", ...args }, { model });
 
+test("an offers splash opens only the products selected by the editor", async () => {
+  const model = fakeModel({ liveCandidates: async () => [
+    entry({ zone: "offers_banner", placement_id: 13, target_id: 41, target_ids: "[41,62]" }),
+  ] });
+  assert.deepEqual((await resolve(model)).campaign.navigation, {
+    destination: "product_offer", targetIds: [41, 62], contentId: 9,
+  });
+});
+
 /* ---------- registry ---------- */
 
 test("only registered page/slot pairs are accepted", () => {

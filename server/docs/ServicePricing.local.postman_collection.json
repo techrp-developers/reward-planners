@@ -1,0 +1,294 @@
+{
+  "info": {
+    "name": "Local service pricing",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "managerToken",
+      "value": ""
+    },
+    {
+      "key": "customerToken",
+      "value": ""
+    },
+    {
+      "key": "serviceId",
+      "value": ""
+    },
+    {
+      "key": "variantId",
+      "value": ""
+    },
+    {
+      "key": "coins",
+      "value": "100"
+    }
+  ],
+  "item": [
+    {
+      "name": "Preview sample GST, fees and rewards",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/crm/v1/service-manager/master/pricing/preview",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{managerToken}}"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"pricing_mode\": \"fixed_price\",\n  \"price\": \"1000.00\",\n  \"price_includes_gst\": 0,\n  \"gst_rate\": \"18\",\n  \"govt_fee_type\": \"fixed\",\n  \"govt_fee\": \"75.00\",\n  \"govt_fee_gst_applicable\": 0,\n  \"rewards\": {\n    \"mode\": \"redeem\",\n    \"earn_reward_type\": \"fixed\",\n    \"earn_reward_value\": \"0\",\n    \"redemption_type\": \"fixed\",\n    \"redemption_value\": \"100\"\n  },\n  \"wallet_balance\": 100,\n  \"requested_coins\": 100\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));",
+              "if (pm.response.code === 200) pm.test('Check service price and bill', () => {",
+              "  const q = pm.response.json().data.with_redemption;",
+              "  pm.expect(q.display_price).to.eql('1000.00');",
+              "  pm.expect(q.govt_fee).to.eql('75.00');",
+              "  pm.expect(q.final_payable_amount).to.eql(q.redemption_tax_treatment === 'discount' ? '1137.00' : '1155.00');",
+              "});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "List services",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/crm/v1/service-manager/master/services",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{managerToken}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Get service and variants",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/crm/v1/service-manager/master/services/{{serviceId}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{managerToken}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Preview saved variant",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/crm/v1/service-manager/master/pricing/preview",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{managerToken}}"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"variant_id\": \"{{variantId}}\",\n  \"requested_coins\": 0\n}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Customer cart and bill",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/v1/service-cart/cart-items",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{customerToken}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Checkout before redemption",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/v1/service-checkout/checkout-preview?redeem_coins=0",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{customerToken}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Checkout with coins",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/v1/service-checkout/checkout-preview?redeem_coins={{coins}}",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{customerToken}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Buy now preview",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/v1/service-checkout/buy-now-preview?service_id={{serviceId}}&variant_id={{variantId}}&redeem_coins=0",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "type": "string",
+              "value": "{{customerToken}}"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Request succeeds', () => pm.response.to.have.status(200));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -10,6 +10,7 @@ router.get("/enquiries/:enquiryId", controller.detail);
 router.patch("/enquiries/:enquiryId/status", controller.status);
 router.post("/enquiries/:enquiryId/activities", controller.activity);
 router.post("/enquiries/:enquiryId/final-bill", payments.finalBill);
+router.get("/enquiries/:enquiryId/invoice", payments.staffInvoice);
 
 // Pricing management (service_manager / admin). Vendor cost is visible to admin only.
 router.get("/pricing/catalogue", pricing.catalogue);

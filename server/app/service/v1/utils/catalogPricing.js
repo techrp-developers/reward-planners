@@ -128,6 +128,7 @@ function pricingFromConfig(config, offer, capability, { variantId, serviceId, li
     discount_percent: hasOffer ? discountPercent(regular.payable_without_redemption, quote.payable_without_redemption) : null,
     compare_at_price: hasOffer ? regular.payable_without_redemption : null,
     offer: hasOffer ? { content_id: offer.contentId ?? null, campaign_id: offer.campaignId ?? null } : null,
+    display_price: quote.display_price ?? quote.payable_without_redemption,
     professional_fee: quote.effective_professional_fee,
     mrp_excl_gst: quote.mrp_excl_gst,
     tax_inclusive: quote.tax_inclusive,

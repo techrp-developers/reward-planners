@@ -14,8 +14,7 @@ const PREVIEW_DELAY = 500;
 
 /**
  * Simple variant pricing: Service Pricing (MRP, selling price), GST (type and rate), Reward
- * Rules (earn and redeem switches) and one server-calculated Pricing Preview. Additional
- * fees, internal references and tax defaults keep their stored values and are not edited here.
+ * Rules and a server-calculated preview including statutory fees.
  */
 export default function VariantPricingForm({ service, variant, rewardCapability, onSaved, onDirty, onModeChange, onOpenEnquiry }: {
   service: ServiceDetail['service']; variant: Variant; rewardCapability: RewardRuleCapability | null;
@@ -91,7 +90,7 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
     } finally { setSaving(false); }
   };
 
-  const hasFees = variant.govt_fee_type !== 'none' || variant.follow_up_fee_type !== 'none';
+  const variableFee = variant.govt_fee_type === 'at_actual' || variant.govt_fee_type === 'enquiry';
   const rewardsOn = values.earn || values.redeem;
   return <section className="sm-panel"><form ref={form} className="sm-form sm-pricing-form" noValidate onSubmit={event => void save(event)}>
     <div className="sm-toolbar"><div><strong>{variant.variant_code || 'No code'} · {variant.title}</strong><small> {Number(variant.status) ? 'Active' : 'Hidden until publish'}</small></div></div>
@@ -111,7 +110,15 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
         <FormField label={priceLabel(mode, values.gst_type)} id={id('price')} error={errorFor('price')} required>
           <input id={id('price')} type="number" min="0" step="0.01" inputMode="decimal" value={values.price} onChange={event => set('price', event.target.value)} {...invalid('price')} />
         </FormField>
-        {hasFees && <p className="sm-help sm-span">Additional fees on this variant: Government fee {feeLabel(variant.govt_fee_type, variant.govt_fee && inr(variant.govt_fee))} · Follow-up fee {feeLabel(variant.follow_up_fee_type, variant.follow_up_fee && inr(variant.follow_up_fee))}. They stay included in the payable. Change them through <Link to="/service/master-import">Pricing import</Link>.</p>}
+        <FormField label="Govt. / Statutory Fees ₹" id={id('govt_fee')} error={errorFor('govt_fee')}>
+          <input id={id('govt_fee')} type="number" min="0" step="0.01" inputMode="decimal" placeholder="0.00" disabled={mode === 'legacy' || variableFee}
+            value={values.govt_fee} onChange={event => set('govt_fee', event.target.value)} {...invalid('govt_fee')} />
+        </FormField>
+        {mode === 'legacy' && <p className="sm-help sm-span">Choose Fixed Price above to enter MRP excluding GST and add statutory fees. Review the MRP before saving.</p>}
+        {(variableFee || variant.follow_up_fee_type !== 'none') && <p className="sm-help sm-span">
+          {variableFee && <>Government fee: {feeLabel(variant.govt_fee_type, null)}. </>}
+          {variant.follow_up_fee_type !== 'none' && <>Follow-up fee: {feeLabel(variant.follow_up_fee_type, variant.follow_up_fee && inr(variant.follow_up_fee))}. </>}
+          Change these fees through <Link to="/service/master-import">Pricing import</Link>.</p>}
       </Section>
 
       <Section title="Reward Rules">
@@ -132,7 +139,7 @@ export default function VariantPricingForm({ service, variant, rewardCapability,
       <Section title="GST Configuration">
         {mode === 'legacy' ? <p className="sm-help sm-span">Legacy pricing: the MRP already includes GST and no GST breakdown is stored. Choose Fixed Price as the pricing mode to set GST here.</p> : <>
           <label className="sm-checkbox sm-span"><input type="checkbox" checked={values.gst_type !== 'not_applicable'}
-            onChange={event => set('gst_type', event.target.checked ? (initial.gst_type !== 'not_applicable' ? initial.gst_type : 'included') : 'not_applicable')} />Add GST</label>
+            onChange={event => set('gst_type', event.target.checked ? (initial.gst_type !== 'not_applicable' ? initial.gst_type : 'extra') : 'not_applicable')} />Add GST</label>
           {values.gst_type !== 'not_applicable' && <div className="sm-span">
             <span className="sm-field-label" id={id('gst_type-label')}>GST type</span>
             <div className="sm-segmented" role="radiogroup" aria-labelledby={id('gst_type-label')}>
@@ -198,10 +205,10 @@ function PricingPreview({ preview, values, mode, busy, error, blocked }: { previ
   const steps = preview?.steps, regular = preview?.without_redemption;
   const rows: [string, string, string?][] = [];
   if (steps && regular) {
-    rows.push(['MRP', inr(regular.professional_fee)]);
+    rows.push([priceLabel(mode, values.gst_type), inr(regular.professional_fee)]);
     rows.push(['GST', mode === 'legacy' ? 'Included' : values.gst_type === 'not_applicable' || !regular.gst_rate || Number(regular.gst_rate) === 0 ? 'Not applicable'
       : `${inr(regular.gst_amount)} (${Number(regular.gst_rate)}% ${steps.gst_inclusive ? 'included' : 'added'})`]);
-    if (regular.govt_fee_type === 'fixed' && Number(regular.govt_fee) > 0) rows.push(['Government fee', inr(regular.govt_fee)]);
+    if (regular.govt_fee_type === 'fixed' && Number(regular.govt_fee) > 0) rows.push(['Govt. / Statutory Fees', inr(regular.govt_fee)]);
     if (regular.follow_up_fee_type === 'fixed' && Number(regular.follow_up_fee) > 0) rows.push(['Follow-up fee', inr(regular.follow_up_fee)]);
     rows.push(['Regular payable', inr(steps.regular_payable)]);
     const redeeming = values.redeem && steps.rp_coins > 0;
