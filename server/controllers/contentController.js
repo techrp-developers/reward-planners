@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const { validateMotion } = require("../utils/contentMotion");
 const ContentZoneModel = require("../models/contentZoneModel");
+const { SPLASH_MANAGER_ROLE } = require("../middleware/splashLinkGuard");
 const { getContentImageUrl } = require("../utils/contentPublicUrl");
 const { getPublicUrl } = require("../utils/publicUrl");
 const { uploadToR2 } = require("../utils/r2upload");
@@ -273,6 +274,17 @@ const hydrateEntryForList = async (entry) =>
   withOffersImageCount(withPublicImageUrl(entry));
 
 class ContentController {
+  async productSelections(req, res, next) {
+    try {
+      const data = await ContentZoneModel.productSelections({
+        search: String(req.query.search || "").trim().slice(0, 255),
+        page: Number(req.query.page),
+        includeSplash: req.user.role === SPLASH_MANAGER_ROLE,
+      });
+      res.set("Cache-Control", "private, no-store").json({ success: true, data });
+    } catch (error) { next(error); }
+  }
+
   //   =========================== Admin: Manage Content table ===========================
 
   async listEntries(req, res) {

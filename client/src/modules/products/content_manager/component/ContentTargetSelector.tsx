@@ -3,6 +3,7 @@ import { FiLink, FiSearch } from "react-icons/fi";
 import { toast } from "sonner";
 import { listContentTargetOptions, type ContentTargetOption } from "../api/ContentApi";
 import type { ContentTargetType } from "../types";
+import ProductSelectionPicker from "./ProductSelectionPicker";
 
 interface Props {
   perImage?: boolean;
@@ -61,7 +62,12 @@ export default function ContentTargetSelector({ perImage = false, module = "prod
     <div className="sm:col-span-2 rounded-2xl border border-purple-100 bg-purple-50/40 p-4">
       <div className="flex items-center gap-2"><FiLink className="text-[#852BAF]" /><p className="text-xs font-black text-slate-700">{title ?? (perImage ? "This image's destination" : "Campaign destination")}</p></div>
       <p className="mt-1 text-[11px] text-slate-500">{description ?? <>{module === "service" ? "Choose a service category, individual service, or bundle to open when this banner is tapped." : module === "mobile_dashboard" ? "Choose products, services, or a category to open when this banner is tapped." : "Choose products, a category, or a subcategory to open when this banner is tapped."} {perImage ? "This destination applies only to this image." : "Images without their own destination use this campaign destination."}</>}</p>
-      {multiple && module !== "service" && !description && <p className="mt-1 text-[11px] text-slate-500">For a brand campaign, search by brand name and select the products to feature.</p>}
+      {multiple && module !== "service" && <ProductSelectionPicker onUse={products => {
+        const ids = products.map(product => product.id);
+        setSearch("");
+        setSelectedLabels(Object.fromEntries(products.map(product => [product.id, product.label])));
+        onChange("product", ids[0], ids);
+      }} />}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <select aria-label="Destination type" value={targetType} onChange={(event) => { onChange(event.target.value as ContentTargetType | "", null, []); setSearch(""); setSelectedLabels({}); }} className={fieldClass}>
           <option value="">{perImage ? "Use campaign fallback" : "No destination"}</option>
@@ -81,6 +87,9 @@ export default function ContentTargetSelector({ perImage = false, module = "prod
             <label className="relative"><FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder={targetType === "product" ? "Search product or brand..." : `Search ${destinationLabel}...`} className={`${fieldClass} pl-10`} /></label>
             {isMultiSelection && <p className="text-xs text-slate-500 sm:col-span-2">Choose one {targetType} to open its details or several to open an offer page.</p>}
             {isMultiSelection && targetIds.length > 0 && <div className="flex flex-wrap gap-2 sm:col-span-2">
+              {targetType === "product" && <button type="button" className="text-xs font-semibold text-purple-800 underline" onClick={() => {
+                setSelectedLabels({}); setSearch(""); onChange("product", null, []);
+              }}>Choose different products</button>}
               {targetIds.map(id => {
                 const name = options.find(item => item.id === id)?.label ?? selectedLabels[id] ?? (destinationLabel + " #" + id);
                 return <button type="button" key={id} onClick={() => toggleSelection(id)} aria-label={"Remove " + name}

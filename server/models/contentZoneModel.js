@@ -417,6 +417,56 @@ class ContentZoneModel {
     return result;
   }
 
+  // Copy product IDs only. Pricing rules, schedules and artwork stay on the source.
+  async productSelections({ search = "", page = 1, includeSplash = false } = {}) {
+    const regular = await splashExclusion();
+    const size = 20;
+    const offset = Number.isSafeInteger(page) && page > 0 && page < 1000000 ? (page - 1) * size : 0;
+    const [entries] = await db.query(
+      `SELECT content_id, title, zone, target_type, target_id, target_ids,
+              ${regular ? 'NOT (' + regular + ')' : '0'} AS splash
+       FROM content_zone_entries
+       WHERE module IN ('product','mobile_dashboard')
+         AND zone IN ('promotional_banner','offers_banner','brand_promotional_banner')
+         AND title LIKE ?
+         ${regular && !includeSplash ? 'AND ' + regular : ''}
+         AND (target_type='product' OR EXISTS (
+           SELECT 1 FROM content_zone_entry_images i WHERE i.content_id=content_zone_entries.content_id
+             AND i.is_active=1 AND i.target_type='product'))
+       ORDER BY content_id DESC LIMIT ? OFFSET ?`,
+      ['%' + search + '%', size + 1, offset],
+    );
+    if (!entries.length) return { selections: [], more: false };
+    const batch = entries.slice(0, size);
+    const [images] = await db.query(
+      `SELECT content_id, image_id, target_id, target_ids FROM content_zone_entry_images
+       WHERE content_id IN (?) AND is_active=1 AND target_type='product' ORDER BY sort_order,image_id`,
+      [batch.map(row => row.content_id)],
+    );
+    const groups = batch.flatMap(entry => {
+      const sources = images.filter(image => image.content_id === entry.content_id);
+      if (entry.target_type === 'product') sources.unshift(entry);
+      const lists = sources.map(source => ({
+        contentId: entry.content_id, title: entry.title, zone: Number(entry.splash) ? 'splash' : entry.zone,
+        imageId: source.image_id ?? null, ids: contentTargetIds(source),
+      }));
+      const allIds = [...new Set(lists.flatMap(list => list.ids))];
+      if (lists.length > 1 && lists.every(list => list.ids.length < allIds.length)) {
+        lists.unshift({ ...lists[0], imageId: null, allProducts: true, ids: allIds });
+      }
+      return lists;
+    });
+    const ids = [...new Set(groups.flatMap(group => group.ids))];
+    const [products] = ids.length ? await db.query(
+      'SELECT product_id, product_name FROM eproducts WHERE is_deleted=0 AND product_id IN (?)', [ids],
+    ) : [[]];
+    const names = new Map(products.map(product => [Number(product.product_id), product.product_name]));
+    const selections = groups.map(({ ids, ...group }) => ({
+      ...group, products: ids.filter(id => names.has(id)).map(id => ({ id, label: names.get(id) })),
+    })).filter(group => group.products.length);
+    return { selections, more: entries.length > size };
+  }
+
   async getTargetOptions(type, search = "", selectedId = null) {
     if (!TARGET_TYPES.includes(type)) {
       const error = new Error(

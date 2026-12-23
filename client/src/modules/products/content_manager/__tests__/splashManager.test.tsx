@@ -10,6 +10,7 @@ const splash = vi.hoisted(() => ({
   deleteSplashPlacement: vi.fn(), listSplashDefaults: vi.fn(), saveSplashDefault: vi.fn(), previewSplash: vi.fn(),
 }));
 const content = vi.hoisted(() => ({
+  listProductSelections: vi.fn(),
   createEntry: vi.fn(), updateEntry: vi.fn(), deleteEntry: vi.fn(), duplicateEntry: vi.fn(), getEntry: vi.fn(), listEntries: vi.fn(),
   addEntryImages: vi.fn(), deleteEntryImage: vi.fn(), listContentTargetOptions: vi.fn(),
 }));
@@ -170,6 +171,27 @@ async function fillNewCampaign() {
 }
 
 describe("Create campaign", () => {
+  it("copies a saved product list and lets the editor change it independently", async () => {
+    const products = [{ id: 41, label: "Sneakers" }, { id: 62, label: "Travel bag" }];
+    content.listProductSelections.mockResolvedValue({ more: false, selections: [
+      { contentId: 12, imageId: 4, title: "Holiday offer", zone: "offers_banner", products },
+    ] });
+    wrap(<SplashCampaignEditor registry={REGISTRY} onClose={vi.fn()} onSaved={vi.fn()} />);
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Reuse products" }));
+    await user.click(await screen.findByRole("button", { name: /Holiday offer.*Choose from 2 products/ }));
+    expect(screen.getByRole("checkbox", { name: /Select all \(2\/2\)/ })).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Use 2 selected products" }));
+    expect(screen.getByText("2 products selected")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Remove Sneakers" }));
+    await fillNewCampaign();
+    expect(screen.getByText("Product details #62")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => expect(content.createEntry).toHaveBeenCalled());
+    expect(content.createEntry.mock.calls[0][0].get("target_ids")).toBe("[62]");
+    expect(products.map(product => product.id)).toEqual([41, 62]);
+  });
+
   it("saves the selected offer products across searches and validates an empty selection", async () => {
     content.listContentTargetOptions.mockImplementation(async (_, search) =>
       search === "bag" ? [{ id: 62, label: "Travel bag" }] : [{ id: 41, label: "Sneakers" }]);
