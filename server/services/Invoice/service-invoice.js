@@ -289,7 +289,9 @@ async function generateInvoice(parentOrderId) {
 
   position += 25;
 
-  if (tax) {
+  const bill = orderBill(orders);
+
+  if (tax && !bill) {
     // GST summary (left) — figures come from order-time snapshots.
     const lines = [
       ["Taxable value", tax.taxable],
@@ -311,30 +313,45 @@ async function generateInvoice(parentOrderId) {
     if (meta) doc.fontSize(8).fillColor(secondaryColor).text(meta, 50, position + 34 + lines.length * 18, { width: 240 });
   }
 
-  const bill = orderBill(orders);
   if (bill) {
+    // Bill Details: same rows as checkout's Review & Pay, from the order-time snapshot.
     const t = bill.totals;
     const rate = bill.gst_rates.length === 1 ? ` (${bill.gst_rates[0]}%)` : "";
     const rows = [
-      ["MRP excl. GST", Number(t.display_price), "", primaryColor],
+      ["MRP excl. GST", Number(t.display_price), "", "#111827"],
       ...(t.rp_deduction ? [[`Redeem Rewards (${t.rp_coins} coins)`, Number(t.rp_deduction), "- ", successColor]] : []),
       ...(Number(t.gst_amount) > 0 ? [[`GST${rate}`, Number(t.gst_amount), "+ ", secondaryColor]] : []),
+      ...(t.cgst_amount && Number(t.cgst_amount) > 0 ? [["   CGST", Number(t.cgst_amount), "", "#94A3B8"]] : []),
+      ...(t.sgst_amount && Number(t.sgst_amount) > 0 ? [["   SGST", Number(t.sgst_amount), "", "#94A3B8"]] : []),
+      ...(t.igst_amount && Number(t.igst_amount) > 0 ? [["   IGST", Number(t.igst_amount), "", "#94A3B8"]] : []),
       ...(Number(t.govt_fee) > 0 ? [["Govt. / Statutory Fees", Number(t.govt_fee), "+ ", secondaryColor]] : []),
       ...(Number(t.follow_up_fee) > 0 ? [["Follow-up Fees", Number(t.follow_up_fee), "+ ", secondaryColor]] : []),
     ];
-    const boxHeight = 30 + rows.length * 22 + 40;
-    doc.roundedRect(300, position, 250, boxHeight, 8).fillAndStroke(lightBg, borderColor);
-    doc.fillColor(primaryColor).font("Helvetica-Bold").fontSize(11).text("Bill Details", 320, position + 12);
-    doc.font("Helvetica").fontSize(10);
+    const left = 50, width = 500, pad = 20, rowH = 22;
+    const meta = [process.env.SERVICE_SUPPLIER_GSTIN ? `Supplier GSTIN: ${process.env.SERVICE_SUPPLIER_GSTIN}` : null, tax?.placeOfSupply ? `Place of supply: ${tax.placeOfSupply}` : null].filter(Boolean).join("   ·   ");
+    const totalBand = 44;
+    const boxHeight = 42 + rows.length * rowH + 10 + totalBand;
+
+    doc.roundedRect(left, position, width, boxHeight, 8).fillAndStroke(lightBg, borderColor);
+    doc.fillColor(primaryColor).font("Helvetica-Bold").fontSize(13).text("Bill Details", left + pad, position + 14);
+
     rows.forEach(([label, value, sign, color], i) => {
-      const y = position + 34 + i * 22;
-      doc.fillColor(color).text(label, 320, y, { width: 140 }).text(`${sign}Rs. ${value.toFixed(2)}`, 430, y, { align: "right", width: 100 });
+      const y = position + 42 + i * rowH;
+      const small = label.startsWith("   ");
+      doc.font("Helvetica").fontSize(small ? 9 : 11).fillColor(color)
+        .text(label.trim(), left + pad + (small ? 14 : 0), y, { width: 300 })
+        .text(`${sign}Rs. ${value.toFixed(2)}`, left + width - pad - 160, y, { align: "right", width: 160 });
     });
-    const totalY = position + 34 + rows.length * 22 + 4;
-    doc.moveTo(320, totalY - 4).lineTo(530, totalY - 4).strokeColor(borderColor).stroke();
-    doc.fillColor(successColor).font("Helvetica-Bold").fontSize(14)
-      .text("Total Payable", 320, totalY + 4)
-      .text(`Rs. ${Number(t.final_payable).toFixed(2)}`, 420, totalY + 4, { align: "right", width: 110 });
+
+    // Total band
+    const bandY = position + boxHeight - totalBand;
+    doc.roundedRect(left, bandY, width, totalBand, 8).fill(primaryColor);
+    doc.rect(left, bandY, width, 10).fill(primaryColor);
+    doc.fillColor("#FFFFFF").font("Helvetica-Bold").fontSize(14)
+      .text("Total Payable", left + pad, bandY + 15)
+      .text(`Rs. ${Number(t.final_payable).toFixed(2)}`, left + width - pad - 200, bandY + 15, { align: "right", width: 200 });
+
+    if (meta) doc.font("Helvetica").fontSize(8).fillColor(secondaryColor).text(meta, left, position + boxHeight + 8, { width, align: "center" });
   } else {
   // GST lines are listed at their charged amount; only legacy lines carry a separate reward discount.
   const shownSubtotal = tax ? tax.shownSubtotal : subtotal;
