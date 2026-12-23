@@ -1,3 +1,4 @@
+import { ExcelDownload } from "./ExcelDownload";
 import React, { useEffect, useMemo, useState } from "react";
 import axios from "axios";
 import Swal from "sweetalert2";
@@ -37,7 +38,7 @@ interface Subcategory {
 
 export default function SubcategoryManagement() {
   const [categories, setCategories] = useState<Category[]>([]);
-  const [subcategories, setSubcategories] = useState<Subcategory[]>([]);
+  const [subcategories, setSubcategories] = useState<(Subcategory & { product_count: number })[]>([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategoryId, setSelectedCategoryId] = useState<number | "">("");
   const [newSubcategoryName, setNewSubcategoryName] = useState("");
@@ -105,7 +106,7 @@ export default function SubcategoryManagement() {
 
   const fetchSubcategories = async () => {
     try {
-      const res = await api.get("/subcategory");
+      const res = await api.get("/vendor/catalog-counts/subcategories");
 
       const subArray = Array.isArray(res.data)
         ? res.data
@@ -120,6 +121,7 @@ export default function SubcategoryManagement() {
         category_name: s?.category_name ?? "",
         // status: Number(s?.status) === 1 ? "active" : "inactive",
         status: normalizeStatus(s.status),
+        product_count: Number(s.product_count),
         created_at: s?.created_at ?? "",
         cover_image: s?.cover_image ?? "",
       }));
@@ -390,7 +392,7 @@ export default function SubcategoryManagement() {
         </div>
       )}
       {/* ADD FORM */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         {/* 🔎 Search */}
         <div className="w-[320px]">
           <input
@@ -404,20 +406,32 @@ export default function SubcategoryManagement() {
           />
         </div>
 
-        {/* ➕ Add */}
-        <button
-          onClick={() => setAddModalOpen(true)}
-          className="flex items-center justify-center gap-2 px-8 py-3 font-bold text-white transition-all shadow-lg bg-gradient-to-r from-[#852BAF] from-60% to-[#C13A8E] rounded-xl hover:bg-gradient-to-r hover:from-[#FC3F78] hover:to-[#852BAF]
-                           hover:shadow-xl active:scale-95
-                           disabled:opacity-60 disabled:cursor-not-allowed
-                           inline-flex items-center justify-center cursor-pointer"
-        >
-          <FiPlus /> Add Subcategory
-        </button>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+          <button
+            onClick={() => setAddModalOpen(true)}
+            className="flex items-center justify-center gap-2 px-8 py-3 font-bold text-white transition-all shadow-lg bg-gradient-to-r from-[#852BAF] from-60% to-[#C13A8E] rounded-xl hover:bg-gradient-to-r hover:from-[#FC3F78] hover:to-[#852BAF]
+                             hover:shadow-xl active:scale-95
+                             disabled:opacity-60 disabled:cursor-not-allowed
+                             inline-flex items-center justify-center cursor-pointer"
+          >
+            <FiPlus /> Add Subcategory
+          </button>
+          <ExcelDownload
+            sheet="Subcategories"
+            rows={filteredSubcategories.map((sub) => ({
+              "Subcategory ID": sub.subcategory_id,
+              Subcategory: sub.subcategory_name,
+              "Parent Category": sub.category_name,
+              Status: sub.status,
+              "Total Products": sub.product_count,
+              Created: sub.created_at,
+            }))}
+          />
+        </div>
       </div>
 
       {/* TABLE */}
-      <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-[2rem] border border-gray-100 overflow-hidden">
+      <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-[2rem] border border-gray-100 overflow-x-auto">
         <table className="min-w-full border-collapse">
           <thead>
             <tr className="border-b border-gray-50">
@@ -429,6 +443,9 @@ export default function SubcategoryManagement() {
               </th>
               <th className="px-8 py-6 text-xs font-black tracking-widest text-left text-gray-400 uppercase">
                 Status
+              </th>
+              <th className="px-8 py-6 text-xs font-black tracking-widest text-left text-gray-400 uppercase">
+                Total Products
               </th>
               <th className="px-8 py-6 text-xs font-black tracking-widest text-left text-gray-400 uppercase">
                 Created
@@ -470,6 +487,9 @@ export default function SubcategoryManagement() {
                     />
                     {sub.status === "active" ? "Active" : "Inactive"}
                   </span>
+                </td>
+                <td className="px-8 py-5 text-sm font-semibold text-gray-700">
+                  {sub.product_count}
                 </td>
                 <td className="px-8 py-5 text-sm font-semibold text-gray-400">
                   {new Date(sub.created_at).toLocaleDateString()}

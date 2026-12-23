@@ -73,7 +73,12 @@ router.post(
 );
 
 // 2)All categories
-// router.get('/category',authenticateToken,authorizeRoles("vendor_manager"),VendorController.getAllCategories);
+router.get(
+  "/catalog-counts/:level(categories|subcategories)",
+  authenticateToken,
+  authorizeRoles("vendor_manager"),
+  VendorController.getCatalogCounts,
+);
 
 // 3)get category by ID
 router.get(

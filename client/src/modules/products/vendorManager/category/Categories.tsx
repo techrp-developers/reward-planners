@@ -1,3 +1,4 @@
+import { ExcelDownload } from "./ExcelDownload";
 import React, { useState, useEffect } from "react";
 import {
   FiEdit,
@@ -28,7 +29,7 @@ interface Category {
 }
 
 export default function CategoryManagement() {
-  const [categories, setCategories] = useState<Category[]>([]);
+  const [categories, setCategories] = useState<(Category & { product_count: number })[]>([]);
   const [newCategoryName, setNewCategoryName] = useState("");
   const [searchTerm, setSearchTerm] = useState("");
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -99,7 +100,7 @@ export default function CategoryManagement() {
   
   const fetchCategories = async () => {
     try {
-      const res = await api.get("/category");
+      const res = await api.get("/vendor/catalog-counts/categories");
 
       const categoriesArray = Array.isArray(res.data)
         ? res.data
@@ -107,10 +108,11 @@ export default function CategoryManagement() {
           ? res.data.data
           : [];
 
-      const formatted: Category[] = categoriesArray.map((c: any) => ({
+      const formatted = categoriesArray.map((c: any) => ({
         category_id: c.category_id,
         name: c.category_name || "Unnamed",
         status: c.status === 1 ? "active" : "inactive",
+        product_count: Number(c.product_count),
         created_at: c.created_at,
         cover_image: c.cover_image,
       }));
@@ -290,7 +292,7 @@ export default function CategoryManagement() {
       )}
 
       {/* ADD CATEGORY INPUT */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
         {/* 🔎 Search */}
         <div className="w-[320px]">
           <input
@@ -304,22 +306,33 @@ export default function CategoryManagement() {
           />
         </div>
 
-        {/* ➕ Add Button */}
-        <button
-          onClick={() => setAddModalOpen(true)}
-          className="flex items-center gap-2 px-8 py-3 font-bold text-white transition-all shadow-lg
-               bg-gradient-to-r from-[#852BAF] from-60% to-[#C13A8E]
-               rounded-xl hover:bg-gradient-to-r hover:from-[#FC3F78] hover:to-[#852BAF]
-                           hover:shadow-xl active:scale-95
-                           disabled:opacity-60 disabled:cursor-not-allowed
-                           inline-flex items-center justify-center cursor-pointer"
-        >
-          <FiPlus /> Add New Category
-        </button>
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+          <button
+            onClick={() => setAddModalOpen(true)}
+            className="flex items-center gap-2 px-8 py-3 font-bold text-white transition-all shadow-lg
+                 bg-gradient-to-r from-[#852BAF] from-60% to-[#C13A8E]
+                 rounded-xl hover:bg-gradient-to-r hover:from-[#FC3F78] hover:to-[#852BAF]
+                             hover:shadow-xl active:scale-95
+                             disabled:opacity-60 disabled:cursor-not-allowed
+                             inline-flex items-center justify-center cursor-pointer"
+          >
+            <FiPlus /> Add New Category
+          </button>
+          <ExcelDownload
+            sheet="Categories"
+            rows={filteredCategories.map((cat) => ({
+              "Category ID": cat.category_id,
+              Category: cat.name,
+              Status: cat.status,
+              "Total Products": cat.product_count,
+              Created: cat.created_at,
+            }))}
+          />
+        </div>
       </div>
 
       {/* TABLE SECTION */}
-      <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-[2rem] border border-gray-100 overflow-hidden">
+      <div className="bg-white shadow-[0_8px_30px_rgb(0,0,0,0.04)] rounded-[2rem] border border-gray-100 overflow-x-auto">
         <table className="min-w-full border-collapse">
           <thead>
             <tr className="border-b border-gray-50">
@@ -328,6 +341,9 @@ export default function CategoryManagement() {
               </th>
               <th className="px-8 py-6 text-xs font-black tracking-widest text-left text-gray-400 uppercase">
                 Status
+              </th>
+              <th className="px-8 py-6 text-xs font-black tracking-widest text-left text-gray-400 uppercase">
+                Total Products
               </th>
               <th className="px-8 py-6 text-xs font-black tracking-widest text-left text-gray-400 uppercase">
                 Created Date
@@ -364,6 +380,9 @@ export default function CategoryManagement() {
                     />
                     {cat.status}
                   </span>
+                </td>
+                <td className="px-8 py-5 text-sm font-semibold text-gray-700">
+                  {cat.product_count}
                 </td>
                 <td className="px-8 py-5 text-sm font-semibold text-gray-400">
                   {new Date(cat.created_at).toLocaleDateString("en-US", {
