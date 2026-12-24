@@ -17,6 +17,19 @@ Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article
    `npm run mf:settle` now also sends the notifications for whatever changed (see section 8). Run `npm run mf:remind` once a day in the morning (India time) for SIP-due and mandate-expiry reminders. Both take `-- --dry-run` to print instead of send.
 8. Once, after the first `mf:sync-funds`: `npm run mf:sync-funds -- --backfill 300` loads full price history and returns for the 300 most likely funds (resumable; run it again with a bigger number for more). Without it a fund's history loads the first time someone opens it.
 
+### Staging checklist (a server NSE UAT can reach, and that can receive NSE's callbacks)
+
+Do these in order. `npm run mf:doctor` at the end tells you what is still wrong.
+
+1. **Ask NSE to whitelist the staging server's outbound IP** for your API user. UAT calls fail from any other address, whatever the credentials. The IP that matters is the one the server uses to call out, not its public website address.
+2. Copy the NSE settings and `MF_DATA_ENCRYPTION_KEY` into the server's `.env`. Use a **different** encryption key per environment: data sealed with one key cannot be read with another, so staging cannot read the test client from a developer machine, and that is fine. Also give staging its **own `NSE_CLIENT_CODE_PREFIX`** (for example `RS` instead of `RP`): a fresh database numbers clients from 1, and NSE already holds the codes your development machine used, so the same prefix would collide.
+3. Set `MF_CALLBACK_BASE_URL=https://<staging API address>` (no trailing slash, no path), `TRUST_PROXY_HOPS` to the number of proxies in front of the app, and `NODE_ENV=production` only if staging should behave like production.
+4. `npm run migrate:mf`, then `npm run mf:daily` once (scheme master, SIP rules, market calendar, fund data, NAV).
+5. Scheduling: `MF_SCHEDULER=on`, or schedule `mf:settle`, `mf:daily` and `mf:remind` yourself. Not both.
+6. Optional: `MF_TERMS_VERSION` and `MF_TERMS_URL` if you want to test the terms step.
+7. `npm run mf:doctor`. The line "The callback address reaches this API from the internet" proves NSE can call back.
+8. Register a **new** test investor on staging (a client code that does not exist on NSE yet, or ask NSE to activate it with the UAT activation file: member id, client code, purpose UCC and BANK). The existing client RP00000054 was registered from a development machine and has its details sealed with that machine's key.
+
 **Check your setup at any time with `npm run mf:doctor`.** It only reads, and prints OK / WARN / FAIL for: settings, database tables, scheme master and NAV freshness, how many funds have history, stuck registrations or orders, whether NSE accepts the API login, and whether the code lists are complete.
 
 Tests: `npm run test:mf` (no database or network) and `npm run test:mf:db` (local MySQL only; uses a temporary database and drops it).
@@ -310,4 +323,7 @@ Change a path with `NSE_PATH_OVERRIDES` (keys are in `v1/nse/endpoints.js`).
 - [x] **Activation:** confirmed live: the Client Detail report (`CLIENT_DETAIL_REPORT`) returns `ucc_status` (`Inactive`) and `ucc_remediation` (`KYC Check is pending`). It took a day to return data for a client registered the previous day, and its `auth_status` filter takes `PENDING, SUCCESS, REVIEW` and `date_type` takes `AUTH_SENT_DATE, AUTH_DONE_DATE, MODIFIED_DATE`. The `Active` word itself has not been seen yet (no UAT client is active).
 - [ ] **Other status words and report fields:** (the activation word is covered above) On UAT the `CLIENT_AUTHORIZATION` report shows `auth_status SUCCESS` and a bank status that stayed `PENDING` while NSE answered "Client status is inactive"; the word for a verified bank is not yet known. Also mandate `APPROVED`, modification success and failure, XSIP report registration number.
 - [x] **Code masters:** all account-form and FATCA (individual) lists were copied from NSE's Member Desk dropdowns on 2026-12-19 (`v1/masters.js`). The bank account type (Savings `SB`, Current `CB`) is confirmed too, so `ready_for_launch` is true for individuals. Entity FATCA lists (FFI, GIIN, NFFE category, UBO codes) were also seen but are not built, because company accounts are not supported.
+- [x] **UAT payments (NSE, 24 Dec 2026):** "there is no service provider in UAT, hence payment will not trigger. It is for testing purpose only." A UPI or net banking payment on UAT therefore cannot take real money. It also means such a payment will not complete by itself, so a full buy-to-allotment test needs a mandate or an order paid another way.
+- [ ] **UAT mandates:** NSE activates a UAT mandate by hand. Register the mandate through the API, then send NSE the activation file with a row `1002093|<client code>|MANDATE|<mandate id>` (header `MEMBER_ID| CLIENT_CODE|PURPOSE |Mandate_id`), the same format as the `UCC` and `BANK` rows.
+- [ ] Not yet answered by NSE: whether NEFT with a test UTR marks an order paid on UAT, and whether callback addresses must be registered.
 - [ ] Run one full journey: register, activate, buy, pay by each enabled mode, allot, mandate, XSIP, cancel, redeem.
