@@ -223,7 +223,7 @@ class ProductModel {
 
   // Get Product By ID
 
-  async getAllProducts({ search, sortBy, sortOrder, limit, offset, brandName, section }) {
+  async getAllProducts({ search, sortBy, sortOrder, limit, offset, brandName, section, seed }) {
     try {
       const conditions = [];
       const params = [];
@@ -335,7 +335,7 @@ class ProductModel {
 
         ${whereClause}
 
-        ORDER BY p.${sortBy} ${sortOrder}, p.product_id ${sortOrder}
+        ORDER BY ${seed ? discoveryOrder(seed) : `p.${sortBy} ${sortOrder}, p.product_id ${sortOrder}`}
         LIMIT ? OFFSET ?
       `;
 
@@ -1003,6 +1003,7 @@ class ProductModel {
 
   async getProductsByCategory({
     section,
+    seed,
     search,
     brandName = null,
     searchBrands = false,
@@ -1161,7 +1162,7 @@ class ProductModel {
 
       ${whereClause}
 
-      ORDER BY p.${sortBy} ${sortOrder}, p.product_id ${sortOrder}
+      ORDER BY ${seed ? discoveryOrder(seed) : `p.${sortBy} ${sortOrder}, p.product_id ${sortOrder}`}
       LIMIT ? OFFSET ?
     `;
 
@@ -1308,6 +1309,7 @@ class ProductModel {
 
   async getProductsBySubcategory({
     section,
+    seed,
     search,
     sortBy,
     sortOrder,
@@ -1441,7 +1443,7 @@ class ProductModel {
 
       ${whereClause}
       GROUP BY p.product_id
-      ORDER BY p.${sortBy} ${sortOrder}
+      ORDER BY ${seed ? discoveryOrder(seed) : `p.${sortBy} ${sortOrder}`}
       LIMIT ? OFFSET ?
     `;
 

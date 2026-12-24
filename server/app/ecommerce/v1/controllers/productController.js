@@ -1,4 +1,12 @@
 const { discoverySeed } = require("../utils/productDiscovery");
+
+// Section pages (men / women / kids) are shuffled unless the client asks for an explicit sort.
+// Clients should send back the returned `seed` on every page so pagination stays stable.
+function sectionShuffleSeed(req) {
+  return req.query.section && !req.query.sortBy
+    ? discoverySeed(req.query.seed)
+    : undefined;
+}
 const { addSectionFilter } = require("../../../../utils/storeSections");
 const ProductModel = require("../models/productModel");
 const RewardModel = require("../../../../models/rewardModel");
@@ -148,9 +156,11 @@ class ProductController {
       const sortBy = req.query.sortBy || "created_at";
       const sortOrder =
         req.query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC";
+      const seed = sectionShuffleSeed(req);
 
       const { products, totalItems } = await ProductModel.getAllProducts({
         section: req.query.section,
+        seed,
         brandName,
         search,
         sortBy,
@@ -261,6 +271,7 @@ class ProductController {
         totalPages: Math.ceil(totalItems / limit),
         currentPage: page,
         hasMore: offset + products.length < totalItems,
+        ...(seed && { seed }),
       });
     } catch (err) {
       console.error("Get all products error:", err);
@@ -292,6 +303,7 @@ class ProductController {
       // Sorting
       const sortBy = req.query.sortBy || "created_at";
       const sortOrder = req.query.sortOrder || "DESC";
+      const seed = sectionShuffleSeed(req);
 
       // Price filters
       const priceMin = req.query.priceMin ? Number(req.query.priceMin) : null;
@@ -306,6 +318,7 @@ class ProductController {
       const { products, category_name, totalItems } =
         await ProductModel.getProductsByCategory({
         section: req.query.section,
+        seed,
           search,
           sortBy,
           sortOrder,
@@ -416,6 +429,7 @@ class ProductController {
         totalPages: Math.ceil(totalItems / limit),
         currentPage: page,
         hasMore: offset + products.length < totalItems,
+        ...(seed && { seed }),
       });
     } catch (error) {
       console.error("Get products by category error:", error);
@@ -446,6 +460,7 @@ class ProductController {
       // Sorting
       const sortBy = req.query.sortBy || "created_at";
       const sortOrder = req.query.sortOrder || "DESC";
+      const seed = sectionShuffleSeed(req);
 
       const priceMin = req.query.priceMin ? Number(req.query.priceMin) : null;
 
@@ -459,6 +474,7 @@ class ProductController {
       const { products, subcategory_name, totalItems } =
         await ProductModel.getProductsBySubcategory({
         section: req.query.section,
+        seed,
           search,
           sortBy,
           sortOrder,
@@ -573,6 +589,7 @@ class ProductController {
         totalPages: Math.ceil(totalItems / limit),
         currentPage: page,
         hasMore,
+        ...(seed && { seed }),
       });
     } catch (error) {
       console.error("Get products by subcategory error:", error);
