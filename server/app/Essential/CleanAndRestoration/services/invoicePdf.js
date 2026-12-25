@@ -21,20 +21,30 @@ module.exports = function renderInvoice(bill) {
       if (page++) doc.addPage();
       doc.image(path.join(assets, 'invoice-logo.png'), 44, 28, { fit: [128, 55] });
       text('SERVICE PARTNER', 344, 29, 206, 8, slate, true, 'right');
-      if (bill.providerCode === 'UNITED_SHINE') {
+      const partner = bill.partner;
+      if (partner) {
+        let drawn = false;
+        if (partner.logoPng && partner.logoPng.length) {
+          try { doc.image(partner.logoPng, 390, 40, { fit: [160, 34], align: 'right' }); drawn = true; } catch { drawn = false; }
+        }
+        if (!drawn) text(partner.businessName, 300, 42, 250, 13, navy, true, 'right', 20);
+        const line = [partner.gstin && 'GSTIN ' + partner.gstin, [partner.city, partner.state].filter(Boolean).join(', ')]
+          .filter(Boolean).join('   /   ');
+        if (line) text(line, 250, 78, 300, 7.5, slate, false, 'right', 12);
+      } else if (bill.providerCode === 'UNITED_SHINE') {
         doc.image(path.join(assets, 'united-shine.jpg'), 390, 44, { width: 160 });
       } else {
         text(bill.providerName || 'Cleaning & Restoration', 300, 46, 250, 13, navy, true, 'right', 35);
       }
       doc.rect(44, 94, 506, 2).fill(blue);
-      text('Service invoice', 44, 112, 330, 23, navy, true, 'left', 30);
+      text(bill.b2b ? 'B2B invoice' : 'Service invoice', 44, 112, 330, 23, navy, true, 'left', 30);
       text('Cleaning & Restoration', 44, 144, 300, 12, blue);
       right('CR-' + bill.paymentId, 114, navy, true);
-      right('PAID   /   ' + new Date(bill.paidAt).toLocaleDateString('en-GB', {
+      right((bill.b2b ? 'PAID ' : 'PAID   /   ') + new Date(bill.paidAt).toLocaleDateString('en-GB', {
         day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
       }), 141, green, true);
       text('BILLED TO', 44, 184, 295, 8, slate, true);
-      text(bill.customerName, 44, 199, 295, 12, navy, true, 'left', 32);
+      text(bill.b2b ? 'Reward Planners' : bill.customerName, 44, 199, 295, 12, navy, true, 'left', 32);
       text('ENQUIRY', 350, 184, 188, 8, slate, true, 'right');
       right(bill.enquiryNo, 199);
       text('Cleaning & Restoration   /   CR-' + bill.paymentId, 44, 796, 360, 9, slate);
@@ -62,7 +72,7 @@ module.exports = function renderInvoice(bill) {
     const rows = [['Service subtotal', amount(bill.subtotal)]];
     if (Number(bill.pickupFee)) rows.push(['Pickup & delivery', '+ ' + amount(bill.pickupFee)]);
     if (Number(bill.coins)) rows.push(['Rewards redeemed (' + bill.coins + ' coins)', '- ' + amount(bill.coins), green]);
-    if (y + 150 + rows.length * 24 > 770) header();
+    if (y + (bill.partner ? 175 : 150) + rows.length * 24 > 770) header();
     y += 22;
     text('Bill details', 56, y, 300, 14, navy, true);
     y += 30;
@@ -72,10 +82,18 @@ module.exports = function renderInvoice(bill) {
       y += 24;
     }
     doc.roundedRect(44, y, 506, 40, 5).fill('#EAF2FF');
-    text('Total paid after rewards', 56, y + 13, 300, 12, navy, true);
+    text(bill.b2b ? 'B2B amount payable' : 'Total paid after rewards', 56, y + 13, 300, 12, navy, true);
     right(amount(bill.paid), y + 13, navy, true);
-    text(bill.method === 'COINS_ONLY' ? 'Paid in full with reward coins' : 'Razorpay   /   ' + bill.transactionId,
+    text(bill.b2b ? 'Settled by Reward Planners as per partner agreement   /   Customer: ' + bill.customerName : bill.method === 'COINS_ONLY' ? 'Paid in full with reward coins' : 'Razorpay   /   ' + bill.transactionId,
       56, y + 54, 480, 10, slate);
+    if (bill.partner) {
+      const p = bill.partner;
+      const address = [p.addressLine, p.city, p.state, p.pincode].filter(Boolean).join(', ');
+      text('Service provided by ' + (p.legalName || p.businessName) + (p.gstin ? '  (GSTIN ' + p.gstin + ')' : ''),
+        56, y + 74, 480, 9, slate, true);
+      if (address) text(address, 56, y + 88, 480, 9, slate);
+      if (!bill.b2b) text('Booked and billed through Reward Planners.', 56, y + (address ? 102 : 88), 480, 9, slate);
+    }
     doc.end();
   });
 };

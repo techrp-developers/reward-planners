@@ -214,7 +214,7 @@ exports.invoice = async (enquiryId, user, { staff = false } = {}) => {
   if (!user) throw missing();
   const [[row]] = await db.execute(
     `SELECT e.enquiry_no enquiryNo,e.customer_name customerName,e.final_pickup_fee pickupFee,
-            r.code providerCode,r.name providerName,CAST(p.id AS CHAR) paymentId,
+            r.code providerCode,r.name providerName,CAST(r.id AS CHAR) providerId,CAST(p.id AS CHAR) paymentId,
             p.total_amount total,p.coins_used coins,p.payable_amount paid,p.method,p.paid_at paidAt,
             p.razorpay_payment_id transactionId
        FROM ${T.enquiries} e

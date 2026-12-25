@@ -27,6 +27,7 @@ const groups = [
   ] },
   { label: 'Essential', links: [
     { label: 'Clean and Restoration', to: '/service/essential/clean-and-restoration/enquiries', icon: Inbox },
+    { label: 'Service Partner Logins', to: routes.service.partnerAccounts, icon: UsersRound },
   ] },
   { label: 'Partner Services', links: [
     { label: 'Overview', to: '/service/partners/overview', icon: BriefcaseBusiness },

@@ -66,5 +66,9 @@ router.use("/quiz-schedules", quizScheduleRoutes);
 router.use("/admin/essential", essential.adminRouter);
 // Previous dashboard builds still use this prefix.
 router.use("/admin/external-services", essential.cleanAndRestoration.adminRouter);
+// Service partner portal (all Essential verticals) and its admin management.
+const partners = require("../app/Essential/Partners/routes");
+router.use("/partner", partners.partnerRouter);
+router.use("/admin/service-partners", partners.adminRouter);
 
 module.exports = router;
