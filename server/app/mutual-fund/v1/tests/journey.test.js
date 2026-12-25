@@ -495,6 +495,18 @@ test("a registrar rejection of the consent document is surfaced", async () => {
   });
 });
 
+test("a mandate amount goes to NSE as a whole number (NSE refuses 5000.00)", async () => {
+  await withApp(async (app) => {
+    const { call, nse } = app;
+    await activate(app);
+    const bankId = (await call("GET", "/banks")).body.data[0].id;
+    const made = await call("POST", "/mandates", { body: { bank_id: bankId, mandate_type: "E", amount: "5000.00", start_date: addDays(todayIso(), 1), end_date: addDays(todayIso(), 400) } });
+    assert.equal(made.status, 201);
+    assert.equal(nse.sent("mandate")[0].body.reg_data[0].amount, "5000");
+    assert.equal(made.body.data.amount, "5000.00", "the app still shows two decimals");
+  });
+});
+
 test("a lost top-up answer is settled from NSE's top-up report", async () => {
   await withApp(async (app) => {
     const { call, nse } = app;
