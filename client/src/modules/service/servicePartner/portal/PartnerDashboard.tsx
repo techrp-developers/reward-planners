@@ -17,31 +17,77 @@ const BRAND = "#852BAF";
 const INK = "#6B7280";
 const GRID = "rgba(17, 24, 39, 0.06)";
 
-const PIPELINE: [string, string][] = [
-  ["NEW", "New"], ["CONTACTED", "Contacted"], ["FOLLOW_UP", "Follow-up / visit"], ["PAYMENT_PENDING", "Awaiting payment"],
-  ["PAID", "Paid"], ["CLOSED", "Completed"], ["CANCELLED", "Cancelled"],
+// Order mix: categorical slots 1-3 in fixed order (validated), neutral gray for cancelled.
+const MIX = [
+  { key: "open", label: "Open (new, contacted, visit)", statuses: ["NEW", "CONTACTED", "FOLLOW_UP"], color: "#257de0" },
+  { key: "billing", label: "Awaiting payment", statuses: ["PAYMENT_PENDING"], color: "#f47230" },
+  { key: "done", label: "Paid / completed", statuses: ["PAID", "CLOSED"], color: "#00b894" },
+  { key: "cancelled", label: "Cancelled", statuses: ["CANCELLED"], color: "#A3A3A3" },
 ];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+type Point = { month: string; net: number; orders: number; received: number };
+type MetricKey = "net" | "orders" | "avg" | "received";
+type View = "area" | "bar" | "table";
+const METRICS: Record<MetricKey, { label: string; get: (m: Point) => number; fmt: (n: number) => string }> = {
+  net: { label: "B2B earnings", get: (m) => m.net, fmt: (n) => inr(Math.round(n * 100) / 100) },
+  orders: { label: "Paid orders", get: (m) => m.orders, fmt: (n) => String(Math.round(n)) },
+  avg: { label: "Avg order value", get: (m) => (m.orders ? m.net / m.orders : 0), fmt: (n) => inr(Math.round(n)) },
+  received: { label: "Orders received", get: (m) => m.received, fmt: (n) => String(Math.round(n)) },
+};
+
+function Segmented({ value, onChange, options }: { value: string; onChange: (v: string) => void; options: [string, React.ReactNode][] }) {
+  return (
+    <div className="inline-flex items-center gap-0.5 p-1 rounded-xl bg-gray-100/80">
+      {options.map(([v, l]) => (
+        <button key={v} aria-pressed={value === v} onClick={() => onChange(v)}
+          className={`px-2.5 py-1 text-xs font-semibold rounded-lg transition-all cursor-pointer ${value === v ? "bg-white shadow-sm text-[#852BAF]" : "text-gray-500 hover:text-gray-800"}`}>{l}</button>
+      ))}
+    </div>
+  );
+}
 
 const greeting = () => {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 };
-const monthLabel = (m: string) => {
+const monthLabel = (m: string, withYear = false) => {
   const [y, mo] = m.split("-").map(Number);
-  return new Date(y, mo - 1, 1).toLocaleDateString("en-IN", { month: "short" });
+  return MONTHS[mo - 1] + (withYear ? ` ${y}` : "");
 };
 const compactInr = (n: number) => (n >= 100000 ? `₹${(n / 100000).toFixed(1)}L` : n >= 1000 ? `₹${(n / 1000).toFixed(1)}k` : `₹${Math.round(n)}`);
 const money = (n: number) => inr(Math.round(n * 100) / 100);
 
-function lastSixMonths(points: Dashboard["monthly"]) {
-  const out = [];
+function lastMonths(points: Dashboard["monthly"], n: number): Point[] {
+  const out: Point[] = [];
   const now = new Date();
-  for (let i = 5; i >= 0; i--) {
+  for (let i = n - 1; i >= 0; i--) {
     const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
     const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
-    out.push(points.find((p) => p.month === key) || { month: key, net: 0, orders: 0 });
+    const p = points.find((x) => x.month === key);
+    out.push({ month: key, net: p?.net || 0, orders: p?.orders || 0, received: p?.received || 0 });
   }
   return out;
+}
+
+const areaFill = (c: ScriptableContext<"line">) => {
+  const { ctx, chartArea } = c.chart;
+  if (!chartArea) return "rgba(133,43,175,0.12)";
+  const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
+  g.addColorStop(0, "rgba(133,43,175,0.28)");
+  g.addColorStop(1, "rgba(133,43,175,0)");
+  return g;
+};
+
+function barOptions(label: string, fmt: (n: number) => string, empty: boolean): ChartOptions<"bar"> {
+  return {
+    maintainAspectRatio: false,
+    animation: { duration: 800, easing: "easeOutQuart", delay: (c) => c.dataIndex * 50 },
+    plugins: { legend: { display: false }, tooltip: { ...tooltipStyle, callbacks: { label: (c) => `${label}  ${fmt(Number(c.raw))}` } } },
+    scales: {
+      y: { beginAtZero: true, suggestedMax: empty ? 4 : undefined, border: { display: false }, grid: { color: GRID }, ticks: { color: INK, maxTicksLimit: 5, precision: 0, callback: (v) => fmt(Number(v)) } },
+      x: { border: { display: false }, grid: { display: false }, ticks: { color: INK } },
+    },
+  };
 }
 
 // Vertical hover guide for the line chart.
@@ -79,7 +125,9 @@ export default function PartnerDashboard() {
   const [profile, setProfile] = useState<PartnerProfile | null>(null);
   const [recent, setRecent] = useState<PartnerOrder[]>([]);
   const [error, setError] = useState("");
-  const [tableView, setTableView] = useState(false);
+  const [metric, setMetric] = useState<MetricKey>("net");
+  const [range, setRange] = useState<3 | 6 | 12>(6);
+  const [view, setView] = useState<View>("area");
 
   const fetchAll = () => Promise.all([partnerApi.dashboard(), partnerApi.me(), partnerApi.orders({ limit: 6 })]);
   const apply = ([d, p, o]: Awaited<ReturnType<typeof fetchAll>>) => { setData(d); setProfile(p); setRecent(o.orders); setError(""); };
@@ -90,7 +138,9 @@ export default function PartnerDashboard() {
     fetchAll().then(apply).catch((e) => setError(apiError(e, "Could not load your dashboard.")));
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const months = useMemo(() => lastSixMonths(data?.monthly || []), [data]);
+  const year = useMemo(() => lastMonths(data?.monthly || [], 12), [data]);
+  const months = year.slice(-6);
+  const series = year.slice(-range);
   const counts = useMemo(() => {
     const c: Record<string, number> = {};
     for (const v of data?.verticals || []) for (const [k, n] of Object.entries(v.counts || {})) c[k] = (c[k] || 0) + n;
@@ -104,8 +154,15 @@ export default function PartnerDashboard() {
   const thisMonth = months[5].net;
   const lastMonth = months[4].net;
   const change = lastMonth > 0 ? Math.round(((thisMonth - lastMonth) / lastMonth) * 100) : null;
-  const sixMonthTotal = months.reduce((a, m) => a + m.net, 0);
-  const pipelineMax = Math.max(1, ...PIPELINE.map(([k]) => counts[k] || 0));
+  const M = METRICS[metric];
+  const labels = series.map((m) => monthLabel(m.month));
+  const values = series.map(M.get);
+  const isEmpty = values.every((v) => !v);
+  const sumNet = series.reduce((a, m) => a + m.net, 0);
+  const sumOrders = series.reduce((a, m) => a + m.orders, 0);
+  const periodTotal = metric === "avg" ? (sumOrders ? sumNet / sumOrders : 0) : values.reduce((a, b) => a + b, 0);
+  const mix = MIX.map((g) => ({ ...g, n: g.statuses.reduce((a, s) => a + (counts[s] || 0), 0) }));
+  const mixTotal = Math.max(1, mix.reduce((a, g) => a + g.n, 0));
   const completed = (counts.CLOSED || 0) + (counts.PAID || 0);
   const completionRate = t.totalOrders ? Math.round((completed / t.totalOrders) * 100) : 0;
   const live = data.verticals.filter((v) => v.live);
@@ -114,21 +171,12 @@ export default function PartnerDashboard() {
     maintainAspectRatio: false,
     interaction: { mode: "index", intersect: false },
     animation: { duration: 900, easing: "easeOutQuart" },
-    plugins: { legend: { display: false }, tooltip: { ...tooltipStyle, callbacks: { label: (c) => `B2B earnings  ${inr(Number(c.raw))}` } } },
+    plugins: { legend: { display: false }, tooltip: { ...tooltipStyle, callbacks: { label: (c) => `${M.label}  ${M.fmt(Number(c.raw))}` } } },
     scales: {
-      y: { beginAtZero: true, border: { display: false }, grid: { color: GRID }, ticks: { color: INK, maxTicksLimit: 5, callback: (v) => compactInr(Number(v)) } },
+      y: { beginAtZero: true, suggestedMax: isEmpty ? 4 : undefined, border: { display: false }, grid: { color: GRID }, ticks: { color: INK, maxTicksLimit: 5, precision: 0, callback: (v) => (metric === "net" || metric === "avg" ? compactInr(Number(v)) : String(v)) } },
       x: { border: { display: false }, grid: { display: false }, ticks: { color: INK } },
     },
     elements: { line: { tension: 0.38, borderWidth: 2 }, point: { radius: 0, hoverRadius: 6, hitRadius: 18, hoverBorderWidth: 2, hoverBorderColor: "#fff" } },
-  };
-  const barOptions: ChartOptions<"bar"> = {
-    maintainAspectRatio: false,
-    animation: { duration: 800, easing: "easeOutQuart", delay: (c) => c.dataIndex * 60 },
-    plugins: { legend: { display: false }, tooltip: { ...tooltipStyle, callbacks: { label: (c) => `${c.raw} order${Number(c.raw) === 1 ? "" : "s"} paid` } } },
-    scales: {
-      y: { beginAtZero: true, border: { display: false }, grid: { color: GRID }, ticks: { color: INK, precision: 0, maxTicksLimit: 4 } },
-      x: { border: { display: false }, grid: { display: false }, ticks: { color: INK } },
-    },
   };
 
   return (
@@ -183,79 +231,87 @@ export default function PartnerDashboard() {
         <Metric index={3} icon={<FiCreditCard />} tone="purple" label="Payout balance" value={<CountUp value={t.payoutBalance} format={money} />} hint={t.lastPayoutAt ? `Last payout ${dateOnly(t.lastPayoutAt)}` : "No payouts yet"} />
       </div>
 
-      {/* Earnings trend + pipeline */}
+      {/* Performance + order mix */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <Card index={4} className="xl:col-span-2" title="B2B earnings" subtitle={`Last 6 months · ${inr(Math.round(sixMonthTotal))} total`}
+        <Card index={4} className="xl:col-span-2" title="Performance" subtitle={`${METRICS[metric].label} · last ${range} months · ${METRICS[metric].fmt(periodTotal)}${metric === "avg" ? " average" : " total"}`}
           action={
-            <div className="flex items-center gap-1 p-1 rounded-xl bg-gray-50">
-              <button aria-pressed={!tableView} onClick={() => setTableView(false)} className={`p-1.5 rounded-lg cursor-pointer ${!tableView ? "bg-white shadow-sm text-[#852BAF]" : "text-gray-400"}`} title="Chart view"><FiBarChart2 /></button>
-              <button aria-pressed={tableView} onClick={() => setTableView(true)} className={`p-1.5 rounded-lg cursor-pointer ${tableView ? "bg-white shadow-sm text-[#852BAF]" : "text-gray-400"}`} title="Table view"><FiList /></button>
+            <div className="flex flex-wrap items-center gap-2">
+              <Segmented value={String(range)} onChange={(v) => setRange(Number(v) as 3 | 6 | 12)} options={[["3", "3M"], ["6", "6M"], ["12", "12M"]]} />
+              <Segmented value={view} onChange={(v) => setView(v as View)} options={[["area", <FiTrendingUp key="a" title="Area" />], ["bar", <FiBarChart2 key="b" title="Bars" />], ["table", <FiList key="t" title="Table" />]]} />
             </div>
           }>
-          {tableView ? (
-            <table className="w-full text-sm">
-              <thead><tr className="text-xs text-left text-gray-400 uppercase"><th className="py-2">Month</th><th className="text-right">Paid orders</th><th className="text-right">B2B earnings</th></tr></thead>
-              <tbody>{months.map((m) => (
-                <tr key={m.month} className="border-t border-gray-100"><td className="py-2">{monthLabel(m.month)} {m.month.slice(0, 4)}</td><td className="text-right tabular-nums">{m.orders}</td><td className="font-semibold text-right tabular-nums">{inr(m.net)}</td></tr>
-              ))}</tbody>
-            </table>
+          <div className="flex flex-wrap gap-2 mb-4">
+            {(Object.keys(METRICS) as MetricKey[]).map((k) => (
+              <button key={k} onClick={() => setMetric(k)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-full border transition-all cursor-pointer ${metric === k ? "bg-[#852BAF] text-white border-[#852BAF] shadow-sm" : "border-gray-200 text-gray-600 hover:border-purple-300 hover:text-[#852BAF]"}`}>
+                {METRICS[k].label}
+              </button>
+            ))}
+          </div>
+          {view === "table" ? (
+            <div className="overflow-y-auto max-h-64">
+              <table className="w-full text-sm">
+                <thead className="sticky top-0 bg-white"><tr className="text-xs text-left text-gray-400 uppercase"><th className="py-2">Month</th><th className="text-right">Received</th><th className="text-right">Paid orders</th><th className="text-right">B2B earnings</th><th className="text-right">Avg order</th></tr></thead>
+                <tbody>{series.map((m) => (
+                  <tr key={m.month} className="border-t border-gray-100 sp-row"><td className="py-2">{monthLabel(m.month, true)}</td><td className="text-right tabular-nums">{m.received}</td><td className="text-right tabular-nums">{m.orders}</td><td className="font-semibold text-right tabular-nums">{inr(m.net)}</td><td className="text-right tabular-nums">{inr(m.orders ? Math.round((m.net / m.orders) * 100) / 100 : 0)}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
           ) : (
-            <div className="h-64" role="img" aria-label={`B2B earnings by month: ${months.map((m) => `${monthLabel(m.month)} ${inr(m.net)}`).join(", ")}`}>
-              <Line
-                plugins={[crosshair]}
-                options={lineOptions}
-                data={{
-                  labels: months.map((m) => monthLabel(m.month)),
-                  datasets: [{
-                    label: "B2B earnings",
-                    data: months.map((m) => m.net),
-                    borderColor: BRAND,
-                    pointBackgroundColor: BRAND,
-                    fill: true,
-                    backgroundColor: (c: ScriptableContext<"line">) => {
-                      const { ctx, chartArea } = c.chart;
-                      if (!chartArea) return "rgba(133,43,175,0.12)";
-                      const g = ctx.createLinearGradient(0, chartArea.top, 0, chartArea.bottom);
-                      g.addColorStop(0, "rgba(133,43,175,0.28)");
-                      g.addColorStop(1, "rgba(133,43,175,0)");
-                      return g;
-                    },
-                  }],
-                }}
-              />
+            <div className="relative h-64" role="img" aria-label={`${METRICS[metric].label} by month: ${series.map((m) => `${monthLabel(m.month)} ${METRICS[metric].fmt(METRICS[metric].get(m))}`).join(", ")}`}>
+              {view === "area"
+                ? <Line key={metric + range} plugins={[crosshair]} options={lineOptions} data={{ labels, datasets: [{ label: METRICS[metric].label, data: values, borderColor: BRAND, pointBackgroundColor: BRAND, fill: true, backgroundColor: areaFill }] }} />
+                : <Bar key={metric + range} options={barOptions(METRICS[metric].label, METRICS[metric].fmt, isEmpty)} data={{ labels, datasets: [{ label: METRICS[metric].label, data: values, backgroundColor: "rgba(133,43,175,0.72)", hoverBackgroundColor: BRAND, borderRadius: 4, borderSkipped: "bottom", maxBarThickness: 34 }] }} />}
+              {isEmpty && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                  <div className="px-5 py-4 border border-purple-100 shadow-sm bg-white/90 backdrop-blur rounded-2xl">
+                    <p className="font-semibold text-gray-800">No {METRICS[metric].label.toLowerCase()} yet</p>
+                    <p className="mt-1 text-xs text-gray-500">{metric === "received" ? "New orders will be charted here." : "Figures appear once customers pay their bills."}</p>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </Card>
 
-        <Card index={5} title="Order pipeline" subtitle={`${completionRate}% paid or completed`}>
-          <ul className="space-y-3">
-            {PIPELINE.map(([k, label], i) => {
-              const n = counts[k] || 0;
-              return (
-                <li key={k}>
-                  <Link to={`${routes.servicePartner.orders.list}?status=${k}`} className="block group">
-                    <div className="flex items-center justify-between mb-1 text-sm">
-                      <span className="text-gray-600 group-hover:text-[#852BAF] transition-colors">{label}</span>
-                      <span className="font-semibold text-gray-900 tabular-nums">{n}</span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-gray-100">
-                      <div className="h-full rounded-full sp-bar" style={{ width: `${(n / pipelineMax) * 100}%`, background: k === "CANCELLED" ? "#9CA3AF" : BRAND, opacity: k === "CANCELLED" ? 1 : 0.45 + 0.55 * (n / pipelineMax), animationDelay: `${300 + i * 60}ms` }} />
-                    </div>
-                  </Link>
-                </li>
-              );
-            })}
+        <Card index={5} title="Order mix" subtitle={`${t.totalOrders} orders across all stages`}>
+          {/* Completion meter */}
+          <div className="flex items-center gap-4 p-3 mb-5 rounded-2xl bg-purple-50/50">
+            <svg viewBox="0 0 36 36" className="w-16 h-16 -rotate-90 shrink-0" aria-hidden="true">
+              <circle cx="18" cy="18" r="15.5" fill="none" stroke="#EDE4F4" strokeWidth="3.5" />
+              <circle cx="18" cy="18" r="15.5" fill="none" stroke={BRAND} strokeWidth="3.5" strokeLinecap="round" pathLength={100} strokeDasharray={`${completionRate} 100`} className="sp-meter" />
+            </svg>
+            <div>
+              <p className="text-2xl font-extrabold text-gray-900 tabular-nums"><CountUp value={completionRate} />%</p>
+              <p className="text-xs text-gray-500">of orders paid or completed</p>
+            </div>
+          </div>
+          {/* Thin segmented bar + labelled rows (names and figures carry identity, not colour alone) */}
+          <div className="flex h-3 gap-[2px] overflow-hidden rounded-full bg-gray-100">
+            {mix.filter((g) => g.n > 0).map((g, i) => (
+              <div key={g.key} className="h-full sp-bar first:rounded-l-full last:rounded-r-full" title={`${g.label}: ${g.n}`} style={{ width: `${(g.n / mixTotal) * 100}%`, background: g.color, animationDelay: `${300 + i * 90}ms` }} />
+            ))}
+          </div>
+          <ul className="mt-4 space-y-1">
+            {mix.map((g) => (
+              <li key={g.key}>
+                <Link to={`${routes.servicePartner.orders.list}?status=${g.statuses[0]}`} className="flex items-center justify-between px-2 py-2 text-sm transition-colors rounded-xl hover:bg-gray-50 group">
+                  <span className="flex items-center gap-2.5 text-gray-700 group-hover:text-gray-900"><span className="w-2.5 h-2.5 rounded-sm" style={{ background: g.color }} />{g.label}</span>
+                  <span className="tabular-nums"><b className="text-gray-900">{g.n}</b><span className="ml-2 text-xs text-gray-400">{mixTotal ? Math.round((g.n / mixTotal) * 100) : 0}%</span></span>
+                </Link>
+              </li>
+            ))}
           </ul>
         </Card>
       </div>
 
-      {/* Orders per month + lifetime */}
+      {/* Orders received + lifetime */}
       <div className="grid grid-cols-1 gap-6 xl:grid-cols-3">
-        <Card index={6} className="xl:col-span-2" title="Paid orders per month" subtitle="Orders paid by customers">
-          <div className="h-48" role="img" aria-label={`Paid orders by month: ${months.map((m) => `${monthLabel(m.month)} ${m.orders}`).join(", ")}`}>
-            <Bar options={barOptions} data={{
-              labels: months.map((m) => monthLabel(m.month)),
-              datasets: [{ label: "Paid orders", data: months.map((m) => m.orders), backgroundColor: "rgba(133,43,175,0.75)", hoverBackgroundColor: BRAND, borderRadius: 4, borderSkipped: "bottom", maxBarThickness: 30 }],
+        <Card index={6} className="xl:col-span-2" title="Orders received" subtitle="New customer orders by month, last 12 months">
+          <div className="h-48" role="img" aria-label={`Orders received by month: ${year.map((m) => `${monthLabel(m.month)} ${m.received}`).join(", ")}`}>
+            <Bar options={barOptions("Orders received", (n) => String(Math.round(n)), year.every((m) => !m.received))} data={{
+              labels: year.map((m) => monthLabel(m.month)),
+              datasets: [{ label: "Orders received", data: year.map((m) => m.received), backgroundColor: year.map((_, i) => (i === year.length - 1 ? BRAND : "rgba(133,43,175,0.35)")), hoverBackgroundColor: BRAND, borderRadius: 4, borderSkipped: "bottom", maxBarThickness: 26 }],
             }} />
           </div>
         </Card>

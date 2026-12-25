@@ -42,7 +42,7 @@ export type PartnerProfile = {
   verticals: PartnerVertical[];
 };
 
-export type MonthPoint = { month: string; net: number; orders: number };
+export type MonthPoint = { month: string; net: number; orders: number; received?: number };
 
 export type VerticalSummary = {
   vertical: VerticalCode;
