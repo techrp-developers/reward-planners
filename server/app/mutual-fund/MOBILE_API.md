@@ -99,6 +99,34 @@ All of these read-only calls work before the user is active. They show **Regular
 
 `yearly` is `[{ year, invested, value }]`, ready for a chart. Invalid input is a `400` with the field name.
 
+## 3a. Home sections: Recommended and Due
+
+Two sections for the top of the MF home screen. Both are read-only and cheap (our own records, no call to NSE).
+
+**Due** `GET /due?days=30` (`days` 1 to 90, default 30). Show it first, with a badge from `counts.total`; hide a part that is empty.
+
+```json
+{ "as_of": "2026-12-25", "days": 30,
+  "counts": { "actions": 2, "sips": 1, "mandates_expiring": 0, "total": 3 },
+  "actions": [ { "type": "ORDER_AUTHORISE", "priority": 2, "title": "Authorise your order",
+                 "message": "Bandhan Liquid Fund: ₹100", "reference_type": "order", "reference_id": 4,
+                 "action": { "label": "Authorise", "method": "POST", "path": "/links", "body": { "target": "ORDER", "id": 4 } } } ],
+  "sips": [ { "plan_id": 21, "plan_type": "SIP", "scheme_name": "...", "amount": "500.00", "due_date": "2026-12-28", "days_left": 3, "warning": null } ],
+  "mandates_expiring": [ { "mandate_id": 11, "amount": "10000.00", "end_date": "2027-01-05", "days_left": 11 } ] }
+```
+
+- `actions[].type`: `TERMS`, `ORDER_AUTHORISE`, `ORDER_PAY`, `MANDATE_AUTHORISE`. Each carries the exact call to make in `action`; for `/links` open the returned `first_holder_link` in an in-app browser. A `TERMS` action opens `action.url` when present. Show `priority` 1 first.
+- An order that NSE has marked `INVALID` or cancelled, a paid order, and one older than 7 days are not listed.
+- `sips[].warning` is set when the autopay mandate ends before that instalment: show it in amber and offer `POST /mandates`.
+- After the investor acts, call `GET /due` again (and `POST /orders/:id/refresh` if you want the order state sooner).
+
+**Recommended** `GET /recommended` → `{ shelves: [{ key, title, note, ranked_by, funds: [fund + rank + reason] }], basis, disclaimer }`.
+
+- Shelves: tax saving (ELSS), core equity, Nifty 50 index funds, hybrid, and "for money you need soon". A shelf with no ranked funds is omitted.
+- Each fund is the usual fund object (open it with `GET /funds/:code`), plus `rank` and a plain-language `reason`.
+- **Always show `disclaimer` on the screen**, under the shelves, and show `ranked_by`. This is a ranking by past returns, not personal advice, and the app must not call it a "best" or "guaranteed" pick.
+- Only Regular, Growth, purchasable funds with enough price history are ranked, so coverage grows as history is loaded (`mf:sync-funds -- --backfill N`).
+
 ## 3b. Terms and risk disclosure
 
 `GET /terms` (also inside `GET /journey` as `terms`) → `{ required, accepted, version, url }`. When `required` is true and `accepted` is false, show the terms (open `url`, or your own text for that `version`) before the user's first purchase, SIP or autopay, and send `POST /terms/accept` `{ "version": "<the version you showed>" }`. The server records the time and IP. `409 TERMS_VERSION_CHANGED` means the text you showed is out of date: reload `GET /terms` and show the new one. `409 TERMS_REQUIRED` from a buy, SIP or mandate means the user has not accepted yet. Selling is never blocked by terms.

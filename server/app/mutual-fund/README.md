@@ -194,6 +194,13 @@ A cancellation shows `CANCEL_REQUESTED` until `refresh` finds it in NSE's cancel
 - **Rankings only cover funds whose history is loaded.** Run the backfill (Setup step 8) so shelves and sorting are meaningful.
 - Returns up to 1 year are the plain change; longer periods are annualised (CAGR). A period is `null` when the history does not reach back that far.
 
+### 7b. Home sections: Recommended and Due
+
+- `GET /due?days=30`: what needs the investor's attention. `actions` (authorise an order, pay, approve a mandate, accept terms, each with the exact call to make), `sips` (instalments coming up, with a warning when the mandate ends first) and `mandates_expiring`. It reads our own records only, so it is as fresh as the last `refresh` or `mf:settle`.
+- `GET /recommended`: rule-based shelves (ELSS, core equity, Nifty 50 index funds, hybrid, short-term money), ranked by 3-year return (1-year for the short-term shelf) among Regular, Growth, purchasable funds that have enough history. Every response carries the rule (`basis`) and the risk warning (`disclaimer`). It is a ranking, not personal advice.
+- NSE refuses an order for a fund house that is not mapped to the member (Axis and Bajaj were refused on UAT). Until the mapping is complete, set `MF_RECOMMEND_ONLY` (for example `Bandhan,SBI`) so the shelves only list funds you can actually sell.
+- Coverage: a fund with no price history has no return and is not ranked. Run `npm run mf:sync-funds -- --backfill 2000` once before launch.
+
 ### 8. Notifications
 
 Events go through the app's existing notification system (`notifyUserAndWait`: FCM push plus the in-app inbox, with its own consent and quiet-hours rules; these are all transactional types, which are always delivered). The module does not hook each status change. `mf:settle` reads the saved state after settling and emits one event per item and state, each with a fixed `idempotency_key` such as `mf:order:12:allotted`, and the inbox ignores a key it already has. So it is safe to run often, and it does not matter which code path (app refresh, settle job, payment callback, admin release) changed the status.

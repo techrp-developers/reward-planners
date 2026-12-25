@@ -30,7 +30,7 @@
     "mf:daily": "node scripts/mf-daily.js",
     "mf:prune": "node scripts/mf-prune.js",
     "mf:doctor": "node scripts/mf-doctor.js",
-    "test:mf": "node --test app/mutual-fund/v1/tests/nse.test.js app/mutual-fund/v1/tests/payloads.test.js app/mutual-fund/v1/tests/journey.test.js app/mutual-fund/v1/tests/portfolio.test.js app/mutual-fund/v1/tests/funds.test.js app/mutual-fund/v1/tests/notifications.test.js app/mutual-fund/v1/tests/statements.test.js app/mutual-fund/v1/tests/setup.test.js app/mutual-fund/v1/tests/scheduler.test.js app/mutual-fund/v1/tests/production.test.js app/mutual-fund/v1/tests/security.test.js app/mutual-fund/v1/tests/market.test.js",
+    "test:mf": "node --test app/mutual-fund/v1/tests/nse.test.js app/mutual-fund/v1/tests/payloads.test.js app/mutual-fund/v1/tests/journey.test.js app/mutual-fund/v1/tests/portfolio.test.js app/mutual-fund/v1/tests/funds.test.js app/mutual-fund/v1/tests/notifications.test.js app/mutual-fund/v1/tests/statements.test.js app/mutual-fund/v1/tests/setup.test.js app/mutual-fund/v1/tests/scheduler.test.js app/mutual-fund/v1/tests/production.test.js app/mutual-fund/v1/tests/security.test.js app/mutual-fund/v1/tests/market.test.js app/mutual-fund/v1/tests/home.test.js",
     "test:mf:db": "node --test --test-force-exit app/mutual-fund/v1/tests/repository.db.test.js",
     "start": "node app.js",
     "dev": "nodemon app.js",
