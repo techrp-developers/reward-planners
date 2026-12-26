@@ -3,6 +3,8 @@ import { FiAlertTriangle, FiCheckCircle, FiUploadCloud } from "react-icons/fi";
 import type { Zone } from "../types";
 import { ZONES } from "../types";
 import {
+  ARTWORK_ACCEPT,
+  ARTWORK_LABEL,
   aspectRatioLabel,
   formatFileSize,
   isLowResolution,
@@ -50,10 +52,10 @@ export default function ImageDimensionInfo({ zone, imageUrl, file, onSelectFile 
             <FiUploadCloud className="text-xl" />
             Choose an image
           </span>
-          <input ref={inputRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={(event) => handlePick(event.target.files?.[0])} />
+          <input ref={inputRef} type="file" accept={ARTWORK_ACCEPT} className="hidden" onChange={(event) => handlePick(event.target.files?.[0])} />
         </label>
         <p className="mt-2 text-[11px] text-slate-400">
-          Recommended: {spec.recommendedWidth} × {spec.recommendedHeight} px · Ratio {spec.recommendedRatioLabel} · JPG, JPEG, PNG · {spec.typeLabel}
+          Recommended: {spec.recommendedWidth} × {spec.recommendedHeight} px · Ratio {spec.recommendedRatioLabel} · {ARTWORK_LABEL} · {spec.typeLabel}
         </p>
       </div>
     );
@@ -103,7 +105,7 @@ export default function ImageDimensionInfo({ zone, imageUrl, file, onSelectFile 
         )}
 
         <p className="text-slate-400">
-          Recommended: {spec.recommendedWidth} × {spec.recommendedHeight} px · Preferred ratio {spec.recommendedRatioLabel} · JPG, JPEG, PNG
+          Recommended: {spec.recommendedWidth} × {spec.recommendedHeight} px · Preferred ratio {spec.recommendedRatioLabel} · {ARTWORK_LABEL}
         </p>
 
         {onSelectFile && <button
@@ -113,7 +115,7 @@ export default function ImageDimensionInfo({ zone, imageUrl, file, onSelectFile 
         >
           Choose another image
         </button>}
-        <input ref={inputRef} type="file" accept="image/jpeg,image/png" className="hidden" onChange={(event) => handlePick(event.target.files?.[0])} />
+        <input ref={inputRef} type="file" accept={ARTWORK_ACCEPT} className="hidden" onChange={(event) => handlePick(event.target.files?.[0])} />
       </div>
     </div>
   );

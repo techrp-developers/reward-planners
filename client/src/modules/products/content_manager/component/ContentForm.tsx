@@ -1,3 +1,4 @@
+import { ARTWORK_ACCEPT, ARTWORK_LABEL } from "../utils/imageDimensions";
 import { FiAlertTriangle, FiEye, FiSave } from "react-icons/fi";
 import type { ContentDisplayMode, ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
 import { COLOR_PRESETS, DISPLAY_MODES, GRADIENT_PRESETS, ZONES } from "../types";
@@ -250,8 +251,8 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
           ) : draft.zone === "brand_promotional_banner" || draft.zone === "promotional_banner" ? (
             <div className="sm:col-span-2 text-sm font-semibold">
               {draft.zone === "brand_promotional_banner" ? "Brand Promotional Images" : "Promotional Images"} (maximum 10)
-              <span className="mt-1 block text-xs text-slate-500">Recommended: 1200 × 600 px · Ratio 2:1 · JPG, JPEG, PNG. Other dimensions are allowed.</span>
-              <input type="file" accept="image/jpeg,image/png" multiple className="mt-2 block w-full" onChange={async (event) => {
+              <span className="mt-1 block text-xs text-slate-500">Recommended: 1200 × 600 px · Ratio 2:1 · {ARTWORK_LABEL}. Other dimensions are allowed.</span>
+              <input type="file" accept={ARTWORK_ACCEPT} multiple className="mt-2 block w-full" onChange={async (event) => {
                 const files = Array.from(event.target.files ?? []);
                 if (files.length > 10) { event.target.setCustomValidity("Select at most 10 images."); event.target.reportValidity(); return; }
                 event.target.setCustomValidity("");

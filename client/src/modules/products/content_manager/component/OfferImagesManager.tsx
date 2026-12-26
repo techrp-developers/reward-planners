@@ -7,7 +7,7 @@ import { FiAlertTriangle, FiArrowLeft, FiArrowRight, FiCheckCircle, FiPlus, FiTr
 import { toast } from "sonner";
 import type { ContentTargetType, ContentZoneImage, Zone } from "../types";
 import { addEntryImages, deleteEntryImage, reorderEntryImages, setEntryImageActive } from "../api/ContentApi";
-import { aspectRatioLabel, ratioStatus, useImageDimensions, ZONE_IMAGE_SPECS } from "../utils/imageDimensions";
+import { ARTWORK_ACCEPT, ARTWORK_LABEL, aspectRatioLabel, ratioStatus, useImageDimensions, ZONE_IMAGE_SPECS } from "../utils/imageDimensions";
 
 
 function OfferImageThumb({ image, order, zone }: { image: ContentZoneImage; order: number; zone: Zone }) {
@@ -134,7 +134,7 @@ export default function OfferImagesManager({ module = "product", contentId, imag
       <p className="text-xs font-bold text-slate-500">Offer Images ({images.length}/10)</p>
       <p className="mt-1 text-[11px] text-slate-400">Add one or more images for this campaign - rendered using the selected display mode.</p>
 
-      <p className="mt-1 text-xs text-slate-500">Recommended: {SPEC.recommendedWidth} × {SPEC.recommendedHeight} px · Ratio {SPEC.recommendedRatioLabel} · JPG, JPEG, PNG</p>
+      <p className="mt-1 text-xs text-slate-500">Recommended: {SPEC.recommendedWidth} × {SPEC.recommendedHeight} px · Ratio {SPEC.recommendedRatioLabel} · {ARTWORK_LABEL}</p>
       <div className="mt-3 flex flex-wrap gap-3">
         {sorted.map((image, index) => (
           <div key={image.imageId ?? image.imageUrl} className="w-32 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
@@ -196,7 +196,7 @@ export default function OfferImagesManager({ module = "product", contentId, imag
           )}
           <input
             type="file"
-            accept="image/jpeg,image/png"
+            accept={ARTWORK_ACCEPT}
             multiple
             className="hidden"
             disabled={uploading}

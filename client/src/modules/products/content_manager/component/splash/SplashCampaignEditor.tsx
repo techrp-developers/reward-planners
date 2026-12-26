@@ -1,3 +1,4 @@
+import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES } from "../../utils/imageDimensions";
 import { useEffect, useMemo, useState } from "react";
 import { FiAlertTriangle, FiCheck, FiChevronLeft, FiChevronRight, FiImage, FiSearch, FiUpload, FiX } from "react-icons/fi";
 import { toast } from "sonner";
@@ -30,7 +31,6 @@ interface Props {
 }
 
 const STEPS = ["Campaign", "Page", "Position", "Device & audience", "Schedule", "Display rules", "Review"] as const;
-const ARTWORK_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const MAX_ARTWORK_BYTES = 5 * 1024 * 1024;
 const MIN_ARTWORK = { width: 600, height: 300 };
 const field = "w-full rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-purple-400 focus:ring-4 focus:ring-purple-100 disabled:bg-slate-50";
@@ -44,7 +44,7 @@ const CONTENT_MODULES: { value: ContentModule; label: string }[] = [
 const entryImage = (entry: ApiContentEntry | null) => entry?.images?.find((image) => image.is_active)?.image_url || entry?.image_url || null;
 
 async function readArtwork(file: File): Promise<string | null> {
-  if (!ARTWORK_TYPES.includes(file.type)) return "Use a JPG, PNG or WebP image.";
+  if (!ARTWORK_TYPES.includes(file.type)) return `Use a ${ARTWORK_LABEL} image.`;
   if (file.size > MAX_ARTWORK_BYTES) return "The image must be 5 MB or smaller.";
   const url = URL.createObjectURL(file);
   try {
@@ -543,10 +543,10 @@ function ArtworkField({ file, existingUrl, onFile, error, replace, banner = fals
         <span className="text-sm">
           <span className="block font-semibold text-slate-800">{file ? file.name : replace ? "Replace the image" : "Choose an image"}</span>
           <span className="text-xs text-slate-500">{banner
-            ? "JPG, PNG or WebP, at least 600×300, up to 5 MB."
-            : "Recommended 1080 × 2400 px (9:20, portrait). JPG or PNG under about 800 KB; at least 600×300, up to 5 MB."}</span>
+            ? `${ARTWORK_LABEL}, at least 600×300, up to 5 MB.`
+            : `Recommended 1080 × 2400 px (9:20, portrait). ${ARTWORK_LABEL}, ideally under about 800 KB; at least 600×300, up to 5 MB.`}</span>
         </span>
-        <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => onFile(e.target.files?.[0] || null)} />
+        <input type="file" accept={ARTWORK_ACCEPT} className="sr-only" onChange={(e) => onFile(e.target.files?.[0] || null)} />
       </label>
       {!banner && <div className="mt-3 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[110px_1fr]">
         <div aria-hidden="true" className="mx-auto flex h-[244px] w-[110px] flex-col overflow-hidden rounded-xl border-2 border-slate-300 text-[9px] font-semibold">
