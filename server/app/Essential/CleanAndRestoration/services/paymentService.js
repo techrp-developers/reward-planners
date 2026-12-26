@@ -190,6 +190,7 @@ exports.bill = async (enquiryId, user) => {
     billAvailable: true,
     canPay: row.status === 'PAYMENT_PENDING' && !payment,
     paymentState: payment ? 'PAID' : row.status === 'PAYMENT_PENDING' ? 'PAYMENT_PENDING' : 'NOT_BILLED',
+    invoiceAvailable: Boolean(payment),
     billVersion: row.final_bill_version,
     currency: 'INR',
     items: items.map((i) => ({ ...i, finalPrice: Number(i.finalPrice), maxCoins: Number(i.maxCoins || 0) })),
@@ -204,6 +205,38 @@ exports.bill = async (enquiryId, user) => {
     paidAt: row.paid_at,
     payment: payment ? { ...payment, payableAmount: Number(payment.payableAmount) } : null,
   };
+};
+
+// Only the role-protected staff route opts out of the customer ownership filter.
+exports.invoice = async (enquiryId, user, { staff = false } = {}) => {
+  await requireSchema();
+  const id = v.id(enquiryId, 'enquiryId');
+  if (!user) throw missing();
+  const [[row]] = await db.execute(
+    `SELECT e.enquiry_no enquiryNo,e.customer_name customerName,e.final_pickup_fee pickupFee,
+            r.code providerCode,r.name providerName,CAST(r.id AS CHAR) providerId,CAST(p.id AS CHAR) paymentId,
+            p.total_amount total,p.coins_used coins,p.payable_amount paid,p.method,p.paid_at paidAt,
+            p.razorpay_payment_id transactionId
+       FROM ${T.enquiries} e
+       LEFT JOIN essential_clean_restoration_providers r ON r.id=e.provider_id
+       LEFT JOIN ${T.payments} p ON p.enquiry_id=e.id AND p.customer_user_id=e.customer_user_id
+         AND p.bill_version=e.final_bill_version AND p.status='PAID'
+       WHERE e.id=?${staff ? '' : ' AND e.customer_user_id=?'} ORDER BY p.id DESC LIMIT 1`,
+    staff ? [id] : [id, user],
+  );
+  if (!row) throw missing();
+  if (!row.paymentId) throw error(409, 'Invoice is available after payment.', 'INVOICE_NOT_READY');
+  const [items] = await db.execute(
+    `SELECT category_name_snapshot categoryName,item_name itemName,quantity,final_price finalPrice
+       FROM ${T.items} WHERE enquiry_id=? ORDER BY id`, [id]);
+  // final_price covers the entire item line, including its quantity.
+  const subtotal = items.reduce((sum, item) => sum + paise(item.finalPrice), 0);
+  if (!items.length || items.some(item => item.finalPrice == null) ||
+      subtotal + paise(row.pickupFee) !== paise(row.total) ||
+      paise(row.total) !== paise(row.paid) + Number(row.coins) * 100) {
+    throw error(409, 'The paid amount and final bill do not match.', 'INVOICE_BILL_MISMATCH');
+  }
+  return { ...row, items, subtotal: rupees(subtotal) };
 };
 
 // ---------- Customer: create payment ----------

@@ -190,6 +190,7 @@ export const routes = {
       edit: "/service/service-partners/edit/:id",
       profile: "/service/service-partners/:id",
     },
+    partnerAccounts: "/service/partner-accounts",
     partnerManagers: {
       list: "/service/partner-managers",
       onboard: "/service/partner-managers/onboard",
@@ -223,6 +224,11 @@ export const routes = {
     onboarding: "/service-partner/onboarding",
     changePassword: "/service-partner/change-password",
     profile: "/service-partner/profile",
+    orders: {
+      list: "/service-partner/orders",
+      details: "/service-partner/orders/:vertical/:id",
+    },
+    earnings: "/service-partner/earnings",
     services: {
       list: "/service-partner/services",
       add: "/service-partner/services/add",

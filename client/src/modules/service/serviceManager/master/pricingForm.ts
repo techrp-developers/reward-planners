@@ -8,7 +8,7 @@ import type { PricingMode, RewardRuleCapability, ServiceDetail, Variant } from '
 export type GstType = 'included' | 'extra' | 'not_applicable';
 export type RewardType = 'fixed' | 'percentage';
 export interface PricingValues {
-  price: string; approved_mrp: string;
+  price: string; govt_fee: string; approved_mrp: string;
   gst_type: GstType; gst_rate: string;
   earn: boolean; earn_type: RewardType; earn_value: string; earn_cap: string;
   redeem: boolean; redeem_type: RewardType; redeem_value: string; redeem_cap: string;
@@ -27,7 +27,7 @@ export function initialPricing(variant: Variant, service: ServiceDetail['service
   // explicitly configured; the manager ticks "Add GST" to enter a rate.
   const gstType: GstType = effective == null || effective === '' || Number(effective) === 0 ? 'not_applicable' : Number(variant.price_includes_gst || 0) === 1 ? 'included' : 'extra';
   return {
-    price: blankZero(variant.price), approved_mrp: keep(variant.approved_mrp),
+    price: blankZero(variant.price), govt_fee: variant.govt_fee_type === 'fixed' ? blankZero(variant.govt_fee) : '', approved_mrp: keep(variant.approved_mrp),
     gst_type: gstType, gst_rate: own != null && own !== '' && Number(own) !== 0 ? String(Number(own)) : '',
     earn: Number(variant.can_earn_reward) === 1, earn_type: variant.earn_reward_type || 'fixed', earn_value: blankZero(variant.earn_reward_value), earn_cap: keep(variant.max_earn_reward),
     redeem: Number(variant.can_redeem_reward) === 1, redeem_type: variant.redemption_type || 'fixed', redeem_value: blankZero(variant.redemption_value), redeem_cap: keep(variant.max_redemption_amount),
@@ -64,7 +64,8 @@ export function validatePricing(values: PricingValues, context: PricingContext):
   else if (!MONEY.test(price)) errors.price = 'Enter an amount in rupees with up to two decimals.';
   else if (Number(price) <= 0) errors.price = 'The MRP must be greater than ₹0.';
 
-  // The MRP entered is the price itself; there is no separate selling price or comparison MRP.
+  const fee = values.govt_fee.trim();
+  if (context.mode === 'fixed_price' && fee && !MONEY.test(fee)) errors.govt_fee = 'Enter a non-negative fee with up to two decimals.';
 
   if (context.mode === 'fixed_price' && values.gst_type !== 'not_applicable') {
     const rate = values.gst_rate.trim();
@@ -94,7 +95,7 @@ export function validatePricing(values: PricingValues, context: PricingContext):
 }
 
 /** Errors that make a preview meaningless (acknowledgements do not). */
-export const blocksPreview = (errors: PricingErrors) => (['price', 'approved_mrp', 'gst_rate', 'earn_value', 'redeem_value', 'earn_cap', 'redeem_cap'] as PricingField[]).some(key => errors[key] && !/lower than the regular payable/.test(errors[key]!));
+export const blocksPreview = (errors: PricingErrors) => (['price', 'govt_fee', 'approved_mrp', 'gst_rate', 'earn_value', 'redeem_value', 'earn_cap', 'redeem_cap'] as PricingField[]).some(key => errors[key] && !/lower than the regular payable/.test(errors[key]!));
 
 /**
  * Request body for PATCH /variants/:id/pricing and POST /pricing/preview. Only what changed
@@ -105,6 +106,11 @@ export function pricingBody(values: PricingValues, context: PricingContext & { p
   const common = { pricing_mode: context.pricingMode || null, reason: 'Updated from Service Master', version: context.version, confirm_live_change: values.confirm_live };
   if (context.mode === 'enquiry_only') return common;
   const body: Record<string, unknown> = { ...common, price: values.price.trim() };
+  if (context.mode === 'fixed_price' && values.govt_fee !== context.initial.govt_fee) {
+    const fee = values.govt_fee.trim();
+    body.govt_fee_type = Number(fee) > 0 ? 'fixed' : 'none';
+    body.govt_fee = Number(fee) > 0 ? fee : null;
+  }
   // A separate comparison MRP is no longer used: the price entered is the MRP. Clear any old one.
   if (context.mrpSupported) {
     body.approved_mrp = '';
@@ -128,6 +134,7 @@ export function pricingBody(values: PricingValues, context: PricingContext & { p
 
 /** Puts a server validation message under the input it is about. */
 export function fieldForMessage(message: string): PricingField {
+  if (/government fee|govt_fee/i.test(message)) return 'govt_fee';
   if (/\bMRP\b/i.test(message)) return 'price';
   if (/financial-policy|authori[sz]|reward-rule|reward configuration/i.test(message)) return 'rewards';
   if (/GST|HSN/i.test(message)) return 'gst_rate';
@@ -141,4 +148,4 @@ export function fieldForMessage(message: string): PricingField {
 
 export const gstTypeLabel: Record<GstType, string> = { included: 'GST Included', extra: 'GST Extra', not_applicable: 'Not applicable' };
 export const priceLabel = (mode: PricingMode, gst: GstType) => mode === 'legacy' || gst === 'included' ? 'MRP (₹, GST included)'
-  : gst === 'extra' ? 'MRP (₹, GST added at checkout)' : 'MRP (₹)';
+  : 'MRP excl. GST ₹';

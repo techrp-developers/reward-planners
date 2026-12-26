@@ -163,11 +163,16 @@ function quoteLine(config, options = {}) {
     return { taxable, gst, payable: treatment === 'discount' ? total : total - coins };
   };
   const now = payableFor(redeem);
+  const beforeRedemption = payableFor(0n);
   if (now.payable < 0n) throw failure('Redemption exceeds the payable amount.', 'SERVICE_REDEMPTION_LIMIT');
   const additional = govt.additional || follow.additional;
   return {
     ...common,
     mrp_excl_gst: inclusive ? out(divRound(base * 10000n, 10000n + bp)) : out(base),
+    // Card amount after any offer, before GST, statutory fees and wallet redemption.
+    display_price: out(beforeRedemption.taxable),
+    // Inclusive discounts already reduce GST. Only subtract the remaining benefit in the bill.
+    rp_deduction: out(beforeRedemption.taxable + now.gst + fees - now.payable),
     price_includes_gst: inclusive,
     taxable_amount: out(now.taxable), gst_rate: rateText(bp), gst_amount: out(now.gst + govtGst),
     gst_on_professional_fee: out(now.gst), gst_on_govt_fee: out(govtGst),
@@ -179,7 +184,7 @@ function quoteLine(config, options = {}) {
     // Gross line value: payable + redeemed coins. Keeps price − coins = amount charged.
     order_price: out(now.payable + redeem),
     final_payable_amount: out(now.payable),
-    payable_without_redemption: out(payableFor(0n).payable),
+    payable_without_redemption: out(beforeRedemption.payable),
     payable_with_max_redemption: out(payableFor(maxRedeem).payable),
   };
 }

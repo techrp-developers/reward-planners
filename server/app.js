@@ -39,6 +39,7 @@ const gamesRoute = require("./app/games/v1/routes/indexRoute");
 const busBookingRoute = require("./app/busboooking/routes/indexRoute");
 const chatRoute = require("./app/chat/routes/indexRoute");
 const healthRoute = require("./app/health/routes/indexRoute");
+const wellnessRoute = require("./app/wellness/routes/indexRoute");
 
 //External Routes
 const mpsRoute = require("./mps-connect/common/routes/indexRoute");
@@ -233,6 +234,7 @@ app.use("/v1", gamesRoute);
 app.use("/v1/chat", chatRoute);
 app.use("/v1", require("./app/Insurrence/routes/indexRoute"));
 app.use("/v1", healthRoute);
+app.use("/v1", wellnessRoute);
 app.use("/api/busbooking", busBookingRoute);
 
 // External App Routes

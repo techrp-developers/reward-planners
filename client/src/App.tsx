@@ -174,17 +174,12 @@ const HomeScreenPage = lazy(() => import('./modules/service/serviceManager/home/
 const BundlePricingPage = lazy(() => import('./modules/service/serviceManager/bundles/BundlePricingPage'));
 
 // Service Partner self-service portal
-const ServicePartnerDashboard = lazy(() => import("./modules/service/servicePartner/dashboard/pages/ServicePartnerDashboard.tsx"));
-const MyProfile = lazy(() => import("./modules/service/servicePartner/profile/pages/MyProfile.tsx"));
-const ServicePartnerOnboarding = lazy(() => import("./modules/service/servicePartner/profile/pages/ServicePartnerOnboarding.tsx"));
-const MyServicesList = lazy(() => import("./modules/service/servicePartner/services/pages/MyServicesList.tsx"));
-const MyServiceForm = lazy(() => import("./modules/service/servicePartner/services/pages/MyServiceForm.tsx"));
-const RateCardPage = lazy(() => import("./modules/service/servicePartner/services/pages/RateCardPage.tsx"));
-const BookingsList = lazy(() => import("./modules/service/servicePartner/bookings/pages/BookingsList.tsx"));
-const BookingDetails = lazy(() => import("./modules/service/servicePartner/bookings/pages/BookingDetails.tsx"));
-const ReviewsList = lazy(() => import("./modules/service/servicePartner/reviews/pages/ReviewsList.tsx"));
-const DocumentsPage = lazy(() => import("./modules/service/servicePartner/documents/pages/DocumentsPage.tsx"));
-const SettingsPage = lazy(() => import("./modules/service/servicePartner/settings/pages/SettingsPage.tsx"));
+const PartnerDashboard = lazy(() => import("./modules/service/servicePartner/portal/PartnerDashboard.tsx"));
+const PartnerOrders = lazy(() => import("./modules/service/servicePartner/portal/PartnerOrders.tsx"));
+const PartnerOrderDetail = lazy(() => import("./modules/service/servicePartner/portal/PartnerOrderDetail.tsx"));
+const PartnerEarnings = lazy(() => import("./modules/service/servicePartner/portal/PartnerEarnings.tsx"));
+const PartnerProfile = lazy(() => import("./modules/service/servicePartner/portal/PartnerProfile.tsx"));
+const PartnerAccounts = lazy(() => import("./modules/service/serviceManager/partnerAccounts/PartnerAccounts.tsx"));
 
 function RouteFallback() {
   return (
@@ -544,6 +539,9 @@ export default function App() {
           element={<Navigate to="/service/partners/catalogue" replace />}
         />
 
+        {/* Service partner logins (all Essential verticals) */}
+        <Route path={routes.service.partnerAccounts} element={<PartnerAccounts />} />
+
         {/* Partner Managers */}
         <Route
           path={routes.service.partnerManagers.list}
@@ -566,49 +564,20 @@ export default function App() {
 
       {/* ========== SERVICE PARTNER (self-service portal) ========== */}
       <Route element={<ServicePartnerLayout />}>
-        <Route
-          path={routes.servicePartner.dashboard}
-          element={<ServicePartnerDashboard />}
-        />
-        <Route
-          path={routes.servicePartner.onboarding}
-          element={<ServicePartnerOnboarding />}
-        />
-        <Route
-          path={routes.servicePartner.changePassword}
-          element={<ChangePasswordPage />}
-        />
-        <Route path={routes.servicePartner.profile} element={<MyProfile />} />
-
-        {/* My Services */}
-        <Route
-          path={routes.servicePartner.services.list}
-          element={<MyServicesList />}
-        />
-        <Route
-          path={routes.servicePartner.services.add}
-          element={<MyServiceForm />}
-        />
-        <Route
-          path={routes.servicePartner.services.edit}
-          element={<MyServiceForm />}
-        />
-
-        <Route path={routes.servicePartner.rateCard} element={<RateCardPage />} />
-
-        {/* Bookings */}
-        <Route
-          path={routes.servicePartner.bookings.list}
-          element={<BookingsList />}
-        />
-        <Route
-          path={routes.servicePartner.bookings.details}
-          element={<BookingDetails />}
-        />
-
-        <Route path={routes.servicePartner.reviews} element={<ReviewsList />} />
-        <Route path={routes.servicePartner.documents} element={<DocumentsPage />} />
-        <Route path={routes.servicePartner.settings} element={<SettingsPage />} />
+        <Route path={routes.servicePartner.dashboard} element={<PartnerDashboard />} />
+        <Route path={routes.servicePartner.orders.list} element={<PartnerOrders />} />
+        <Route path={routes.servicePartner.orders.details} element={<PartnerOrderDetail />} />
+        <Route path={routes.servicePartner.earnings} element={<PartnerEarnings />} />
+        <Route path={routes.servicePartner.profile} element={<PartnerProfile />} />
+        <Route path={routes.servicePartner.changePassword} element={<ChangePasswordPage />} />
+        {/* Earlier mock-data pages now lead to the live portal. */}
+        {[routes.servicePartner.onboarding, routes.servicePartner.services.list, routes.servicePartner.services.add,
+          routes.servicePartner.services.edit, routes.servicePartner.rateCard, routes.servicePartner.reviews,
+          routes.servicePartner.documents, routes.servicePartner.settings].map((path) => (
+          <Route key={path} path={path} element={<Navigate to={routes.servicePartner.dashboard} replace />} />
+        ))}
+        <Route path={routes.servicePartner.bookings.list} element={<Navigate to={routes.servicePartner.orders.list} replace />} />
+        <Route path={routes.servicePartner.bookings.details} element={<Navigate to={routes.servicePartner.orders.list} replace />} />
       </Route>
 
       {/* ========== WAREHOUSE ========== */}

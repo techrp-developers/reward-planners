@@ -1,44 +1,40 @@
 import BrandLogo from "../../../common/components/BrandLogo";
 import { Link, useLocation } from "react-router-dom";
-import { useState } from "react";
-import {
-  FiChevronDown,
-  FiLogOut,
-  FiLayout,
-  FiUser,
-  FiBriefcase,
-  FiCreditCard,
-  FiCalendar,
-  FiStar,
-  FiFileText,
-  FiSettings,
-  FiLock,
-} from "react-icons/fi";
+import { useEffect, useState } from "react";
+import { partnerApi } from "./portal/partnerApi";
+import { FiChevronDown, FiLogOut, FiLayout, FiShoppingBag, FiTrendingUp, FiBriefcase, FiLock } from "react-icons/fi";
 import { useAuth } from "../../../common/auth/useAuth";
 import { routes } from "../../../routes";
+import { useNotification } from "../../../common/notifications/useNotification";
 
 interface NavLink {
   label: string;
   to: string;
   Icon: React.ElementType;
+  badgeCount?: number;
 }
 
 export default function ServicePartnerNavbar() {
   const { user, logout } = useAuth();
   const { pathname } = useLocation();
+  const { unreadCountByCategory } = useNotification();
   const [isProfileOpen, setIsProfileOpen] = useState(true);
 
-  const isActive = (path: string) => pathname === path;
+  const [brand, setBrand] = useState<{ name: string; logoUrl: string | null } | null>(null);
+  useEffect(() => {
+    const load = () => partnerApi.me().then((p) => setBrand({ name: p.businessName, logoUrl: p.logoUrl })).catch(() => {});
+    load();
+    window.addEventListener("partner:profile-updated", load);
+    return () => window.removeEventListener("partner:profile-updated", load);
+  }, []);
+
+  const isActive = (path: string) => pathname === path || (path !== routes.servicePartner.dashboard && pathname.startsWith(path));
 
   const navItems: NavLink[] = [
     { label: "Dashboard", to: routes.servicePartner.dashboard, Icon: FiLayout },
-    { label: "My Profile", to: routes.servicePartner.profile, Icon: FiUser },
-    { label: "My Services", to: routes.servicePartner.services.list, Icon: FiBriefcase },
-    { label: "Rate Card", to: routes.servicePartner.rateCard, Icon: FiCreditCard },
-    { label: "Bookings", to: routes.servicePartner.bookings.list, Icon: FiCalendar },
-    { label: "Reviews", to: routes.servicePartner.reviews, Icon: FiStar },
-    { label: "Documents", to: routes.servicePartner.documents, Icon: FiFileText },
-    { label: "Settings", to: routes.servicePartner.settings, Icon: FiSettings },
+    { label: "Orders", to: routes.servicePartner.orders.list, Icon: FiShoppingBag, badgeCount: unreadCountByCategory("new_order") + unreadCountByCategory("service_enquiry") },
+    { label: "Earnings & Payouts", to: routes.servicePartner.earnings, Icon: FiTrendingUp },
+    { label: "Business Profile", to: routes.servicePartner.profile, Icon: FiBriefcase },
   ];
 
   return (
@@ -55,6 +51,12 @@ export default function ServicePartnerNavbar() {
       <div className="px-6 pb-5 pt-7">
         <div className="flex items-center gap-3">
           <div className="min-w-0"><BrandLogo /><p className="mt-1 text-xs font-medium text-[#852BAF]">Service Partner Portal</p></div>
+        </div>
+        <div className="flex items-center gap-3 p-2.5 mt-4 bg-white border border-purple-100 rounded-xl">
+          <div className="flex items-center justify-center w-14 h-10 overflow-hidden rounded-lg bg-gray-50 shrink-0">
+            {brand?.logoUrl ? <img src={brand.logoUrl} alt="" className="object-contain max-w-full max-h-full" /> : <span className="text-sm font-bold text-[#852BAF]">{(brand?.name || user?.name || "P").charAt(0).toUpperCase()}</span>}
+          </div>
+          <p className="text-sm font-semibold leading-tight text-gray-800 line-clamp-2">{brand?.name || user?.name || "Your business"}</p>
         </div>
 
         <div
@@ -95,6 +97,7 @@ export default function ServicePartnerNavbar() {
                   }`}
                 />
                 <span className="text-sm font-semibold">{item.label}</span>
+                {!!item.badgeCount && <span className={`ml-auto min-w-[20px] h-5 px-1.5 text-[11px] font-bold rounded-full flex items-center justify-center ${isLinkActive ? "bg-white text-[#852BAF]" : "bg-red-500 text-white"}`}>{item.badgeCount > 99 ? "99+" : item.badgeCount}</span>}
               </Link>
             </div>
           );
@@ -136,7 +139,7 @@ export default function ServicePartnerNavbar() {
               {user?.name || user?.email}
             </p>
             <p className="text-[10px] text-[#852BAF] font-bold uppercase tracking-wider mt-0.5">
-              {user?.role}
+              Service partner
             </p>
           </div>
 

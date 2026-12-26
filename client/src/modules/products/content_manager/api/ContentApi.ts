@@ -90,6 +90,22 @@ interface ApiResponse<T> {
 
 export interface ContentTargetOption { id: number; label: string; imageUrl?: string | null; }
 
+export interface ProductSelection {
+  allProducts?: boolean;
+  contentId: number;
+  imageId: number | null;
+  zone: Zone | "splash";
+  title: string;
+  products: ContentTargetOption[];
+}
+
+export async function listProductSelections(search: string, page: number) {
+  const { data } = await api.get<ApiResponse<{ selections: ProductSelection[]; more: boolean }>>(
+    `${BASE}/product-selections`, { params: { search, page } },
+  );
+  return data.data;
+}
+
 // ========================================
 // ADMIN: LIST
 // GET /content/entries

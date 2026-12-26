@@ -74,6 +74,7 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Campaign content (a CMS entry)
+  const [bannerZone, setBannerZone] = useState<"promotional_banner" | "offers_banner">("promotional_banner");
   const [source, setSource] = useState<Source>("new");
   const [entry, setEntry] = useState<ApiContentEntry | null>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -114,7 +115,7 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
       setEntry(row);
       setSource("existing");
       setTitle(draft.title); setCtaText(draft.ctaText); setRedirectLink(draft.redirectLink);
-      setTarget({ type: draft.targetType, id: draft.targetId, ids: draft.targetIds });
+      setTarget({ type: draft.targetType, id: draft.targetId ?? draft.targetIds[0] ?? null, ids: draft.targetIds });
       setStart(cmsTimeToInput(row.start_at) || nowIstInput()); setEnd(cmsTimeToInput(row.end_at)); setNoExpiry(!row.end_at);
       setPriority(Number(row.priority) || 0); setPublished(Boolean(Number(row.is_published)));
       setPageKey(placement.page_key); setSlotKey(placement.slot_key);
@@ -156,9 +157,11 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
 
   function chooseExisting(row: ApiContentEntry) {
     const draft = fromApiEntry(row);
+    const artwork = draft.images?.find(image => image.isActive);
+    const destination = artwork?.targetType ? artwork : draft;
     setEntry(row);
     setTitle(draft.title); setCtaText(draft.ctaText); setRedirectLink(draft.redirectLink);
-    setTarget({ type: draft.targetType, id: draft.targetId, ids: draft.targetIds });
+    setTarget({ type: destination.targetType || "", id: destination.targetId ?? destination.targetIds?.[0] ?? null, ids: destination.targetIds ?? [] });
     setPriority(Number(row.priority) || 0);
     setErrors((current) => ({ ...current, artwork: "" }));
   }
@@ -169,7 +172,8 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
       if (!title.trim()) next.title = "Give the campaign a title.";
       if (!editing && source === "new" && !file) next.artwork = "Upload the campaign image.";
       if (!editing && source === "existing" && !entry) next.artwork = "Choose the CMS content to use.";
-      if (redirectLink && !/^https:\/\//i.test(redirectLink.trim())) next.redirectLink = "Links must start with https://";
+      if (target.type && !target.id) next.target = "Select a destination item or choose No destination.";
+      if (!target.type && redirectLink && !/^https:\/\//i.test(redirectLink.trim())) next.redirectLink = "Links must start with https://";
       if (!Number.isInteger(priority)) next.priority = "Priority must be a whole number.";
     }
     if (upTo >= 1 && !page) next.page = "Choose a page.";
@@ -192,14 +196,16 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
       start_at: null, end_at: null, priority: 0, is_default: 0, is_published: 0, created_by_name: null, created_at: "", updated_at: "", status: "draft",
     });
     const draft: ContentEntry = {
-      ...base, zone: "promotional_banner", contentType: "image", displayMode: "single",
-      title: title.trim(), ctaText: ctaText.trim(), redirectLink: redirectLink.trim(),
+      ...base, zone: entry?.zone ?? bannerZone, contentType: "image", displayMode: "single",
+      title: title.trim(), ctaText: ctaText.trim(), redirectLink: target.type ? "" : redirectLink.trim(),
       targetType: target.type, targetId: target.id, targetIds: target.ids,
       startAt: start, endAt: noExpiry ? "" : end, priority,
       imageFiles: withImage && file ? [file] : [],
     };
     const form = buildEntryFormData(draft, { isPublished, module: (entry?.module as ContentModule) || "mobile_dashboard" });
     // buildEntryFormData leaves out an empty end date; an empty value clears it ("No expiry").
+    // Clear an old external link when the splash now opens a product or offer.
+    if (entry?.redirect_link && !draft.redirectLink) form.set("redirect_link", "");
     if (noExpiry) form.set("end_at", "");
     return form;
   }
@@ -339,8 +345,18 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
                   ))}
                 </div>
               )}
+              {!editing && source === "new" && <label className="block"><span className={label}>Banner type</span>
+                <select className={field} value={bannerZone} onChange={event => {
+                  const zone = event.target.value === "offers_banner" ? "offers_banner" : "promotional_banner";
+                  setBannerZone(zone);
+                  if (zone === "offers_banner" && !target.type && !redirectLink) setTarget({ type: "product", id: null, ids: [] });
+                }}>
+                  <option value="promotional_banner">Promotional banner</option>
+                  <option value="offers_banner">Offers banner</option>
+                </select>
+              </label>}
               {source === "new" || editing
-                ? <ArtworkField file={file} existingUrl={entryImage(entry)} onFile={chooseFile} error={errors.artwork} replace={editing} />
+                ? <ArtworkField file={file} existingUrl={entryImage(entry)} onFile={chooseFile} error={errors.artwork} replace={editing} banner={isBanner} />
                 : <ExistingContentPicker selected={entry} onSelect={chooseExisting} error={errors.artwork} />}
               <div className="grid gap-4 sm:grid-cols-2">
                 <label className="sm:col-span-2"><span className={label}>Campaign title *</span>
@@ -354,13 +370,14 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
               </div>
               <div className="rounded-xl border border-slate-200 p-4">
                 <p className="mb-2 text-xs font-semibold text-slate-600">Redirect destination</p>
-                <ContentTargetSelector module={["service", "service_category", "service_bundle"].includes(target.type) ? "service" : "product"}
+                <ContentTargetSelector multiple module={entry?.module === "service" ? "service" : entry && entry.module !== "mobile_dashboard" ? "product" : "mobile_dashboard"}
                   targetType={target.type} targetId={target.id} targetIds={target.ids}
-                  onChange={(type, id, ids) => setTarget({ type, id, ids: ids || [] })} />
-                <label className="mt-3 block"><span className={label}>Or an outside link (optional)</span>
+                  onChange={(type, id, ids) => { setTarget({ type, id, ids: ids || [] }); setErrors(current => ({ ...current, target: "" })); }} />
+                {errors.target && <FieldError text={errors.target} />}
+                {!target.type && <label className="mt-3 block"><span className={label}>Or an outside link (optional)</span>
                   <input className={field} value={redirectLink} placeholder="https://rewardplanners.com/…" onChange={(e) => setRedirectLink(e.target.value)} />
                   <span className="mt-1 block text-[11px] text-slate-500">The app opens only HTTPS links on rewardplanners.com.</span>
-                  {errors.redirectLink && <FieldError text={errors.redirectLink} />}</label>
+                  {errors.redirectLink && <FieldError text={errors.redirectLink} />}</label>}
               </div>
             </section>
           )}
@@ -444,6 +461,8 @@ export default function SplashCampaignEditor({ registry, placement = null, onClo
             <section className="space-y-4">
               <dl className="grid gap-3 rounded-xl border border-slate-200 p-4 text-sm sm:grid-cols-2">
                 <Review label="Campaign" value={title} />
+                <Review label="Banner type" value={(entry?.zone ?? bannerZone).replaceAll("_", " ")} />
+                <Review label="Tap destination" value={target.type === "product" ? (target.ids.length > 1 ? "Product offer (" + target.ids.length + " products)" : "Product details #" + target.id) : target.type.replaceAll("_", " ") || redirectLink || "No destination"} />
                 <Review label="Content" value={editing ? `CMS entry #${entry?.content_id}` : source === "new" ? "New artwork" : `Copy of “${entry?.title}”`} />
                 <Review label="Page · position" value={`${page?.label} · ${slot?.label}`} />
                 <Review label="Platform · audience" value={`${PLATFORM_LABELS[platform]} · ${AUDIENCE_LABELS[audience]}`} />
@@ -499,7 +518,23 @@ function Shell({ title, onClose, children }: { title: string; onClose: () => voi
   );
 }
 
-function ArtworkField({ file, existingUrl, onFile, error, replace }: { file: File | null; existingUrl: string | null; onFile: (file: File | null) => void; error?: string; replace: boolean }) {
+function ArtworkField({ file, existingUrl, onFile, error, replace, banner = false }: { file: File | null; existingUrl: string | null; onFile: (file: File | null) => void; error?: string; replace: boolean; banner?: boolean }) {
+  // Size of the chosen file, to tell the manager whether it fits the phone-shaped splash.
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    setSize(null);
+    if (!file) return;
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => setSize({ w: img.naturalWidth, h: img.naturalHeight });
+    img.src = url;
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+  const ratio = size ? size.h / size.w : 0;
+  const fit = !size ? null
+    : size.w === 1080 && size.h === 2400 ? "exact"
+    : ratio >= 2.1 && ratio <= 2.3 && size.w >= 1080 ? "good"
+    : ratio < 2.1 ? "short" : "tall";
   return (
     <div>
       <span className={label}>{replace ? "Campaign image" : "Upload campaign image *"}</span>
@@ -507,16 +542,42 @@ function ArtworkField({ file, existingUrl, onFile, error, replace }: { file: Fil
         {existingUrl && !file ? <img src={existingUrl} alt="" className="h-16 w-16 rounded-lg object-cover" /> : <span className="flex h-16 w-16 items-center justify-center rounded-lg bg-white text-purple-400"><FiUpload size={22} /></span>}
         <span className="text-sm">
           <span className="block font-semibold text-slate-800">{file ? file.name : replace ? "Replace the image" : "Choose an image"}</span>
-          <span className="text-xs text-slate-500">JPG, PNG or WebP, at least 600×300, up to 5 MB. Recommended 1080×1920 for splash and popups.</span>
+          <span className="text-xs text-slate-500">{banner
+            ? "JPG, PNG or WebP, at least 600×300, up to 5 MB."
+            : "Recommended 1080 × 2400 px (9:20, portrait). JPG or PNG under about 800 KB; at least 600×300, up to 5 MB."}</span>
         </span>
         <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => onFile(e.target.files?.[0] || null)} />
       </label>
+      {!banner && <div className="mt-3 grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-[110px_1fr]">
+        <div aria-hidden="true" className="mx-auto flex h-[244px] w-[110px] flex-col overflow-hidden rounded-xl border-2 border-slate-300 text-[9px] font-semibold">
+          <div className="flex h-[24px] items-center justify-center bg-slate-200 text-slate-500">240 px</div>
+          <div className="flex flex-1 flex-col items-center justify-center bg-purple-100 px-1 text-center text-purple-800">SAFE ZONE<br />1080 × 1920</div>
+          <div className="flex h-[24px] items-center justify-center bg-slate-200 text-slate-500">240 px</div>
+        </div>
+        <div className="space-y-2 text-xs text-slate-600">
+          <p className="text-sm font-semibold text-slate-800">Splash image guideline</p>
+          <ul className="list-disc space-y-1 pl-4">
+            <li><b>Size:</b> 1080 × 2400 px, portrait (9:20). Run the design to every edge, with no borders.</li>
+            <li><b>Top 240 px:</b> background only. The status bar and the Skip button sit here.</li>
+            <li><b>Middle 1080 × 1920 safe zone:</b> logo, title, offer text and products. Keep text about 60 px from the sides.</li>
+            <li><b>Bottom 240 px:</b> background only. It may be trimmed on shorter phones.</li>
+            <li>Have a 1080 × 1920 design? Use it as the centre band and extend the background 240 px at the top and bottom.</li>
+          </ul>
+          {fit && <p role="status" className={`rounded-lg px-3 py-2 font-semibold ${fit === "exact" || fit === "good" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}>
+            Your image is {size!.w} × {size!.h} px. {fit === "exact" ? "Perfect fit."
+              : fit === "good" ? "Phone-shaped; it fills the screen."
+              : fit === "short" ? "Shorter than modern phones, so it shows with bands or gets cut. Use 1080 × 2400 px."
+              : "Taller than 9:20, so more of the top and bottom is trimmed. Use 1080 × 2400 px."}
+          </p>}
+        </div>
+      </div>}
       {error && <FieldError text={error} />}
     </div>
   );
 }
 
 function ExistingContentPicker({ selected, onSelect, error }: { selected: ApiContentEntry | null; onSelect: (entry: ApiContentEntry) => void; error?: string }) {
+  const [zone, setZone] = useState<ApiContentEntry["zone"] | "">("");
   const [module, setModule] = useState<ContentModule>("mobile_dashboard");
   const [search, setSearch] = useState("");
   const [rows, setRows] = useState<ApiContentEntry[] | null>(null);
@@ -526,18 +587,21 @@ function ExistingContentPicker({ selected, onSelect, error }: { selected: ApiCon
     let active = true;
     const timer = window.setTimeout(() => {
       setRows(null); setFailed(null);
-      listEntries({ module, search: search.trim() || undefined, pageSize: 24, sortBy: "created_at", sortDir: "DESC" })
+      listEntries({ module, zone: zone || undefined, search: search.trim() || undefined, pageSize: 24, sortBy: "created_at", sortDir: "DESC" })
         .then((result) => active && setRows(result.entries.filter((entry) => entry.content_type === "image" && entryImage(entry))))
         .catch((err) => active && setFailed(splashError(err, "Could not load CMS content")));
     }, 250);
     return () => { active = false; window.clearTimeout(timer); };
-  }, [module, search]);
+  }, [module, zone, search]);
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2">
         <select className={`${field} w-auto`} value={module} onChange={(e) => setModule(e.target.value as ContentModule)} aria-label="CMS module">
           {CONTENT_MODULES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+        </select>
+        <select aria-label="Filter banner type" className={field + " w-auto"} value={zone} onChange={event => setZone(event.target.value as typeof zone)}>
+          <option value="">All banner types</option><option value="promotional_banner">Promotional banners</option><option value="offers_banner">Offers banners</option>
         </select>
         <div className="relative min-w-[200px] flex-1"><FiSearch className="absolute left-3 top-3 text-slate-400" /><input className={`${field} pl-9`} placeholder="Search CMS content" value={search} onChange={(e) => setSearch(e.target.value)} /></div>
       </div>

@@ -858,6 +858,9 @@ class ServiceOrderController {
             reward_coins_earned: order.reward_coins_earned,
           },
 
+          // Order-time bill (same rows as checkout's Bill Details and the invoice).
+          bill: await customerOrderBill(order.parent_order_id, userId),
+
           timeline: parentTimeline,
 
           items: processedItems,
@@ -2335,6 +2338,26 @@ async function managerBookingView(parentOrderId) {
     }),
     timeline,
   };
+}
+
+async function customerOrderBill(parentOrderId, userId) {
+  try {
+    const { masterSchemaReady } = require("../utils/serviceMasterSchema");
+    if (!(await masterSchemaReady(db))) return null;
+    const { orderBill } = require("../../../../services/Invoice/service-invoice");
+    const [rows] = await db.execute(
+      `SELECT so.id, so.status, s.name AS service_name, so.pricing_mode, so.gst_rate, so.gst_amount, so.cgst_amount, so.sgst_amount,
+         so.igst_amount, so.govt_fee_amount, so.follow_up_fee_amount, so.reward_redemption_amount, so.reward_coins_used,
+         so.final_payable_amount
+       FROM service_orders so JOIN services s ON s.id = so.service_id
+       WHERE so.parent_order_id = ? AND so.user_id = ? ORDER BY so.id`,
+      [parentOrderId, userId],
+    );
+    return orderBill(rows);
+  } catch (error) {
+    console.error("[customerOrderBill]", error.message);
+    return null;
+  }
 }
 
 async function orderPricingBreakdown(parentOrderId) {
