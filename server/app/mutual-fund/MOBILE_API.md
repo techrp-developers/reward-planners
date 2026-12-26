@@ -35,7 +35,14 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 | `VERIFYING` | "Checking with the exchange…" (call `POST /onboarding/ucc/reconcile`) |
 | `FAILED` | retry button and `account.status_remark` |
 
-If `ready_to_invest` is `true`, go straight to the home tabs. Otherwise open the screen for `next_step.key`.
+**Explore first, register when they invest** (the pattern of Groww and similar apps). Do not force onboarding at launch. Open the MF home tabs for everyone who is signed in, and use `/journey` for two things only:
+
+1. **A banner** on the home screen while `ready_to_invest` is `false`: "Finish setting up your investment account" (or NSE's reason when `next_step.key` is `ACTIVATION`), which opens the screen for `next_step.key`.
+2. **The Invest, SIP and Buy buttons.** When the investor taps one and `ready_to_invest` is `false`, open the onboarding screen for `next_step.key` instead, then bring them back to the fund they were looking at.
+
+These work for a signed-in user who has **no MF account at all** (checked against the live backend): fund list, categories, collections, fund page, compare, **Recommended**, **Due** (empty), market status, watchlist, calculators, terms, an empty portfolio and activity, and `/journey` itself. Only orders, payments, mandates and plans are refused, with `409 UCC_NOT_REGISTERED` ("Complete investor account registration first"): treat that code as "start onboarding" and not as an error message to show.
+
+Every `/v1/mf` call needs the app's normal sign-in token. If you want browsing before the user signs in to the app at all, that is a separate decision: the explore calls contain only public fund data and could be exposed without a token, but today they are not.
 
 ## 2. Onboarding screens
 
