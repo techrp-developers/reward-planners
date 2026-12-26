@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import type { Zone } from "../types";
 
+/** Artwork formats accepted by splash screens and CMS banners. Keep in sync with ARTWORK_FORMATS in server/services/splashscreenService.js. */
+export const ARTWORK_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
+export const ARTWORK_ACCEPT = ARTWORK_TYPES.join(",");
+export const ARTWORK_LABEL = "JPG, PNG, WebP or GIF";
+
 export type ImageDimensions = {
   width: number;
   height: number;

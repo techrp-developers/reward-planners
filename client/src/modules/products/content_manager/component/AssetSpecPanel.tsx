@@ -1,5 +1,5 @@
 import { ZONES } from "../types";
-import { formatFileSize, ZONE_IMAGE_SPECS } from "../utils/imageDimensions";
+import { ARTWORK_LABEL, formatFileSize, ZONE_IMAGE_SPECS } from "../utils/imageDimensions";
 
 /** Static reference so an admin can check every zone's recommended artwork size without switching zones. */
 export default function AssetSpecPanel() {
@@ -16,7 +16,7 @@ export default function AssetSpecPanel() {
                 {spec.recommendedWidth} × {spec.recommendedHeight} px
               </p>
               <p className="text-[11px] text-slate-500">Ratio {spec.recommendedRatioLabel}</p>
-              <p className="text-[11px] text-slate-500">JPG, JPEG, PNG · Recommended max {formatFileSize(spec.maxFileSize)}</p>
+              <p className="text-[11px] text-slate-500">{ARTWORK_LABEL} · Recommended max {formatFileSize(spec.maxFileSize)}</p>
             </div>
           );
         })}

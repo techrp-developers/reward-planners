@@ -11,7 +11,7 @@ const {
 } = require("../utils/splashRegistry");
 
 const ARTWORK_HOST = "cdn.rewardplanners.com";
-const ARTWORK_FORMATS = new Set(["jpeg", "png", "webp"]);
+const ARTWORK_FORMATS = new Set(["jpeg", "png", "webp", "gif"]);
 const ARTWORK_MIN = { width: 600, height: 300 };
 // The app re-asks at least this often; sooner when a campaign ends or starts.
 const MAX_CACHE_SECONDS = 300;
@@ -107,8 +107,7 @@ async function checkArtwork(entry, { fetchImage = fetchAllowedImage } = {}) {
   } catch {
     throw new SplashValidationError("The artwork is not a readable image.", 422);
   }
-  if (!ARTWORK_FORMATS.has(metadata.format)) throw new SplashValidationError("Artwork must be a JPG, PNG or WebP image.", 422);
-  if ((metadata.pages || 1) > 1) throw new SplashValidationError("Animated artwork is not supported.", 422);
+  if (!ARTWORK_FORMATS.has(metadata.format)) throw new SplashValidationError("Artwork must be a JPG, PNG, WebP or GIF image.", 422);
   if (metadata.width < ARTWORK_MIN.width || metadata.height < ARTWORK_MIN.height) {
     throw new SplashValidationError(`Artwork must be at least ${ARTWORK_MIN.width}×${ARTWORK_MIN.height} px (it is ${metadata.width}×${metadata.height}).`, 422);
   }

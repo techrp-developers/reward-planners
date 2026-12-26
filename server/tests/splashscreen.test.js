@@ -79,9 +79,18 @@ test("artwork is only served from the CDN over HTTPS; links only to our own HTTP
   }
 });
 
-test("artwork is checked by its real bytes: format, animation and size", async () => {
+test("artwork is checked by its real bytes: format and size; animation is allowed", async () => {
   const ok = await checkArtwork(entry(), { fetchImage: async () => image(1080, 1920) });
   assert.deepEqual({ format: ok.format, width: ok.width, height: ok.height }, { format: "jpeg", width: 1080, height: 1920 });
+  for (const format of ["png", "webp", "gif"]) {
+    assert.equal((await checkArtwork(entry(), { fetchImage: async () => image(1080, 1920, format) })).format, format);
+  }
+  const frames = Buffer.concat([Buffer.alloc(600 * 300 * 3, 40), Buffer.alloc(600 * 300 * 3, 200)]);
+  const animated = await sharp(frames, { raw: { width: 600, height: 600, channels: 3, pageHeight: 300 } }).gif({ delay: [100, 100] }).toBuffer();
+  assert.equal((await sharp(animated).metadata()).pages, 2, "the fixture really is animated");
+  const gif = await checkArtwork(entry(), { fetchImage: async () => animated });
+  assert.deepEqual({ format: gif.format, width: gif.width, height: gif.height }, { format: "gif", width: 600, height: 300 });
+  await assert.rejects(checkArtwork(entry(), { fetchImage: async () => image(1080, 1920, "tiff") }), /JPG, PNG, WebP or GIF/);
   await assert.rejects(checkArtwork(entry(), { fetchImage: async () => image(400, 800) }), /at least 600×300/);
   await assert.rejects(checkArtwork(entry(), { fetchImage: async () => Buffer.from("<html>") }), /not a readable image/);
   await assert.rejects(checkArtwork(entry(), { fetchImage: async () => { throw new Error("HTTP 404"); } }), /could not be loaded: HTTP 404/);

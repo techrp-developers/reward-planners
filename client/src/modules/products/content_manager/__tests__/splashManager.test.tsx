@@ -248,8 +248,8 @@ describe("Create campaign", () => {
 
   it("refuses unsupported artwork before uploading anything", async () => {
     wrap(<SplashCampaignEditor registry={REGISTRY} onClose={vi.fn()} onSaved={vi.fn()} />);
-    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(["x"], "anim.gif", { type: "image/gif" }), { applyAccept: false });
-    expect(await screen.findByText("Use a JPG, PNG or WebP image.")).toBeTruthy();
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(["x"], "art.svg", { type: "image/svg+xml" }), { applyAccept: false });
+    expect(await screen.findByText("Use a JPG, PNG, WebP or GIF image.")).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: /Next/ }));
     expect(screen.getByText("Give the campaign a title.")).toBeTruthy();
     expect(content.createEntry).not.toHaveBeenCalled();
@@ -307,7 +307,7 @@ describe("Default splash screens", () => {
     wrap(<SplashDefaults registry={REGISTRY} />);
     await userEvent.click((await screen.findAllByRole("button", { name: /Configure/ }))[0]);
     await userEvent.click(screen.getByLabelText(/Show default content/));
-    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(["x"], "d.png", { type: "image/png" }));
+    await userEvent.upload(document.querySelector('input[type="file"]') as HTMLInputElement, new File(["x"], "d.gif", { type: "image/gif" }));
     await userEvent.click(screen.getByRole("button", { name: "Save default" }));
     await waitFor(() => expect(splash.saveSplashDefault).toHaveBeenCalledWith(expect.objectContaining({ fallback_policy: "show_content", default_content_id: 101, publish_content: true })));
     expect((content.createEntry.mock.calls[0][0] as FormData).get("is_published")).toBe("false");

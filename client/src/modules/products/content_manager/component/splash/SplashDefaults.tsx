@@ -1,3 +1,4 @@
+import { ARTWORK_ACCEPT, ARTWORK_LABEL } from "../../utils/imageDimensions";
 import { useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { FiEdit2, FiImage, FiRefreshCw, FiUpload } from "react-icons/fi";
@@ -177,8 +178,8 @@ function DefaultForm({ registry, editing, defaults, onPlatform, onClose, onSaved
             {choice === "upload" && (
               <div className="space-y-2 pl-6">
                 <input className={field} value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Title" aria-label="Default title" />
-                <label className="flex cursor-pointer items-center gap-2 text-sm text-[#852BAF]"><FiUpload /> {file ? file.name : "Choose image (JPG, PNG or WebP)"}
-                  <input type="file" accept="image/jpeg,image/png,image/webp" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
+                <label className="flex cursor-pointer items-center gap-2 text-sm text-[#852BAF]"><FiUpload /> {file ? file.name : `Choose image (${ARTWORK_LABEL})`}
+                  <input type="file" accept={ARTWORK_ACCEPT} className="sr-only" onChange={(e) => setFile(e.target.files?.[0] || null)} /></label>
               </div>
             )}
             <label className="flex items-center gap-2 text-sm"><input type="radio" checked={choice === "existing"} onChange={() => setChoice("existing")} /> Use existing CMS content</label>
