@@ -16,6 +16,7 @@ export interface BookingView {
   documents?: {
     /** Identifier for verify/reject: the slot_ref for multi-applicant orders, else the document_key. */
     document_ref?: string;
+    document_status?: string;
     applicant?: { applicant_ref: string; applicant_type: "self" | "someone_else"; name: string | null; relationship: string | null };
     document_key: string; document_name: string; requirement: "mandatory" | "optional"; for_services?: string[];
     uploaded: boolean; uploaded_at: string | null; verification_status: "pending" | "verified" | "rejected" | null;
@@ -30,7 +31,7 @@ const button = "rounded-lg px-3 py-1.5 text-xs font-semibold disabled:opacity-50
 const when = (value: string | null) => (value ? new Date(value).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) : "—");
 const eventLabel: Record<string, string> = {
   order_placed: "Order placed", payment_verified: "Payment verified", documents_saved: "Documents saved", documents_submitted: "Documents submitted",
-  document_verified: "Document verified", document_rejected: "Document rejected", status_changed: "Status changed", assigned: "Assignment changed", note: "Internal note",
+  document_requested: "New document requested", document_verified: "Document verified", document_rejected: "Document rejected", status_changed: "Status changed", assigned: "Assignment changed", note: "Internal note",
 };
 const apiError = (error: unknown) => (error as { response?: { data?: { message?: string } } }).response?.data?.message || "Unable to update the order.";
 
@@ -42,14 +43,23 @@ export default function ServiceOrderBookingPanel({ parentOrderId, booking, onCha
 
   const act = async (work: () => Promise<unknown>, success: string) => {
     setBusy(true);
-    try { await work(); await Swal.fire({ icon: "success", title: success, timer: 1400, showConfirmButton: false }); onChanged(); }
+    try { await work(); await Swal.fire({ icon: "success", titleText: success, timer: 1400, showConfirmButton: false }); onChanged(); }
     catch (error) { Swal.fire({ icon: "error", title: "Not updated", text: apiError(error) }); }
     finally { setBusy(false); }
   };
   const verify = (key: string, name: string) => act(() => api.post(`/v1/service-orders/admin-orders/${parentOrderId}/documents/${encodeURIComponent(key)}/verify`, { decision: "verified" }), `${name} verified`);
   const reject = async (key: string, name: string) => {
-    const { value: reason } = await Swal.fire({ title: `Reject ${name}?`, input: "textarea", inputLabel: "Reason shown to the customer", inputPlaceholder: "e.g. The image is blurred; upload a clear copy.", showCancelButton: true, confirmButtonText: "Reject and request again", inputValidator: v => (!v?.trim() ? "Enter a reason" : null) });
+    const { value: reason } = await Swal.fire({ titleText: `Reject ${name}?`, input: "textarea", inputLabel: "Reason shown to the customer", inputPlaceholder: "e.g. The image is blurred; upload a clear copy.", showCancelButton: true, confirmButtonText: "Reject and request again", inputValidator: v => (!v?.trim() ? "Enter a reason" : null) });
     if (reason) await act(() => api.post(`/v1/service-orders/admin-orders/${parentOrderId}/documents/${encodeURIComponent(key)}/verify`, { decision: "rejected", reason }), "Customer asked to upload again");
+  };
+  const requestDocument = async (orderId: number) => {
+    const { value } = await Swal.fire({
+      title: "Request a new document", input: "text", inputLabel: "Required document name shown to the customer",
+      inputAttributes: { maxlength: "150" }, showCancelButton: true, confirmButtonText: "Send request",
+      inputValidator: v => v?.trim() ? null : "Enter a document name",
+    });
+    if (value) await act(() => api.post(`/v1/service-orders/admin-orders/${parentOrderId}/documents/request`,
+      { service_order_id: orderId, document_name: value.trim() }), "Document requested");
   };
   const assign = (orderId: number, userId: string) => act(() => api.put(`/v1/service-orders/admin-orders/item/${orderId}/assignee`, { user_id: userId || null }), userId ? "Assigned" : "Assignment removed");
 
@@ -68,6 +78,8 @@ export default function ServiceOrderBookingPanel({ parentOrderId, booking, onCha
               </select>
             </label>
           </div>
+          {booking.document_mode === "applicant_slots" && ["documents_uploaded", "documents_pending"].includes(item.status) &&
+            <button disabled={busy} className={`${button} mt-3 bg-purple-700 text-white`} onClick={() => void requestDocument(item.service_order_id)}>Request new document</button>}
           {item.applicant ? <div className="mt-3 rounded-xl bg-purple-50/60 p-3">
             <p className="text-xs font-bold uppercase text-gray-500">Applicant · {item.applicant.applicant_type === "self" ? "Customer (myself)" : `Someone else${item.applicant.relationship ? ` · ${item.applicant.relationship}` : ""}`}</p>
             <p className="font-semibold text-gray-800">{item.applicant.name || "—"}</p>
@@ -87,9 +99,9 @@ export default function ServiceOrderBookingPanel({ parentOrderId, booking, onCha
         <tbody className="divide-y divide-gray-50">{booking.documents.map(doc => <tr key={doc.document_ref || doc.document_key}>
           <td className="px-4 py-3"><p className="font-semibold text-gray-800">{doc.document_name}</p>{doc.applicant && <p className="text-xs text-purple-700">{doc.applicant.applicant_type === "self" ? "Customer (myself)" : `${doc.applicant.name || "Someone else"}${doc.applicant.relationship ? ` · ${doc.applicant.relationship}` : ""}`}</p>}{doc.for_services && doc.for_services.length > 1 && <p className="text-xs text-gray-500">For {doc.for_services.join(", ")}</p>}</td>
           <td className="px-4 py-3">{doc.requirement === "mandatory" ? <span className="text-xs font-semibold text-red-500">Mandatory</span> : <span className="text-xs text-gray-500">Optional</span>}</td>
-          <td className="px-4 py-3">{doc.uploaded ? when(doc.uploaded_at) : <span className="text-amber-600">Not uploaded</span>}</td>
-          <td className="px-4 py-3">{doc.verification_status === "verified" ? <span className="text-green-700">Verified{doc.verified_by ? ` by ${doc.verified_by}` : ""}</span> : doc.verification_status === "rejected" ? <span className="text-red-600">Rejected: {doc.rejection_reason}</span> : doc.uploaded ? "Pending review" : "—"}</td>
-          <td className="px-4 py-3 whitespace-nowrap">{doc.uploaded && doc.verification_status !== "verified" && <button disabled={busy} className={`${button} mr-2 bg-green-600 text-white`} onClick={() => void verify(doc.document_ref || doc.document_key, doc.document_name)}>Verify</button>}
+          <td className="px-4 py-3">{doc.uploaded ? when(doc.uploaded_at) : <span className="text-amber-600">{doc.document_status === "new_document_requested" ? "New document requested" : "Not uploaded"}</span>}</td>
+          <td className="px-4 py-3">{doc.verification_status === "verified" ? <span className="text-green-700">Verified{doc.verified_by ? ` by ${doc.verified_by}` : ""}</span> : doc.verification_status === "rejected" ? <span className="text-red-600">Resubmission required: {doc.rejection_reason}</span> : doc.uploaded ? "Pending review" : "—"}</td>
+          <td className="px-4 py-3 whitespace-nowrap">{doc.uploaded && doc.verification_status === "pending" && <button disabled={busy} className={`${button} mr-2 bg-green-600 text-white`} onClick={() => void verify(doc.document_ref || doc.document_key, doc.document_name)}>Verify</button>}
             {doc.uploaded && doc.verification_status !== "rejected" && <button disabled={busy} className={`${button} border border-red-200 text-red-600`} onClick={() => void reject(doc.document_ref || doc.document_key, doc.document_name)}>Reject</button>}</td>
         </tr>)}</tbody>
       </table></div>

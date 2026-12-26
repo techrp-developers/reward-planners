@@ -1307,6 +1307,10 @@ class ServiceOrderController {
         });
       }
 
+      if (order.status === "documents_pending" && !["documents_pending", "cancelled"].includes(status)) {
+        return res.status(409).json({ success: false, message: "Wait for the customer to submit the required documents." });
+      }
+
       if (order.status === "completed" && status !== "completed") {
         return res.status(400).json({
           success: false,
@@ -2151,6 +2155,10 @@ async function submitSlotDocuments(req, res, parentOrderId, userId) {
   const describe = (slot) => ({ slot_ref: slot.slot_ref, document_key: slot.document_key, document_name: slot.document_name, applicant: slot.applicant });
   const missing = slots.filter((slot) => slot.requirement === "mandatory" && !chosen.has(slot.id) && !DocumentSlots.usable(slot)
     && slot.items.some((item) => !["completed", "cancelled"].includes(item.status)));
+  if (partial && !missing.length) {
+    cleanup();
+    return res.status(400).json({ success: false, message: "All required documents are ready. Use Final Submission." });
+  }
   if (missing.length && !partial) { cleanup(); return res.status(400).json({ success: false, message: "Please upload all required documents", missing_documents: missing.map(describe) }); }
 
   const saved = [];
@@ -2171,7 +2179,7 @@ async function submitSlotDocuments(req, res, parentOrderId, userId) {
       await conn.execute(`UPDATE service_order_document_slots SET file_path=?, uploaded=1, uploaded_at=NOW(), document_number=?, expiry_date=?,
         verification_status='pending', verified_by=NULL, verified_at=NULL, rejection_reason=NULL WHERE id=?`, [r2Path, details.number, details.expiry, slot.id]);
     }
-    moved = await DocumentSlots.refreshItemStatuses(conn, parentOrderId);
+    moved = await DocumentSlots.refreshItemStatuses(conn, parentOrderId, { final: !partial });
     if (saved.length || moved.uploaded.length) {
       await conn.execute("INSERT INTO service_order_events (parent_order_id,event_type,actor_type,actor_id,metadata) VALUES (?,?,'customer',?,?)",
         [parentOrderId, missing.length ? "documents_saved" : "documents_submitted", userId, JSON.stringify({ slots: saved.map(({ slot }) => slot.slot_ref), service_orders: moved.uploaded })]);
@@ -2298,6 +2306,7 @@ async function managerBookingView(parentOrderId) {
         for_services: [...new Set(slot.items.map((link) => link.service_name))],
         service_orders: slot.items.map((link) => ({ service_order_id: link.service_order_id, order_ref: link.order_ref, status: link.status, requirement: link.requirement })),
         uploaded: Boolean(slot.uploaded), uploaded_at: slot.uploaded_at || null,
+        document_status: DocumentSlots.documentStatus(slot),
         verification_status: slot.uploaded ? slot.verification_status : null, rejection_reason: slot.rejection_reason || null,
         verified_at: slot.verified_at || null, verified_by: verifiedBy.get(Number(slot.id)) || null,
       })),

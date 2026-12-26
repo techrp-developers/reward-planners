@@ -163,6 +163,7 @@ class ServiceOrderDocumentModel {
           requires_document_number: Boolean(doc.requires_document_number),
           number_label: doc.number_label || null,
           for_services: doc.services,
+          document_status: require("../utils/serviceDocumentSlots").documentStatus(row),
           verification_status: row.uploaded ? row.verification_status || "pending" : null,
           rejection_reason: row.verification_status === "rejected" ? row.rejection_reason || null : null,
         };
@@ -214,6 +215,7 @@ class ServiceOrderDocumentModel {
       number_label: slot.number_label || null,
       for_services: [...new Set(slot.items.map((item) => item.service_name))],
       service_orders: slot.items.map((item) => ({ order_ref: item.order_ref, service_name: item.service_name, variant_title: item.variant_title, status: item.status, requirement: item.requirement })),
+      document_status: Slots.documentStatus(slot),
       verification_status: slot.uploaded ? slot.verification_status || "pending" : null,
       rejection_reason: slot.verification_status === "rejected" ? slot.rejection_reason || null : null,
     })));

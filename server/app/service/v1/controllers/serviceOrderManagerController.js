@@ -59,8 +59,11 @@ const verifyDocument = send(async (req) => {
       // linked to this slot move back to Documents Pending.
       const slot = Slots.slotForField(await Slots.listSlots(conn, parentOrderId, { lock: true }), key);
       if (!slot || !Number(slot.uploaded)) throw P.invalid("This document has not been uploaded.", 404);
+      if (slot.verification_status === "rejected") throw P.invalid("Wait for the customer to resubmit this document.", 409);
+      if (decision === "rejected" && !slot.items.some(item => ["documents_pending", "documents_uploaded"].includes(item.status)))
+        throw P.invalid("This order is no longer open for document review.", 409);
       await conn.execute("UPDATE service_order_document_slots SET verification_status = ?, verified_by = ?, verified_at = NOW(), rejection_reason = ? WHERE id = ?", [decision, actor, reason, slot.id]);
-      const moved = await Slots.refreshItemStatuses(conn, parentOrderId);
+      const moved = await Slots.refreshItemStatuses(conn, parentOrderId, { final: false });
       await event(conn, parentOrderId, null, decision === "verified" ? "document_verified" : "document_rejected", actor, reason, { slot_ref: slot.slot_ref, document_key: slot.document_key, reopened_orders: moved.reopened });
       await audit(conn, actor, "service_order_document_slots", slot.id, `document_${decision}`, reason || "Document verified", { verification_status: slot.verification_status }, { verification_status: decision, slot_ref: slot.slot_ref, document_key: slot.document_key });
       const [[owner]] = await conn.execute("SELECT user_id FROM service_orders WHERE parent_order_id = ? LIMIT 1", [parentOrderId]);
@@ -69,6 +72,7 @@ const verifyDocument = send(async (req) => {
     }
     const [[doc]] = await conn.execute("SELECT id, uploaded, verification_status FROM parent_order_documents WHERE parent_order_id = ? AND document_key = ? FOR UPDATE", [parentOrderId, key]);
     if (!doc || !Number(doc.uploaded)) throw P.invalid("This document has not been uploaded.", 404);
+    if (doc.verification_status === "rejected") throw P.invalid("Wait for the customer to resubmit this document.", 409);
     const { orders, documents } = await requirementsForParent(conn, parentOrderId);
     if (!orders.length) throw P.invalid("Order not found.", 404);
     const requirement = documents.find((item) => item.document_key === key);
@@ -86,7 +90,7 @@ const verifyDocument = send(async (req) => {
   if (decision === "rejected") {
     notifyUser({
       userId: result.owner, module: "service", type: "service_documents_required",
-      title: "Additional documents required",
+      title: "Document resubmission required",
       message: `Please upload ${result.document_name} again: ${reason}`,
       icon: "file-warning", reference_type: "service_order", reference_id: parentOrderId,
       action_url: `/service-order-documents/parent-documents/${parentOrderId}`,
@@ -139,4 +143,49 @@ const staff = send(async () => {
   return rows;
 });
 
-module.exports = { verifyDocument, addNote, assign, staff };
+const requestDocument = send(async (req) => {
+  const parent = req.params.parentOrderId;
+  const id = Number(req.body?.service_order_id);
+  if (!PARENT.test(parent) || !Number.isSafeInteger(id) || id <= 0) throw P.invalid("Invalid order.");
+  const name = P.text(req.body?.document_name, "Document name", 150);
+  const actor = req.user.user_id;
+  const ref = require("node:crypto").randomUUID();
+  const key = "requested_" + ref.replaceAll("-", "");
+  const owner = await withTx(async conn => {
+    if (!(await Slots.slotMode(conn, parent))) throw P.invalid("This booking does not support additional documents.", 409);
+    const slots = await Slots.listSlots(conn, parent, { lock: true });
+    const [[order]] = await conn.execute(
+      `SELECT so.user_id, so.service_id, so.variant_id, so.status, bd.applicant_ref
+       FROM service_orders so JOIN service_order_booking_details bd ON bd.service_order_id=so.id
+       WHERE so.parent_order_id=? AND so.id=? AND so.payment_status='paid' FOR UPDATE`, [parent, id]);
+    if (!order?.applicant_ref || !["documents_uploaded", "documents_pending"].includes(order.status))
+      throw P.invalid("This order is not open for document review.", 409);
+    if (slots.some(s => s.document_name.toLowerCase() === name.toLowerCase() &&
+        s.items.some(i => Number(i.service_order_id) === id)))
+      throw P.invalid("This document already exists. Reject the upload to request a replacement.", 409);
+    const [slot] = await conn.execute(
+      `INSERT INTO service_order_document_slots
+       (slot_ref,parent_order_id,applicant_ref,subject,document_key,document_name,requirement,instructions)
+       VALUES (?,?,?,'order',?,?,'mandatory','New document requested by the service team.')`,
+      [ref, parent, order.applicant_ref, key, name]);
+    await conn.execute(
+      `INSERT INTO service_order_document_requirements
+       (slot_id,parent_order_id,service_order_id,service_id,variant_id,document_key,requirement,requirement_type)
+       VALUES (?,?,?,?,?,?,'mandatory','requested')`,
+      [slot.insertId, parent, id, order.service_id, order.variant_id, key]);
+    await conn.execute("UPDATE service_orders SET status='documents_pending' WHERE id=?", [id]);
+    await event(conn, parent, id, "document_requested", actor, name, { slot_ref: ref });
+    await audit(conn, actor, "service_order_document_slots", slot.insertId, "document_requested", name, null, { slot_ref: ref });
+    return order.user_id;
+  });
+  notifyUser({
+    userId: owner, module: "service", type: "service_documents_required",
+    title: "New document requested", message: "Please upload " + name + " and submit your documents.",
+    icon: "file-warning", reference_type: "service_order", reference_id: parent,
+    action_url: "/service-order-documents/parent-documents/" + parent,
+    idempotency_key: "service:document_requested:" + ref,
+  }).catch?.(() => {});
+  return { slot_ref: ref, document_status: "new_document_requested" };
+});
+
+module.exports = { requestDocument, verifyDocument, addNote, assign, staff };
