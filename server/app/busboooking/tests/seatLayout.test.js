@@ -48,14 +48,14 @@ test("seat layout works without optional boarding and dropping points", async ()
   const result = await layout();
   assert.equal(result.status, 200);
   assert.equal(result.body.availableSeats, 1);
-  assert.deepEqual(requests, [{ TraceId: 123, ResultIndex: "result-1" }]);
+  assert.deepEqual(requests, [{ TraceId: 123, ResultIndex: "result-1", SrdvIndex: "result-1" }]);
 });
 
 test("seat layout forwards normalized boarding and dropping points", async () => {
   const result = await layout({ boardingPointId: 42, droppingPointId: " 84 " });
   assert.equal(result.status, 200);
   assert.deepEqual(requests[0], {
-    TraceId: 123, ResultIndex: "result-1", BoardingPointId: "42", DroppingPointId: "84",
+    TraceId: 123, ResultIndex: "result-1", SrdvIndex: "result-1", BoardingPointId: "42", DroppingPointId: "84",
   });
 });
 

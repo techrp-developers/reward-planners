@@ -33,6 +33,8 @@ router.use("/manager/app-settings", require("./appSettingsRoute"));
 router.use("/v1/global", require("../app/common/routes/globalRoute"));
 // BBPS operator logos are managed from the vendor manager portal.
 router.use("/v1/bills", require("../app/bbps/v1/routes/billRoute"));
+// Expose LabStack health routes cleanly under /api/crm/v1 as well as /v1.
+router.use("/v1", require("../app/health/routes/indexRoute"));
 router.use("/auth", authRoutes);
 router.use("/vendor", vendorRoutes);
 router.use("/manager", managerRoutes);

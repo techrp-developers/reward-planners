@@ -860,7 +860,8 @@ const getSeatLayout = async (req, res) => {
         |--------------------------------------------------------------------------
         */
 
-        const cacheKey = `${normalizedTraceId}:${normalizedResultIndex}`;
+        // Different pickup/drop-off pairs can return different seat layouts.
+        const cacheKey = JSON.stringify(requestBody);
         const cached = seatLayoutCache.get(cacheKey);
         if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
             return res.status(200).json(cached.data);
