@@ -63,9 +63,10 @@ export default function ContentTargetSelector({ perImage = false, module = "prod
       <div className="flex items-center gap-2"><FiLink className="text-[#852BAF]" /><p className="text-xs font-black text-slate-700">{title ?? (perImage ? "This image's destination" : "Campaign destination")}</p></div>
       <p className="mt-1 text-[11px] text-slate-500">{description ?? <>{module === "service" ? "Choose a service category, individual service, or bundle to open when this banner is tapped." : module === "mobile_dashboard" ? "Choose products, services, or a category to open when this banner is tapped." : "Choose products, a category, or a subcategory to open when this banner is tapped."} {perImage ? "This destination applies only to this image." : "Images without their own destination use this campaign destination."}</>}</p>
       {multiple && module !== "service" && <ProductSelectionPicker onUse={products => {
-        const ids = products.map(product => product.id);
+        const current = targetType === "product" ? targetIds : [];
+        const ids = [...new Set([...current, ...products.map(product => product.id)])];
         setSearch("");
-        setSelectedLabels(Object.fromEntries(products.map(product => [product.id, product.label])));
+        setSelectedLabels(labels => ({ ...labels, ...Object.fromEntries(products.map(product => [product.id, product.label])) }));
         onChange("product", ids[0], ids);
       }} />}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">

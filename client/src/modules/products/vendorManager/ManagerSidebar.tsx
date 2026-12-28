@@ -11,6 +11,12 @@ import {
   FiGrid,
   FiHelpCircle,
   FiImage,
+  FiSmartphone,
+  FiTool,
+  FiCreditCard,
+  FiTruck,
+  FiLayers,
+  FiMonitor,
   FiKey,
   FiLogOut,
   FiPackage,
@@ -108,22 +114,16 @@ export default function ManagerNavbar() {
       ],
     },
     {
-      title: "Content",
+      title: "Promotions",
       items: [
-        {
-          label: "Home screens",
-          Icon: FiImage,
-          children: [
-            { label: "Product", to: routes.manager.content.product },
-            { label: "Service", to: routes.manager.content.service },
-            { label: "Bus Booking", to: routes.manager.content.busBooking },
-            { label: "Payment", to: routes.manager.content.payment },
-            { label: "Mobile dashboard", to: routes.manager.content.mobileDashboard },
-            { label: "Module icons", to: routes.manager.content.moduleIcons },
-            { label: "App icons", to: routes.manager.content.appIcons },
-            { label: "Dynamic splash screens", to: routes.manager.content.splashscreens },
-          ],
-        },
+        { label: "Product banners", to: routes.manager.content.product, Icon: FiPackage },
+        { label: "Service banners", to: routes.manager.content.service, Icon: FiTool },
+        { label: "Bus booking", to: routes.manager.content.busBooking, Icon: FiTruck },
+        { label: "Payment", to: routes.manager.content.payment, Icon: FiCreditCard },
+        { label: "Mobile dashboard", to: routes.manager.content.mobileDashboard, Icon: FiMonitor },
+        { label: "Module icons", to: routes.manager.content.moduleIcons, Icon: FiGrid },
+        { label: "App icons", to: routes.manager.content.appIcons, Icon: FiSmartphone },
+        { label: "Dynamic splash screens", to: routes.manager.content.splashscreens, Icon: FiLayers },
         { label: "Posters", to: routes.manager.posters.list, Icon: FiImage, matches: ["/manager/posters/"] },
         { label: "BBPS logos", to: routes.manager.bbpsLogos, Icon: FiImage },
         { label: "Daily quiz", to: routes.manager.quizSchedule, Icon: FiHelpCircle },
@@ -157,7 +157,7 @@ export default function ManagerNavbar() {
             const selected = active(item);
             return <Link key={item.label} to={item.to!} aria-current={selected ? "page" : undefined} className={linkClass(selected)}>
               <item.Icon className="h-4 w-4 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              <span className="min-w-0 flex-1">{item.label}</span>
               {!!item.badgeCount && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-red-500 px-1.5 text-[10px] font-semibold text-white">{item.badgeCount > 99 ? "99+" : item.badgeCount}</span>}
             </Link>;
           }

@@ -596,7 +596,8 @@ class EmployeeController {
 
     let workbook;
     try {
-      workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: true });
+      // Keep CSV phone numbers as text, including any leading zeros.
+      workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: true, raw: true });
     } catch {
       return res.status(400).json({
         success: false,
@@ -635,27 +636,28 @@ class EmployeeController {
 
       await connection.beginTransaction();
       for (let index = 0; index < rows.length; index += 1) {
+        const row = (rows[index].__rowNum__ ?? index + 1) + 1;
         const employee = normalizeEmployee({
           ...rows[index],
           company_id: companyId,
         });
         const validationError = validateEmployee(employee);
         if (validationError) {
-          skipped.push({ row: index + 2, reason: validationError });
+          skipped.push({ row, reason: validationError });
           continue;
         }
 
         const duplicate = await EmployeeModel.findDuplicate(employee, connection);
         if (duplicate) {
           skipped.push({
-            row: index + 2,
+            row,
             reason: "Email or phone already exists",
           });
           continue;
         }
 
         const id = await EmployeeModel.create(employee, connection);
-        created.push({ row: index + 2, id, email: employee.email });
+        created.push({ row, id, email: employee.email });
       }
       await connection.commit();
 

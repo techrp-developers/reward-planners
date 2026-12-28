@@ -94,7 +94,7 @@ export interface ProductSelection {
   allProducts?: boolean;
   contentId: number;
   imageId: number | null;
-  zone: Zone | "splash";
+  zone: Zone | "splash" | "featured" | "flash_sale" | "poster" | "dashboard_poster";
   title: string;
   products: ContentTargetOption[];
 }
