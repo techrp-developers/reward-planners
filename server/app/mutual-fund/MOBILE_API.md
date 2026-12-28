@@ -143,6 +143,8 @@ Two sections for the top of the MF home screen. Both are read-only and cheap (ou
 Only when `ready_to_invest` is true. Until then show "Complete your account" on any Invest button.
 
 1. **Lumpsum** `POST /orders/purchase` `{ "scheme_code", "amount" }` (+ `Idempotency-Key`). Validate the amount in the UI from the fund page's `rules.purchase`. For a fund the user already holds, send `"buy_sell_type": "ADDITIONAL"` and that holding's `folio_no` from `GET /portfolio`. For a first purchase omit both. A `400` with `details.field: "amount"` carries a message to show. `422 NSE_REJECTED` shows NSE's reason (for example "Client status is inactive").
+> **Verified on UAT (28 Dec):** `payment_mode: MANDATE` is accepted by `POST /payments`. The response has a `payment_url`; the order stays `2FA PENDING` until the investor authorises it there, so open `payment_url` in an in-app browser and then poll `GET /orders/:id`.
+
 > **Until NSE makes the member "trusted", `POST /payments` answers `422 NSE_REJECTED` ("Payment can not be done through API for non-trusted members").** In that case send the investor to NSE's page instead: `POST /links` `{ "target": "ORDER", "id": orderId }` returns `first_holder_link`. Open it in an in-app browser: the investor authorises with an OTP and pays there, then poll `GET /orders/:id` until `payment_status` is `SUCCESS`. Build the screen so either route can be switched on without an app release.
 
 2. **Pay** `POST /payments` `{ "payment_mode": "UPI", "order_ids": [id], "bank_id", "vpa" }`. `UPI` needs `bank_id, vpa`; `NETBANKING` needs `bank_id`; `MANDATE` needs `mandate_id`. Open `payment_url` if one is returned.
