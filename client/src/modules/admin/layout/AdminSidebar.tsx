@@ -49,6 +49,12 @@ export default function AdminNavbar() {
       type: "link",
     },
     {
+      label: "Marketing access",
+      to: "/admin/marketing",
+      icon: <FiUsers />,
+      type: "link",
+    },
+    {
       label: "Vendors",
       to: routes.admin.vendors,
       icon: <FiUsers />,

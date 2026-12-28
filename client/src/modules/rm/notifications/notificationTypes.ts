@@ -49,7 +49,7 @@ export interface CatalogProduct {
 }
 
 export interface ManagerMeta {
-  role: "rm";
+  role: "rm" | "marketing_manager";
   modules: ModuleOption[];
   categories: Category[];
   audienceTypes: AudienceType[];

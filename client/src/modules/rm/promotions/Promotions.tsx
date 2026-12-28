@@ -1,19 +1,24 @@
+import { useAuth } from "../../../common/auth/useAuth";
 import { useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { isAxiosError } from 'axios';
 import { FiMail, FiCalendar, FiImage } from 'react-icons/fi';
 import { api } from '../../../common/api/api';
+import { EmailPeopleReport } from '../../marketing/PeopleReports';
 import PromotionTextEditor, { type TextOp } from './PromotionTextEditor';
 
 type Company = { company_id: number; company_name: string };
 type Employee = { id: number; name: string; email: string | null; employment_status: number };
-type Campaign = { id: number; name: string; scheduled_at: number; status: string; total: number; sent: number; failed: number; uncertain: number };
+type Campaign = { id: number; name: string; scheduled_at: number; status: string; total: number; sent: number; failed: number; uncertain: number; audience?: string | null };
 const initial = { name: '', subject: '', message: '', companyId: '', audience: 'all', layout: 'hero', mediaType: 'image', mediaUrl: '', scheduledAt: '' };
 const field = 'w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm focus:border-purple-500 focus:outline-none';
 const button = 'rounded-lg bg-[#852BAF] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50';
 const errorMessage = (error: unknown) => isAxiosError(error) ? error.response?.data?.message || 'Unable to connect. Please try again.' : 'Please check the form and try again.';
 
 export default function Promotions() {
+  const { user } = useAuth();
+  const marketing = user?.role === "marketing_manager";
+  const directory = marketing ? "/manager/promotions" : "/manager/employee-directory";
   const [form, setForm] = useState(initial);
   const [selected, setSelected] = useState<number[]>([]);
   const [search, setSearch] = useState('');
@@ -28,9 +33,9 @@ export default function Promotions() {
   const [above, setAbove] = useState<TextOp[]>([]);
   const [below, setBelow] = useState<TextOp[]>([]);
   const [editorVersion, setEditorVersion] = useState(0);
-  const companies = useQuery({ queryKey: ['rm-promotion-companies'], queryFn: async () => (await api.get('/manager/employee-directory/companies')).data.data as Company[] });
-  const employees = useQuery({ queryKey: ['rm-promotion-employees', form.companyId], enabled: !!form.companyId, queryFn: async () => (await api.get(`/manager/employee-directory/companies/${form.companyId}/employees`)).data.data.employees as Employee[] });
-  const history = useQuery({ queryKey: ['rm-promotions'], queryFn: async () => (await api.get('/manager/promotions')).data.data as Campaign[], refetchInterval: 15000 });
+  const companies = useQuery({ queryKey: ['rm-promotion-companies', user?.user_id], queryFn: async () => (await api.get(directory + '/companies')).data.data as Company[] });
+  const employees = useQuery({ queryKey: ['rm-promotion-employees', user?.user_id, form.companyId], enabled: !!form.companyId && form.audience === 'custom', queryFn: async () => (await api.get(`${directory}/companies/${form.companyId}/employees`)).data.data.employees as Employee[] });
+  const history = useQuery({ queryKey: ['rm-promotions', user?.user_id], queryFn: async () => (await api.get('/manager/promotions')).data.data as Campaign[], refetchInterval: 15000 });
   const eligible = (employees.data || []).filter(employee => Number(employee.employment_status) === 1 && employee.email);
   const visible = eligible.filter(employee => `${employee.name} ${employee.email}`.toLowerCase().includes(search.toLowerCase()));
   const update = (key: keyof typeof initial, value: string) => { setForm(previous => ({ ...previous, [key]: value })); setPreview(''); };
@@ -80,9 +85,12 @@ export default function Promotions() {
     setImages(previous => { const next = [...previous]; [next[index], next[index + direction]] = [next[index + direction], next[index]]; return next; }); setPreview('');
   }
   return <div className="mx-auto max-w-7xl space-y-6">
-    <header className="rounded-2xl border border-purple-100 bg-white p-6"><span className="text-xs font-semibold uppercase tracking-widest text-purple-600">RM workspace</span><h1 className="mt-2 flex items-center gap-3 text-2xl font-semibold text-slate-900"><FiMail /> Promotions</h1><p className="mt-2 text-sm text-slate-500">Create email campaigns, choose your audience, and deliver at the right time.</p></header>
+    {marketing && companies.data?.length === 0 && <p className="rounded-xl bg-amber-50 p-4">No companies assigned. An administrator can assign companies in Marketing access.</p>}
+    {companies.isError && <p role="alert">Unable to load companies. Refresh to try again.</p>}
+    <header className="mk-page-head rounded-2xl border border-purple-100 bg-white p-6"><span className="text-xs font-semibold uppercase tracking-widest text-purple-600">{marketing ? "Marketing" : "RM workspace"}</span><h1 className="mt-2 flex items-center gap-3 text-2xl font-semibold text-slate-900"><FiMail /> Promotions</h1><p className="mt-2 text-sm text-slate-500">Create email campaigns, choose your audience, and deliver at the right time.</p></header>
     {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
     {notice && <p role="status" className="rounded-xl bg-green-50 p-4 text-sm text-green-700">{notice}</p>}
+    {!!history.data?.length && <EmailPeopleReport promotions={history.data} />}
     <div className="grid items-start gap-6 xl:grid-cols-2">
       <form onSubmit={submit} className="space-y-5 rounded-2xl border border-slate-100 bg-white p-6">
         <h2 className="text-lg font-semibold">Create promotion</h2>

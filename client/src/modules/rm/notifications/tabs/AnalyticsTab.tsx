@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { notificationApi, type AnalyticsData } from "../notificationApi";
+import { PushAnalyticsCharts } from "../../../marketing/PeopleReports";
 import type { ManagerMeta } from "../notificationTypes";
 import { Card, EmptyState, Notice, Spinner, inputCls, labelCls } from "../components";
 import { LANGUAGE_LABELS, SKIP_REASON_LABELS, apiErrorMessage, toNumber } from "../notificationUtils";
@@ -37,6 +38,7 @@ export default function AnalyticsTab({ meta }: { meta: ManagerMeta }) {
       {!data && !error && <Spinner />}
       {data && (
         <>
+          <PushAnalyticsCharts data={data} />
           {data.summary && (
             <Card title="Campaign summary" subtitle="RM campaigns only; automatic order, payment and reward notifications are not included.">
               <dl className="grid grid-cols-2 gap-4 p-5 sm:grid-cols-4 lg:grid-cols-6" aria-label="Campaign summary">

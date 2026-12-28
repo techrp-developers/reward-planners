@@ -7,7 +7,7 @@ import type { ManagerMeta } from "../notificationTypes";
 import { firebaseUnavailableText } from "../notificationUtils";
 
 const api = vi.hoisted(() => ({
-  notification: { meta: vi.fn(), overview: vi.fn() },
+  notification: { meta: vi.fn(), overview: vi.fn(), campaigns: vi.fn() },
   assignment: { rms: vi.fn(), companies: vi.fn(), audit: vi.fn(), assign: vi.fn(), revoke: vi.fn() },
 }));
 vi.mock("../notificationApi", () => ({ notificationApi: api.notification, assignmentApi: api.assignment }));

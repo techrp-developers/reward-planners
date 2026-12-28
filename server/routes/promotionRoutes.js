@@ -4,7 +4,7 @@ const { authenticateToken, authorizeRoles } = require('../middleware/auth');
 const { validate, render, recipients } = require('../services/promotions/content');
 const { assertMailConfigured } = require('../config/mailTransport');
 const { rateLimit } = require('express-rate-limit');
-router.use(authenticateToken, authorizeRoles('rm'));
+router.use(authenticateToken, authorizeRoles('rm', 'marketing_manager'));
 const imageUpload = require('multer')({ storage: require('multer').memoryStorage(), limits: { fileSize: 5 * 1024 * 1024, files: 1 } }).single('image');
 const handle = fn => async (req, res) => {
   try { await fn(req, res); } catch (error) {
@@ -23,8 +23,23 @@ router.post('/media', rateLimit({ windowMs: 60000, limit: 10 }), (req, res, next
   await require('../utils/r2upload').uploadToR2(buffer, key, 'image/jpeg');
   res.json({ url: require('../utils/publicUrl').getPublicUrl(key) });
 }));
+router.get('/companies', handle(async (req, res) => {
+  const [rows] = await db.execute(
+    'SELECT c.company_id,c.company_name FROM marketing_company_access a JOIN companies c ON c.company_id=a.company_id WHERE a.user_id=? AND c.status=1 ORDER BY c.company_name',
+    [req.user.user_id],
+  );
+  res.json({ data: rows });
+}));
+router.get('/companies/:id/employees', handle(async (req, res) => {
+  const [employees] = await db.execute(
+    "SELECT u.id,u.name,u.email,u.status AS employment_status FROM company_users u JOIN companies c ON c.company_id=u.company_id AND c.status=1 JOIN marketing_company_access a ON a.company_id=c.company_id AND a.user_id=? WHERE u.company_id=? AND u.status=1 AND u.email IS NOT NULL ORDER BY u.name",
+    [req.user.user_id, req.params.id],
+  );
+  res.json({ data: { employees } });
+}));
 router.get('/', handle(async (req, res) => {
   const [rows] = await db.execute(`SELECT p.id, p.name, p.scheduled_at, p.status, p.created_at,
+    JSON_UNQUOTE(JSON_EXTRACT(p.content, '$.audience')) AS audience,
     COUNT(r.id) AS total, SUM(r.status='sent') AS sent, SUM(r.status='failed') AS failed,
     SUM(r.status='unknown') AS uncertain
     FROM rm_promotions p LEFT JOIN rm_promotion_recipients r ON r.promotion_id=p.id
@@ -39,6 +54,11 @@ router.post('/preview', handle(async (req, res) => {
 router.post('/', rateLimit({ windowMs: 60000, limit: 10 }), handle(async (req, res) => {
   let content;
   try { content = validate(req.body); } catch (error) { return res.status(400).json({ message: error.message }); }
+  content.senderRole = req.user.role;
+  if (req.user.role === 'marketing_manager') {
+    const [[access]] = await db.execute('SELECT 1 FROM marketing_company_access WHERE user_id=? AND company_id=?', [req.user.user_id, content.companyId]);
+    if (!access) return res.status(403).json({ message: 'Choose an assigned company.' });
+  }
   assertMailConfigured();
   const [[company]] = await db.execute('SELECT company_email AS email FROM companies WHERE company_id=? AND status=1', [content.companyId]);
   if (!company) return res.status(400).json({ message: 'Select an active company.' });

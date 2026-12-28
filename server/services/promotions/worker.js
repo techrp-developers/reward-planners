@@ -21,6 +21,16 @@ async function tick() {
       const [claim] = await connection.execute("UPDATE rm_promotions SET status='sending' WHERE id=? AND status IN ('scheduled','sending')", [campaign.id]);
       if (!claim.affectedRows) continue;
       const content = typeof campaign.content === 'string' ? JSON.parse(campaign.content) : campaign.content;
+      if (content.senderRole === 'marketing_manager') {
+        const [[access]] = await connection.execute(
+          "SELECT 1 FROM marketing_company_access a JOIN eusers u ON u.user_id=a.user_id JOIN companies c ON c.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND u.role='marketing_manager' AND u.is_verified=1 AND c.status=1",
+          [campaign.owner_id, content.companyId],
+        );
+        if (!access) {
+          await connection.execute("UPDATE rm_promotions SET status='cancelled' WHERE id=?", [campaign.id]);
+          continue;
+        }
+      }
       const [rows] = await connection.execute("SELECT id,email FROM rm_promotion_recipients WHERE promotion_id=? AND status='pending' ORDER BY id LIMIT 50", [campaign.id]);
       for (const row of rows) {
         await connection.execute("UPDATE rm_promotion_recipients SET status='sending' WHERE id=?", [row.id]);

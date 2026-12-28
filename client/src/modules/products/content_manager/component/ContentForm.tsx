@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES } from "../utils/imageDimensions";
-import { FiAlertTriangle, FiEye, FiSave } from "react-icons/fi";
+import { FiAlertTriangle, FiEye, FiSave, FiUploadCloud } from "react-icons/fi";
 import type { ContentDisplayMode, ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
 import { COLOR_PRESETS, DISPLAY_MODES, GRADIENT_PRESETS, ZONES } from "../types";
 import type { ContentModule } from "../api/ContentApi";
@@ -56,6 +56,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
   const solidColor = parsedColor.type === "solid" ? parsedColor.color : DEFAULT_SOLID_COLOR;
   const nativeSolidColor = isValidHexColor(solidColor) ? solidColor : DEFAULT_SOLID_COLOR;
 
+  const [dragging, setDragging] = useState(false);
   const [reading, setReading] = useState(false);
   const [uploadError, setUploadError] = useState("");
   const files = draft.imageFiles ?? [];
@@ -104,7 +105,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
   };
 
   return (
-    <div className="rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
+    <div className="cms-editor rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
       <div className="mb-5 flex items-center justify-between">
         <h2 className="font-black text-slate-900">{draft.isDefault ? "Edit Default Content" : draft.id ? "Edit Content" : "Add Content"}</h2>
         <StatusBadge status={status} />
@@ -289,16 +290,26 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
             />
           ) : (
             <div className="sm:col-span-2 space-y-3 text-sm font-semibold">
-              <label className="block">
-                Banner images ({files.length}/10)
-                <input type="file" accept={ARTWORK_ACCEPT} multiple disabled={reading || saving}
-                  className="mt-2 block w-full" onChange={event => {
+              <div className="flex items-center justify-between">Banner images <span className="text-xs text-purple-700">{files.length} / 10</span></div>
+              <label className="cms-upload" data-dragging={dragging}
+                onDragOver={event => { event.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={event => {
+                  event.preventDefault();
+                  setDragging(false);
+                  if (!reading && !saving) void addImages(Array.from(event.dataTransfer.files));
+                }}>
+                <FiUploadCloud size={25} aria-hidden="true" />
+                <span><b>Choose images</b> or drop them here</span>
+                <small>{ARTWORK_LABEL} &middot; Up to 10 images</small>
+                <input aria-label="Banner images" type="file" accept={ARTWORK_ACCEPT} multiple disabled={reading || saving}
+                  className="sr-only" onChange={event => {
                     const selected = Array.from(event.target.files ?? []);
                     event.target.value = "";
                     void addImages(selected);
                   }} />
               </label>
-              <p className="text-xs font-normal text-slate-500">{ARTWORK_LABEL}. Add images now, then save a draft or publish directly.</p>
+
               {reading && <p role="status">Reading images...</p>}
               {uploadError && <p role="alert" className="text-red-600">{uploadError}</p>}
               <div className="grid gap-3 sm:grid-cols-2">

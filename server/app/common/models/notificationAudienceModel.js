@@ -29,11 +29,16 @@ class NotificationAudienceModel {
    * Company scope for a dashboard user, from verified data only:
    * rm -> rm_company_assignments rows (none if the table has
    * not been created), or global for NOTIFICATION_RM_GLOBAL_SENDER_IDS.
-   * Every other role, admin included, has no scope.
+   * Marketing managers use marketing_company_access. Every other role, admin included, has no scope.
    */
   async getScope(user) {
-    // RMs only (admins included in "no scope"): the Push Notification Manager
-    // is RM-only, so no other role reaches employees through it.
+    if (user?.role === "marketing_manager") {
+      const [rows] = await db.execute(
+        "SELECT a.company_id FROM marketing_company_access a JOIN companies c ON c.company_id=a.company_id AND c.status=1 WHERE a.user_id=?",
+        [user.user_id],
+      );
+      return { role: user.role, global: false, companyIds: rows.map(row => Number(row.company_id)), assignmentsAvailable: true };
+    }
     if (user?.role !== "rm") {
       return { role: user?.role || null, global: false, companyIds: [], assignmentsAvailable: false };
     }

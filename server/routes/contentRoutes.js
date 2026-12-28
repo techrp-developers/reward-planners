@@ -59,12 +59,12 @@ const handleUpload = (middleware) => (req, res, next) => {
   });
 };
 
-const appIconAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager")];
+const appIconAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager", "marketing_manager")];
 // Creating, editing, publishing and deleting CMS content changes what every
 // employee sees, so only content admins may do it (same roles as pricing).
-const contentAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager")];
-// Dynamic Splash Screen Management is available only to Vendor Managers.
-const splashAdmin = [authenticateToken, authorizeRoles(SPLASH_MANAGER_ROLE)];
+const contentAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager", "marketing_manager")];
+// Dynamic Splash Screen Management is available to vendor and marketing managers.
+const splashAdmin = [authenticateToken, authorizeRoles(SPLASH_MANAGER_ROLE, "marketing_manager")];
 // Writes to one CMS entry: an entry used by a splash campaign may only be
 // changed by a Vendor Manager (see middleware/splashLinkGuard.js).
 const entryWrite = [...contentAdmin, guardSplashLinkedEntry];
@@ -113,7 +113,7 @@ router.delete(
 
 // ============================ ADMIN: Offers Banner campaign images ============================
 // Offer prices are charged at checkout, so only content admins may set them.
-const pricingAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager")];
+const pricingAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager", "marketing_manager")];
 router.get('/entries/:id/product-pricing', pricingAdmin, contentController.getProductPricing);
 router.get('/entries/:id/discount-rule', pricingAdmin, contentController.getDiscountRule);
 router.put('/entries/:id/discount-rule', pricingAdmin, guardSplashLinkedEntry, contentController.saveDiscountRule);

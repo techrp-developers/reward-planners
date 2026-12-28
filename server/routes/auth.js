@@ -14,6 +14,16 @@ router.post("/vendor/register", authLimiter, (req, res) =>
 );
 
 router.post(
+  "/marketing/register",
+  authLimiter,
+  authenticateToken,
+  authorizeRoles("admin"),
+  (req, res) => authController.register(req, res, "marketing_manager"),
+);
+
+router.use("/marketing", require("./marketingRoutes"));
+
+router.post(
   "/manager/register",
   authLimiter,
   authenticateToken,

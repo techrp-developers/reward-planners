@@ -279,7 +279,7 @@ class ContentController {
       const data = await ContentZoneModel.productSelections({
         search: String(req.query.search || "").trim().slice(0, 255),
         page: Number(req.query.page),
-        includeSplash: req.user.role === SPLASH_MANAGER_ROLE,
+        includeSplash: [SPLASH_MANAGER_ROLE, "marketing_manager"].includes(req.user.role),
       });
       res.set("Cache-Control", "private, no-store").json({ success: true, data });
     } catch (error) { next(error); }

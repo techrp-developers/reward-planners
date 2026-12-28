@@ -97,10 +97,7 @@ function validateAnnouncement(value) {
 }
 
 /*
- * CRM Push Notification Manager: the Relationship Manager is the ONLY human
- * role allowed (business decision 2026-10-30). Admins keep every other CRM
- * module but are refused here, like HR, vendors and any unknown role. There
- * is no admin bypass.
+ * CRM campaign management is shared by RM and marketing accounts.
  *
  * This covers human management through the CRM only. Employee mobile APIs
  * (token registration, inbox, preferences, read/open) and trusted backend
@@ -109,7 +106,7 @@ function validateAnnouncement(value) {
  * `user` must come from authenticateToken: JWT signature verified, role and
  * is_verified reloaded from eusers on every request, never from the body.
  */
-const PUSH_NOTIFICATION_MANAGER_ROLES = new Set(["rm"]);
+const PUSH_NOTIFICATION_MANAGER_ROLES = new Set(["rm", "marketing_manager"]);
 const RM_NOTIFICATION_PERMISSIONS = Object.freeze({
   manageCampaigns: true,
   sendNotifications: true,
@@ -129,14 +126,17 @@ function canManagePushNotifications(user) {
 }
 
 function notificationPermissionsFor(user) {
+  if (user?.role === "marketing_manager") {
+    return { ...RM_NOTIFICATION_PERMISSIONS, manageCompanyAssignments: false, manageNotificationModuleSettings: false };
+  }
   return canManagePushNotifications(user) ? RM_NOTIFICATION_PERMISSIONS : NO_NOTIFICATION_PERMISSIONS;
 }
 
 /**
- * notifications.send: RMs only. NOTIFICATION_RM_SEND_ENABLED=false switches
+ * notifications.send: campaign managers. NOTIFICATION_RM_SEND_ENABLED=false switches
  * sending off. Checked by the API and again by the worker, with the creator's
  * CURRENT role, when a scheduled or queued campaign runs; so a campaign made
- * by an account that is no longer an RM (e.g. an older admin campaign) fails
+ * by an account that is no longer a campaign manager (e.g. an older admin campaign) fails
  * closed instead of being treated as RM-authorised.
  */
 function canSendNotifications(user) {
@@ -150,7 +150,7 @@ function canSendNotifications(user) {
 // the actor.
 const MANAGE_RM_COMPANY_ASSIGNMENTS = "manage_rm_company_assignments";
 function canManageRmCompanyAssignments(user) {
-  return canManagePushNotifications(user);
+  return user?.role === "rm";
 }
 
 function campaignCategoryForTemplate(template) {
@@ -373,11 +373,11 @@ function validateForSubmission(campaign, now = new Date()) {
 function checkAudiencePermission(audienceType, filter, scope) {
   if (audienceType === "test") return { allowed: true };
   if (audienceType === "all_companies") {
-    return scope.global ? { allowed: true } : { allowed: false, reason: "Your RM account is limited to assigned companies. Choose My assigned companies or Selected companies." };
+    return scope.global ? { allowed: true } : { allowed: false, reason: "Your account is limited to assigned companies. Choose My assigned companies or Selected companies." };
   }
   if (scope.global) {
     return audienceType === "assigned_companies"
-      ? { allowed: false, reason: "Your RM account has global access. Choose Selected companies or All companies." }
+      ? { allowed: false, reason: "Your account has global access. Choose Selected companies or All companies." }
       : { allowed: true };
   }
   if (!scope.companyIds.length) {

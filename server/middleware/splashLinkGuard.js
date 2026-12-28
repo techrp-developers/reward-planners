@@ -1,5 +1,5 @@
 // Splash campaigns keep their artwork, schedule, priority and publication in
-// ordinary CMS entries. Only vendor managers manage splash campaigns, so an
+// ordinary CMS entries. Vendor and marketing managers manage splash campaigns, so an
 // entry linked to a splash placement or default may only be changed by them;
 // every other CMS entry keeps its existing permissions.
 //
@@ -73,7 +73,7 @@ async function withEntryLock(contentId, fn) {
 
 /** Route guard for CMS writes on /entries/:id. Must run after authenticateToken. */
 async function guardSplashLinkedEntry(req, res, next) {
-  if (req.user?.role === SPLASH_MANAGER_ROLE) return next();
+  if ([SPLASH_MANAGER_ROLE, "marketing_manager"].includes(req.user?.role)) return next();
   const contentId = Number(req.params.id);
   // Malformed ids are left to the handler's own 400/404.
   if (!Number.isSafeInteger(contentId) || contentId <= 0) return next();

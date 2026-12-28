@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FiBriefcase, FiCalendar, FiCheckCircle, FiSave, FiSend, FiUsers, FiX, FiZap } from "react-icons/fi";
 import { notificationApi, type CampaignInput, type TestDeviceUser, type TestResult } from "../notificationApi";
+import { AudienceReach } from "../../../marketing/PeopleReports";
 import type { AudiencePreview, AudienceType, Campaign, Category, ContentType, DeliveryMode, Language, ManagerMeta, MediaAsset, MediaMap, RecurrenceType, RenderedPreview, Template } from "../notificationTypes";
 import { Card, LanguageTabs, Modal, Notice, NotificationPreviews, Spinner, Tag, inputCls, labelCls, primaryBtn, secondaryBtn } from "../components";
 import MediaDestinationSection, { type MediaDestinationValue } from "./MediaDestinationSection";
@@ -763,6 +764,7 @@ export default function ComposeTab({ meta, nav, campaignId, templateId }: { meta
               {audience?.allowed && (
                 <div className="mt-2 space-y-1 text-sm text-gray-700">
                   <p><span className="text-2xl font-black text-gray-900">{audience.eligible?.toLocaleString()}</span> eligible of {audience.total?.toLocaleString()} active employees</p>
+                  <AudienceReach audience={audience} />
                   <p className="text-xs text-gray-500">
                     {audience.withDevice} with a registered device · EN {audience.languages?.en} · HI {audience.languages?.hi} · MR {audience.languages?.mr}
                     {form.category !== "announcement" && ` · ${audience.noPreferenceRecord} with no saved choice (${audience.missingPreferences === "blocked" ? "excluded" : "included"})`}

@@ -85,3 +85,14 @@ describe("RM has the full Push Notification Manager", () => {
     expect(await screen.findByText("Available companies")).toBeTruthy();
   });
 });
+
+it("marketing can compose directly without access to RM assignments", async () => {
+  auth.user = { user_id: 23, role: "marketing_manager" };
+  const meta = makeMeta();
+  api.notification.meta.mockResolvedValue({ ...meta, role: "marketing_manager",
+    permissions: { ...meta.permissions, manageCompanyAssignments: false, send: true } });
+  render(<MemoryRouter initialEntries={["/marketing/notifications?tab=companies"]}><NotificationManager /></MemoryRouter>);
+  const nav = await screen.findByRole("navigation", { name: "Notification Manager sections" });
+  expect(within(nav).getByRole("button", { name: /Create Notification/ })).toBeTruthy();
+  expect(within(nav).queryByRole("button", { name: /Manage Companies/ })).toBeNull();
+});

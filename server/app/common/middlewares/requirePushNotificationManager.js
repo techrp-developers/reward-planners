@@ -4,7 +4,7 @@ const { canManagePushNotifications } = require("../utils/campaignRules");
 /**
  * Route guard for every CRM Push Notification Manager endpoint. Runs after
  * authenticateToken, so req.user carries the role and verification state
- * reloaded from eusers. Only verified RMs pass; admins and every other role
+ * reloaded from eusers. Only verified RM and marketing accounts pass; admins and every other role
  * get 403, and the refusal is audited (never with tokens).
  */
 module.exports = async function requirePushNotificationManager(req, res, next) {
@@ -24,6 +24,6 @@ module.exports = async function requirePushNotificationManager(req, res, next) {
   return res.status(403).json({
     success: false,
     code: "PUSH_NOTIFICATION_RM_ONLY",
-    message: "The Push Notification Manager is available to relationship managers only.",
+    message: "The Push Notification Manager is available to relationship and marketing managers only.",
   });
 };

@@ -52,7 +52,7 @@ function upcomingRun(campaign, fromUtc, occurrenceNo, now) {
 }
 
 async function currentCreator(campaign) {
-  const [[creator]] = await db.query("SELECT user_id, role FROM eusers WHERE user_id = ? LIMIT 1", [campaign.created_by]);
+  const [[creator]] = await db.query("SELECT user_id, role FROM eusers WHERE user_id = ? AND is_verified=1 LIMIT 1", [campaign.created_by]);
   return creator || { user_id: campaign.created_by, role: null };
 }
 

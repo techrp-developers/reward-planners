@@ -77,7 +77,7 @@ test('recipients are deduplicated and invalid/missing addresses are skipped', ()
   assert.deepEqual(content.recipients([{ email: ' A@Example.com ' }, { email: 'a@example.com' }, { email: null }, { email: 'a@b.com,b@c.com' }]), ['a@example.com']);
 });
 
-function routesFixture({ employees = [{ id: 12, email: 'staff@example.com' }], failInsert = false } = {}) {
+function routesFixture({ role = 'rm', assigned = false, employees = [{ id: 12, email: 'staff@example.com' }], failInsert = false } = {}) {
   const routes = {}, queries = [], roles = [], transaction = [];
   const router = { use() {}, get(url, ...handlers) { routes[`GET ${url}`] = handlers.at(-1); }, post(url, ...handlers) { routes[`POST ${url}`] = handlers.at(-1); } };
   const connection = {
@@ -87,6 +87,7 @@ function routesFixture({ employees = [{ id: 12, email: 'staff@example.com' }], f
   };
   const db = { getConnection: async () => connection, execute: async (sql, args) => {
     queries.push({ sql, args });
+    if (sql.includes('FROM marketing_company_access')) return [assigned ? [{ company_id: 7 }] : []];
     if (sql.includes('FROM companies')) return [[{ email: 'company@example.com' }]];
     if (sql.includes('FROM company_users')) return [employees];
     if (sql.includes('UPDATE rm_promotions')) return [{ affectedRows: 0 }];
@@ -106,7 +107,7 @@ function routesFixture({ employees = [{ id: 12, email: 'staff@example.com' }], f
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../routes/promotionRoutes.js'), 'utf8'), context);
   return { queries, transaction, roles, async request(route, body = valid) {
     const res = { code: 200, status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
-    await routes[route]({ body, user: { user_id: 3, email: 'rm@example.com' }, params: { id: '44' } }, res);
+    await routes[route]({ body, user: { role, user_id: 3, email: 'rm@example.com' }, params: { id: '44' } }, res);
     return res;
   } };
 }
@@ -114,7 +115,7 @@ test('company contact campaign stores server-resolved recipient in a transaction
   const fixture = routesFixture();
   const result = await fixture.request('POST /', { ...valid, audience: 'company', email: 'attacker@example.com' });
   assert.equal(result.code, 201);
-  assert.deepEqual(fixture.roles, ['rm']);
+  assert.deepEqual(fixture.roles, ['rm', 'marketing_manager']);
   assert.deepEqual(fixture.transaction, ['begin', 'commit', 'release']);
   const recipients = fixture.queries.find(query => query.sql.includes('INSERT INTO rm_promotion_recipients'));
   assert.equal(recipients.args[0][0][1], 'company@example.com');
@@ -184,4 +185,20 @@ test('SMTP failure is recorded without marking the recipient sent', async () => 
   const fixture = workerFixture({ failMail: true }); await fixture.tick();
   assert.ok(fixture.queries.some(sql => sql.includes("SET status='failed'")));
   assert.ok(!fixture.queries.some(sql => sql.includes("SET status='sent'")));
+});
+
+test('marketing email checks company access before resolving recipients', async () => {
+  const fixture = routesFixture({ role: 'marketing_manager' });
+  const result = await fixture.request('POST /', { ...valid, senderRole: 'rm' });
+  assert.equal(result.code, 403);
+  assert.equal(fixture.queries.length, 1);
+  assert.equal(fixture.transaction.length, 0);
+});
+
+test('assigned marketing managers queue directly with the authenticated sender role', async () => {
+  const fixture = routesFixture({ role: 'marketing_manager', assigned: true });
+  const result = await fixture.request('POST /', { ...valid, senderRole: 'rm' });
+  assert.equal(result.code, 201);
+  const insert = fixture.queries.find(row => row.sql.includes('INSERT INTO rm_promotions'));
+  assert.equal(JSON.parse(insert.args[2]).senderRole, 'marketing_manager');
 });
