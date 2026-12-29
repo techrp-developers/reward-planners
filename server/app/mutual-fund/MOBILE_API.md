@@ -13,6 +13,17 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 - **Rate limits:** KYC check 5 a minute; other writes 30 a minute. A `429` shows "please wait a minute".
 - **Until NSE is configured** every call answers `503 MF_NOT_CONFIGURED`. Show a "coming soon" state.
 
+## 0a. Build without NSE: the mock server
+
+You do not have to wait for NSE. `npm run mf:mock` (in `server/`) starts a pretend backend at **`http://127.0.0.1:4010/v1/mf`** (`-- --port 5000` to change it, `-- --lan` to reach it from a phone on your Wi-Fi at `http://<PC-ip>:4010/v1/mf`; the default port is 4010).
+
+- It serves the **real routes and rules**, so requests, responses, error codes and validation are identical to production. Only the back end is pretend: an in-memory database (restart = reset) and a stand-in for NSE that says yes.
+- **No login.** Every call is user 1; send `x-user: 2` to be someone else. The `Authorization` header is ignored.
+- It has 12 made-up "Demo" funds (ELSS, flexi cap, large cap, multi cap, Nifty 50 index, hybrid, liquid, money market) with five years of prices, so Explore, Recommended, charts, calculators and SIP rules all show data. Terms are switched on (`mock-1`), so you can build the accept-terms screen.
+- You can walk the whole journey: register (`POST /onboarding/ucc`, `/onboarding/fatca`, `/onboarding/refresh` makes the account active), accept terms, buy, add a mandate, start a SIP, sell.
+- Things NSE does later are triggered by hand, then you call the usual `refresh`: `POST /__mock/approve-mandate {"mandate_id":1}`, `POST /__mock/pay-order {"order_id":1}`, `POST /__mock/allot-order {"order_id":1,"units":"9.5","nav":"10.5","folio":"7712345"}`. `GET /__mock` lists them.
+- **Not real:** the payment page and authorisation links (`https://nse.test/...`), UPI, push notifications, and anything about money. Use it to build and test screens, never to judge NSE's behaviour.
+
 ## 1. App launch: which screen?
 
 `GET /journey`
@@ -240,3 +251,15 @@ Types: `mf_order_allotted`, `mf_redemption_processed`, `mf_switch_completed`, `m
 ## 11. Not built yet (plan screens without these)
 
 A consolidated account statement (CAS) from the registrars, a tax-ready capital gains report (the current one is FIFO by order date and not tax advice), non-individual (company) accounts, nominee and contact changes after registration, and fund risk, expense-ratio and AUM data.
+
+## 12. What has and has not been proven against NSE
+
+| Proven live on NSE's test system | Cannot be proven on it (NSE does not simulate it) |
+|---|---|
+| Sign-up, activation, FATCA, authorisation | Money actually leaving the bank |
+| Placing a purchase order | Payment confirmation and allotment (units, NAV, folio) |
+| Investor authorising the order on NSE's page | Selling (redemption) and switching, which need units |
+| Registering and approving an autopay mandate | SIP and XSIP instalments actually running |
+| Paying by mandate (accepted) | Payment by UPI or NEFT through our API (needs NSE's "trusted member" switch) |
+
+Build every screen, including holdings and the "units allotted" notification: the code for the right-hand column is complete and unit-tested, but it first runs for real on production with a small amount. See [GO_LIVE.md](GO_LIVE.md).

@@ -93,9 +93,11 @@ test("the endpoint is for signed-in users and answers even before a calendar is 
     assert.equal(response.status, 200);
     assert.equal(response.body.data.available, false);
     app.http.on("unused", "");
-    app.nse.on("masterDownload", CALENDAR);
+    // Dates from today on, so this keeps passing as the calendar year moves (the fixed CALENDAR above is for fixed-clock tests).
+    const upcoming = [HEADER, ...[1, 2, 3, 4].map((days) => { const date = new Date(Date.now() + days * 86400000).toISOString().slice(0, 10); return row("MF", "1", date, date, date); })].join("\r\n");
+    app.nse.on("masterDownload", upcoming);
     await app.services.market.sync();
     const loaded = (await app.call("GET", "/market/status")).body.data;
-    assert.equal(loaded.available, loaded.next_trading_day !== null || loaded.is_trading_day);
+    assert.equal(loaded.available, true);
   } finally { await app.close(); }
 });
