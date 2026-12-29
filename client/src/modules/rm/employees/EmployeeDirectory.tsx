@@ -1,8 +1,9 @@
+import EmployeeActions from "./EmployeeActions";
 import ListPagination from "../../../common/components/ListPagination";
 import { useListPagination } from "../../../common/hooks/useListPagination";
 import EmployeeContactActions from "../../../common/components/EmployeeContactActions";
 import { useEffect, useMemo, useState } from "react";
-import { FiBriefcase, FiDownload, FiEdit2, FiEye, FiPlus, FiSearch, FiTrash2, FiUploadCloud, FiUsers, FiX } from "react-icons/fi";
+import { FiBriefcase, FiDownload, FiEdit2, FiEye, FiPlus, FiSearch, FiTrash2, FiUsers, FiX } from "react-icons/fi";
 import { Link } from "react-router-dom";
 import * as XLSX from "xlsx";
 import { api } from "../../../common/api/api";
@@ -65,24 +66,6 @@ interface CompanyForm {
   company_phone: string;
 }
 
-interface EmployeeForm {
-  company_id: string;
-  name: string;
-  email: string;
-  phone: string;
-  department: string;
-  role: string;
-  dob: string;
-  date_of_joining: string;
-  reporting_manager: string;
-  ctc: string;
-}
-
-interface ImportResult {
-  created_count: number;
-  skipped_count: number;
-  skipped: Array<{ row: number; reason: string }>;
-}
 
 const emptyCompanyForm: CompanyForm = {
   company_name: "",
@@ -90,18 +73,6 @@ const emptyCompanyForm: CompanyForm = {
   company_phone: "",
 };
 
-const emptyEmployeeForm: EmployeeForm = {
-  company_id: "",
-  name: "",
-  email: "",
-  phone: "",
-  department: "",
-  role: "",
-  dob: "",
-  date_of_joining: "",
-  reporting_manager: "",
-  ctc: "",
-};
 
 const text = (value: unknown) => String(value ?? "").toLowerCase();
 
@@ -139,16 +110,6 @@ export default function EmployeeDirectory() {
   const [savingCompany, setSavingCompany] = useState(false);
   const [deletingCompanyId, setDeletingCompanyId] = useState<number | null>(null);
   const [companyFormError, setCompanyFormError] = useState("");
-  const [employeeModalOpen, setEmployeeModalOpen] = useState(false);
-  const [employeeForm, setEmployeeForm] = useState<EmployeeForm>(emptyEmployeeForm);
-  const [savingEmployee, setSavingEmployee] = useState(false);
-  const [employeeFormError, setEmployeeFormError] = useState("");
-  const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importCompanyId, setImportCompanyId] = useState("");
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState("");
-  const [importResult, setImportResult] = useState<ImportResult | null>(null);
   const [downloadingReport, setDownloadingReport] = useState(false);
   const [reportCompanyId, setReportCompanyId] = useState("");
   const query = useDebounce(search.trim().toLowerCase(), 250);
@@ -272,104 +233,6 @@ export default function EmployeeDirectory() {
     }
   }
 
-  function openCreateEmployee() {
-    setEmployeeForm(emptyEmployeeForm);
-    setEmployeeFormError("");
-    setEmployeeModalOpen(true);
-  }
-
-  async function saveEmployee(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!employeeForm.dob) {
-      setEmployeeFormError("Date of birth is required.");
-      return;
-    }
-    setSavingEmployee(true);
-    setEmployeeFormError("");
-    try {
-      await api.post("/manager/employee-directory/employees", employeeForm);
-      setEmployeeModalOpen(false);
-    } catch (requestError) {
-      console.error("Unable to add employee:", requestError);
-      setEmployeeFormError("Unable to add the employee. The email or phone may already exist.");
-    } finally {
-      setSavingEmployee(false);
-    }
-  }
-
-  function openImport() {
-    setImportCompanyId("");
-    setImportFile(null);
-    setImportError("");
-    setImportResult(null);
-    setImportModalOpen(true);
-  }
-
-  function downloadTemplate() {
-    const columns = "name,email,phone,department,role,dob,date_of_joining,address1,address2,reporting_manager,ctc,status\n";
-    const example = "Jane Doe,jane@example.com,9876543210,Sales,Executive,1995-04-20,2026-08-01,,,John Manager,600000,active\n";
-    const url = URL.createObjectURL(new Blob([columns, example], { type: "text/csv;charset=utf-8" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "employee-import-template.csv";
-    link.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function downloadExcelTemplate() {
-    const worksheet = XLSX.utils.json_to_sheet([{
-      name: "Jane Doe",
-      email: "jane@example.com",
-      phone: "9876543210",
-      department: "Sales",
-      role: "Executive",
-      dob: "1995-04-20",
-      date_of_joining: "2026-08-01",
-      address1: "",
-      address2: "",
-      reporting_manager: "John Manager",
-      ctc: 600000,
-      status: "active",
-    }]);
-    worksheet["!cols"] = [
-      { wch: 22 }, { wch: 28 }, { wch: 16 }, { wch: 18 }, { wch: 18 }, { wch: 14 },
-      { wch: 18 }, { wch: 24 }, { wch: 24 }, { wch: 22 }, { wch: 14 }, { wch: 12 },
-    ];
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, "Employees");
-    XLSX.writeFile(workbook, "employee-import-template.xlsx");
-  }
-
-  async function importEmployees(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!importCompanyId || !importFile) {
-      setImportError("Select a company and a CSV or Excel file.");
-      return;
-    }
-    setImporting(true);
-    setImportError("");
-    setImportResult(null);
-    try {
-      const payload = new FormData();
-      payload.append("company_id", importCompanyId);
-      payload.append("file", importFile);
-      const response = await api.post("/manager/employee-directory/employees/import", payload);
-      setImportResult(response.data?.data ?? null);
-      const [companyResponse, customerResponse] = await Promise.all([
-        api.get("/manager/employee-directory/companies"),
-        api.get("/manager/employee-directory/customers"),
-      ]);
-      setCompanies(companyResponse.data?.data ?? []);
-      setCustomers(customerResponse.data?.data ?? []);
-    } catch (requestError) {
-      console.error("Unable to import employees:", requestError);
-      const message = (requestError as { response?: { data?: { message?: string } } }).response?.data?.message;
-      setImportError(message || "Unable to import the file. Check its format and try again.");
-    } finally {
-      setImporting(false);
-    }
-  }
-
   async function downloadEmployeeReport() {
     setDownloadingReport(true);
     setError("");
@@ -477,7 +340,9 @@ export default function EmployeeDirectory() {
               <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label={tab === "companies" ? "Search companies" : "Search app accounts"} placeholder={tab === "companies" ? "Search companies..." : "Search name, company or email..."} className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-[#852BAF] focus:bg-white focus:ring-4 focus:ring-purple-100" />
             </label>
             {tab === "companies" && <button onClick={openCreateCompany} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#852BAF] hover:bg-[#702393] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition "><FiPlus /> Add Company</button>}
-            {tab === "employees" && <><button onClick={openImport} className="inline-flex items-center justify-center gap-2 rounded-xl border border-purple-200 bg-white px-4 py-2.5 text-sm font-bold text-[#852BAF] transition hover:bg-purple-50"><FiUploadCloud /> Import</button><button onClick={openCreateEmployee} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#852BAF] hover:bg-[#702393] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition "><FiPlus /> Add Employee</button></>}
+            <EmployeeActions companies={companies} onAdded={() => {
+              fetchCompanies().catch(() => setError("Unable to refresh companies."));
+            }} />
           </div>
         </div>
 
@@ -544,40 +409,6 @@ export default function EmployeeDirectory() {
         </div>
       )}
 
-      {employeeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-gray-950/45 p-4 backdrop-blur-sm">
-          <div className="my-6 w-full max-w-2xl rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5"><div><h2 className="text-lg font-semibold text-gray-900">Add Employee</h2><p className="mt-0.5 text-xs text-gray-500">The employee can activate their customer account afterward.</p></div><button onClick={() => setEmployeeModalOpen(false)} disabled={savingEmployee} className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"><FiX size={20} /></button></div>
-            <form onSubmit={saveEmployee} className="space-y-4 p-6">
-              <label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Company *</span><select required value={employeeForm.company_id} onChange={(event) => setEmployeeForm((current) => ({ ...current, company_id: event.target.value }))} className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100"><option value="">Select a company</option>{companies.map((company) => <option key={company.company_id} value={company.company_id}>{company.company_name}</option>)}</select></label>
-              <div className="grid gap-4 sm:grid-cols-2"><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Employee name *</span><input required value={employeeForm.name} onChange={(event) => setEmployeeForm((current) => ({ ...current, name: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Email *</span><input required type="email" value={employeeForm.email} onChange={(event) => setEmployeeForm((current) => ({ ...current, email: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label></div>
-              <div className="grid gap-4 sm:grid-cols-2"><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Phone *</span><input required value={employeeForm.phone} onChange={(event) => setEmployeeForm((current) => ({ ...current, phone: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Department</span><input value={employeeForm.department} onChange={(event) => setEmployeeForm((current) => ({ ...current, department: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label></div>
-              <div className="grid gap-4 sm:grid-cols-2"><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Role</span><input value={employeeForm.role} onChange={(event) => setEmployeeForm((current) => ({ ...current, role: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Date of birth *</span><input required type="date" max={new Date().toISOString().slice(0, 10)} value={employeeForm.dob} onChange={(event) => setEmployeeForm((current) => ({ ...current, dob: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label></div>
-              <div className="grid gap-4 sm:grid-cols-2"><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Date of joining</span><input type="date" value={employeeForm.date_of_joining} onChange={(event) => setEmployeeForm((current) => ({ ...current, date_of_joining: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label><label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Reporting manager</span><input value={employeeForm.reporting_manager} onChange={(event) => setEmployeeForm((current) => ({ ...current, reporting_manager: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label></div>
-              <label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">CTC</span><input type="number" min="0" step="0.01" value={employeeForm.ctc} onChange={(event) => setEmployeeForm((current) => ({ ...current, ctc: event.target.value }))} className="w-full rounded-xl border border-gray-200 px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100" /></label>
-              {employeeFormError && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">{employeeFormError}</p>}
-              <div className="flex justify-end gap-3 border-t border-gray-100 pt-4"><button type="button" onClick={() => setEmployeeModalOpen(false)} disabled={savingEmployee} className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-bold text-gray-600 hover:bg-gray-50">Cancel</button><button type="submit" disabled={savingEmployee} className="rounded-xl bg-[#852BAF] hover:bg-[#702393] px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60">{savingEmployee ? "Adding..." : "Add Employee"}</button></div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {importModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-gray-950/45 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-xl rounded-2xl bg-white shadow-2xl">
-            <div className="flex items-center justify-between border-b border-gray-100 px-6 py-5"><div><h2 className="text-lg font-semibold text-gray-900">Import Employees</h2><p className="mt-0.5 text-xs text-gray-500">Upload up to 1,000 records from CSV, XLS, or XLSX.</p></div><button onClick={() => setImportModalOpen(false)} disabled={importing} className="rounded-lg p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"><FiX size={20} /></button></div>
-            <form onSubmit={importEmployees} className="space-y-4 p-6">
-              <label className="block"><span className="mb-1.5 block text-xs font-bold text-gray-700">Company *</span><select required value={importCompanyId} onChange={(event) => setImportCompanyId(event.target.value)} className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-[#852BAF] focus:ring-4 focus:ring-purple-100"><option value="">Select a company</option>{companies.map((company) => <option key={company.company_id} value={company.company_id}>{company.company_name}</option>)}</select></label>
-              <label className="block rounded-2xl border-2 border-dashed border-purple-200 bg-purple-50/40 p-6 text-center"><FiUploadCloud className="mx-auto text-3xl text-[#852BAF]" /><span className="mt-2 block text-sm font-bold text-gray-800">Choose employee file</span><span className="mt-1 block text-xs text-gray-500">CSV, XLS, or XLSX · maximum 5 MB</span><input required type="file" accept=".csv,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange={(event) => { setImportFile(event.target.files?.[0] ?? null); setImportResult(null); }} className="mt-4 block w-full text-xs text-gray-500 file:mr-3 file:rounded-lg file:border-0 file:bg-white file:px-3 file:py-2 file:font-bold file:text-[#852BAF] file:shadow-sm" /></label>
-              <div className="flex flex-wrap gap-3"><button type="button" onClick={downloadTemplate} className="inline-flex items-center gap-2 rounded-lg border border-purple-200 px-3 py-2 text-xs font-bold text-[#852BAF] hover:bg-purple-50"><FiDownload /> Download CSV template</button><button type="button" onClick={downloadExcelTemplate} className="inline-flex items-center gap-2 rounded-lg border border-emerald-200 px-3 py-2 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><FiDownload /> Download Excel template</button></div>
-              <p className="text-xs leading-5 text-gray-500">Required columns: <b>name</b> and <b>email</b>. Recommended: phone, department, role, dob, date_of_joining, reporting_manager, ctc, and status.</p>
-              {importError && <p className="rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-600">{importError}</p>}
-              {importResult && <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm"><p className="font-bold text-emerald-800">Imported {importResult.created_count} employee(s). {importResult.skipped_count} skipped.</p>{importResult.skipped.length > 0 && <ul className="mt-2 max-h-28 list-disc overflow-y-auto pl-5 text-xs text-amber-700">{importResult.skipped.map((item) => <li key={`${item.row}-${item.reason}`}>Row {item.row}: {item.reason}</li>)}</ul>}</div>}
-              <div className="flex justify-end gap-3 border-t border-gray-100 pt-4"><button type="button" onClick={() => setImportModalOpen(false)} disabled={importing} className="rounded-xl border border-gray-200 px-4 py-2.5 text-sm font-bold text-gray-600 hover:bg-gray-50">Close</button><button type="submit" disabled={importing} className="rounded-xl bg-[#852BAF] hover:bg-[#702393] px-5 py-2.5 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-60">{importing ? "Importing..." : "Import Employees"}</button></div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
