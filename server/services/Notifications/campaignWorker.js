@@ -61,6 +61,16 @@ async function activateDueCampaigns(now = new Date()) {
 
   for (const campaign of campaigns) {
     try {
+      let gate;
+      if (campaign.created_by_role === "marketing_manager") {
+        gate = await require("../../utils/marketingChannels").deliveryGate(
+          db, "push", campaign.campaign_id, campaign.created_by, now.getTime());
+        if (gate?.expired || gate?.wait) {
+          await CampaignModel.releaseCampaign(campaign, gate.expired ? "expired" : "scheduled",
+            gate.expired ? {} : {next_run_at: new Date(now.getTime()+60000).toISOString().slice(0,19).replace("T"," ")});
+          continue;
+        }
+      }
       if (campaign.expires_at && campaign.expires_at <= now) {
         await CampaignModel.releaseCampaign(campaign, "expired");
         await CampaignModel.audit({ campaignId: campaign.campaign_id, actor: SYSTEM_ACTOR, action: "expired" });
@@ -80,7 +90,7 @@ async function activateDueCampaigns(now = new Date()) {
       // permission or company assignment was removed after scheduling must not
       // reach employees.
       const creator = await currentCreator(campaign);
-      if (!canSendNotifications(creator)) {
+      if (!canSendNotifications(creator) || (gate && creator.role!=="marketing_manager")) {
         await CampaignModel.releaseCampaign(campaign, "failed", { rejection_reason: "The creator is no longer allowed to send notifications." });
         await CampaignModel.audit({ campaignId: campaign.campaign_id, actor: SYSTEM_ACTOR, action: "send_blocked", decision: "denied", details: { reason: "sender_not_authorised", role: creator.role } });
         continue;
@@ -94,7 +104,8 @@ async function activateDueCampaigns(now = new Date()) {
       }
 
       const occurrenceNo = Number(campaign.occurrences_started || 0) + 1;
-      const recipients = await AudienceModel.listRecipients(campaign.audience_type, campaign.audience_filter || {}, scope);
+      const effectiveScope = gate ? {...scope,global:false,companyIds:scope.companyIds.filter(id=>gate.companies.includes(Number(id)))} : scope;
+      const recipients = await AudienceModel.listRecipients(campaign.audience_type, campaign.audience_filter || {}, effectiveScope);
       await CampaignModel.insertRecipients(campaign.campaign_id, occurrenceNo, recipients);
 
       const nextRunAt = campaign.recurrence_type !== "none"
@@ -354,12 +365,21 @@ async function recipientAuthority(claimed, campaigns, deps = {}) {
     const creator = await creatorOf(campaign);
     let reason = null;
     let outside = rows;
-    if (!canSendNotifications(creator)) {
+    if (!canSendNotifications(creator) || (campaign.created_by_role==="marketing_manager" && creator.role!=="marketing_manager")) {
       reason = "sender_not_authorised";
     } else {
       const scope = await getScope(creator);
       if (scope.global) continue;
       const allowed = new Set(scope.companyIds.map(Number));
+      if (campaign.created_by_role === "marketing_manager") {
+        const gate = await (deps.deliveryGate || require("../../utils/marketingChannels").deliveryGate)(
+          db, "push", campaign.campaign_id, campaign.created_by, Date.now());
+        if (gate?.wait || gate?.expired) {
+          for (const row of rows) blocked.set(row.recipient_id,gate.wait ? "channel_wait" : "channel_expired");
+          continue;
+        }
+        if (gate) for (const id of allowed) if (!gate.companies.includes(id)) allowed.delete(id);
+      }
       const companies = await companiesOf([...new Set(rows.map((row) => Number(row.user_id)))]);
       outside = rows.filter((row) => !allowed.has(companies.get(Number(row.user_id))));
       reason = "out_of_scope";
@@ -395,7 +415,9 @@ async function processDueRecipients(now = new Date()) {
     await Promise.all(claimed.slice(index, index + CONCURRENCY).map(async (recipient) => {
       let update;
       try {
-        update = await processRecipient(recipient, campaigns.get(recipient.campaign_id), preferences.get(Number(recipient.user_id)), now, {
+        update = blocked.get(recipient.recipient_id)==="channel_wait"
+          ? {status:"pending",next_attempt_at:new Date(now.getTime()+60000),skip_reason:"channel_wait"}
+          : await processRecipient(recipient, campaigns.get(recipient.campaign_id), preferences.get(Number(recipient.user_id)), now, {
           delivery: contexts.get(recipient.campaign_id) || null,
           blocked: blocked.get(recipient.recipient_id) || null,
         });

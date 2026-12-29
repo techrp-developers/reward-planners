@@ -5,6 +5,7 @@ const admin = authorizeRoles("admin");
 const marketing = authorizeRoles("marketing_manager");
 const handle = fn => (req, res, next) => fn(req, res).catch(next);
 router.use(authenticateToken);
+router.use("/mobile-ads", marketing, require("./mobileAds").manager);
 
 router.get("/access", admin, handle(async (_req, res) => {
   const [[accounts], [companies], [access]] = await Promise.all([
@@ -42,6 +43,11 @@ router.put("/access/:id", admin, handle(async (req, res) => {
 // Shared storefront campaigns, plus the signed-in manager's own communications.
 router.get("/overview", marketing, handle(async (req, res) => {
   const queries = {
+    channels: `SELECT a.id,CONCAT(JSON_UNQUOTE(JSON_EXTRACT(a.creative,'$.title')),' · ',ch.kind) title,
+      CONCAT('channel_',ch.kind) kind,ch.placement module,IF(ch.enabled=1,a.status,'paused') status,
+      ch.starts start_at,ch.ends end_at FROM marketing_ad_channels ch JOIN marketing_mobile_ads a ON a.id=ch.ad_id
+      WHERE a.owner_id=?`,
+    mobile: "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(creative,'$.title')) title, 'mobile_ad' kind, 'mobile_dashboard' module, status, starts start_at, ends end_at FROM marketing_mobile_ads WHERE owner_id=? ORDER BY id DESC",
     ads: "SELECT campaign_id AS id,title,campaign_type AS kind,module,status,start_at,end_at FROM campaigns ORDER BY campaign_id DESC",
     banners: `SELECT e.content_id AS id,e.title,IF(sp.content_id IS NULL,e.zone,'splash') AS kind,e.module,
       CASE WHEN e.is_published=0 THEN 'draft' WHEN sp.enabled=0 THEN 'paused' ELSE 'active' END AS status,

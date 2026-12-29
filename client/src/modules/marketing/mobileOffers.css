@@ -1,0 +1,37 @@
+.rp-store { max-width: 600px; min-height: 100dvh; margin: auto; background: #faf8fc; color: #231632; padding-bottom: 36px; font-family: system-ui,sans-serif }
+.rp-store header { padding: 30px 20px 22px; color: white; background: radial-gradient(ellipse at top right,#a23b9d,transparent 65%),#32154e; border-radius: 0 0 28px 28px }
+.rp-store header small { letter-spacing: .18em; font-weight: 700; font-size: 10px; color: #f7cfef }
+.rp-store h1 { font-size: 30px; letter-spacing: -.04em; font-weight: 750; margin: 2px 0 16px }
+.rp-store header label,.rp-store nav,.rp-store .rp-back,.rp-store .rp-primary,.rp-code { display:flex; align-items:center; gap: 9px }
+.rp-store header label { background: white; color:#63566e; padding:12px; border-radius:15px }
+.rp-store input { min-width:0; width:100%; font-size:14px }
+.rp-store nav { margin:18px; padding:4px; background:#eee7f4; border-radius:16px; gap:2px }
+.rp-store nav button { flex:1; font-size:13px; padding:10px 0; font-weight:650; border-radius:12px }
+.rp-store nav button[aria-pressed=true] { background:white; color:#702193; box-shadow:0 2px 6px #41165414 }
+.rp-store section { padding: 8px 18px 12px }
+.rp-store h2 { font-size:19px; font-weight:730; letter-spacing:-.025em; margin-bottom:10px }
+.rp-strip { display:flex; gap:14px; overflow:auto; scroll-snap-type:x mandatory; scrollbar-width:thin; padding-bottom:8px }
+.rp-card { position:relative; isolation:isolate; overflow:hidden; border-radius:20px; color:white; background:radial-gradient(circle at 95% 10%,#ba4c9b,transparent 65%),#481b71; scroll-snap-align:start; flex:0 0 84%; font-family: system-ui,sans-serif }
+.rp-card:nth-child(even),.rp-card.rp-deal { background:linear-gradient(120deg,#064d50,#147e72) }
+.rp-card.rp-brand,.rp-card.rp-product { background:linear-gradient(130deg,#2d225e,#4353aa) }
+.rp-card .rp-face { display:block; width:100%; height:100%; text-align:left; color:white; padding:0; opacity:1; background:transparent }
+.rp-face img,.rp-face video,.rp-store dialog img,.rp-store dialog video { display:block; width:100%; max-height:38vh; object-fit:contain; background:#160c24 }
+.rp-story .rp-face img { aspect-ratio:9/14; object-fit:cover }
+.rp-copy { display:grid; gap:8px; padding:22px; overflow-wrap:anywhere }
+.rp-copy small { padding-right:32px; font-size:12px; font-weight:650 }
+.rp-copy strong { font-size:24px; line-height:1.12; font-weight:760; letter-spacing:-.025em }
+.rp-copy span { font-size:13px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+.rp-copy b { justify-self:start; margin-top:8px; background:white; color:#391451; border-radius:50px; padding:9px 16px; font-size:13px }
+.rp-save { display:grid; place-items:center; position:absolute; right:12px; top:12px; width:38px; height:38px; border-radius:50%; background:#ffffffeb; color:#481b71 }
+.rp-store dialog { position:fixed; margin:auto auto 0; width:min(100%,560px); max-height:90dvh; border-radius:24px 24px 0 0; color:inherit; overflow-wrap:anywhere }
+.rp-store dialog::backdrop { background:#190a27a6 }
+.rp-details { display:grid; gap:12px; padding:24px 22px 36px; white-space:pre-line }
+.rp-details p,.rp-store>p { color:#61556c; font-size:14px }
+.rp-store>p,.rp-back { margin:20px }
+.rp-store .rp-brand-link,.rp-back { color:#77279b; font-weight:650; text-align:left }
+.rp-primary,.rp-code { justify-content:center; background:#762498; color:white; padding:14px; border-radius:14px; font-weight:650 }
+.rp-primary:disabled { opacity:.6 }
+.rp-code { user-select:text; background:#f5eafc; border:1px dashed #933fb2; color:#702193; font-size:14px }
+.rp-empty { margin:48px 18px; text-align:center; color:#746483 }
+.rp-empty svg { margin:0 auto 12px; font-size:32px }
+.rp-store [role=alert] { color:#a62b3a }

@@ -12,11 +12,11 @@ import "./marketing.css";
 
 type Campaign = {
   id: number; kind: string; module?: string; status: string; title: string;
-  start_at: string | number | null; end_at?: string | null;
+  start_at: string | number | null; end_at?: string | number | null;
 };
 type Booking = { campaign_id: number; sponsor: string; invoice_ref: string; fee_inr: string; paid_inr: string };
 type Overview = {
-  ads: Campaign[]; banners: Campaign[]; push: Campaign[]; email: Campaign[];
+  ads: Campaign[]; mobile?: Campaign[]; channels?: Campaign[]; banners: Campaign[]; push: Campaign[]; email: Campaign[];
   sponsorships: Booking[]; companies: { company_name: string }[]; unavailable: string[];
 };
 const { content, posters, flashSales, featuredProducts } = routes.manager;
@@ -25,6 +25,7 @@ const destinations: Record<string, string> = {
   payment: content.payment, bus_booking: content.busBooking, busbooking: content.busBooking,
 };
 const actions = [
+  ["Manage mobile offers", "/marketing/mobile-ads", FiCreditCard],
   ["Create a banner", content.product, FiImage],
   ["Feature products", featuredProducts.create, FiStar],
   ["Create notification", "/marketing/notifications?tab=compose", FiBell],
@@ -39,6 +40,7 @@ const date = (value: Campaign["start_at"]) => value ? new Date(/^\d+$/.test(Stri
 const displayDate = (value: Campaign["start_at"]) => date(value)?.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) ?? "—";
 
 function target(row: Campaign) {
+  if (row.kind === "mobile_ad" || row.kind.startsWith("channel_")) return "/marketing/mobile-ads";
   if (row.kind === "email") return "/marketing/email";
   if (row.kind === "push") return "/marketing/notifications?tab=campaigns";
   if (row.kind === "splash") return content.splashscreens;
@@ -49,7 +51,7 @@ function target(row: Campaign) {
 
 function state(row: Campaign) {
   if (row.status !== "active") return row.status;
-  if (row.end_at && new Date(row.end_at).getTime() < Date.now()) return "expired";
+  if (row.end_at && (date(row.end_at)?.getTime() ?? Infinity) <= Date.now()) return "expired";
   if ((date(row.start_at)?.getTime() ?? 0) > Date.now()) return "scheduled";
   return "live";
 }
@@ -113,8 +115,9 @@ export default function MarketingHome({ view = "home" }: { view?: "calendar" | "
   });
   if (isError) return <button className="mk mk-card" onClick={() => void refetch()}>Unable to load campaigns. Retry</button>;
   if (!data) return <p role="status">Loading campaigns…</p>;
-  const all = view === "ads" ? data.ads : [...data.ads, ...data.banners, ...data.push, ...data.email];
-  const report: ReportRow[] = ([["Ads", data.ads], ["Banners", data.banners], ["Push", data.push], ["Email", data.email]] as const)
+  const campaigns = [...data.ads, ...(data.mobile ?? []), ...(view==="calendar" ? data.channels ?? [] : [])];
+  const all = view === "ads" ? campaigns : [...campaigns, ...data.banners, ...data.push, ...data.email];
+  const report: ReportRow[] = ([["Ads", campaigns], ["Banners", data.banners], ["Push", data.push], ["Email", data.email]] as const)
     .flatMap(([channel, rows]) => rows.map(row => ({ channel, kind: row.kind, state: state(row), start: date(row.start_at) })));
   const ads = report.filter(row => row.channel === "Ads");
   const pick = (status: string) => {
@@ -146,7 +149,7 @@ export default function MarketingHome({ view = "home" }: { view?: "calendar" | "
           <i className="mk-icon"><Icon /></i>
         </button>)}
       </div>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">{actions.map(([label, to, Icon]) =>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">{actions.map(([label, to, Icon]) =>
         <Link key={to} to={to} className="mk-action"><i className="mk-icon"><Icon /></i>{label}<FiArrowUpRight /></Link>)}</div>
       <div className="grid gap-5 lg:grid-cols-5">
         <ActivityReport rows={report} />
@@ -161,6 +164,7 @@ export default function MarketingHome({ view = "home" }: { view?: "calendar" | "
       </div>
     </>}
     {view === "ads" && <div className="flex flex-wrap gap-4 text-sm font-semibold text-purple-800">
+      <Link to="/marketing/mobile-ads">Manage mobile ads & offers</Link>
       <Link to={featuredProducts.create}>Create featured collection</Link>
       <Link to={flashSales.create}>Create flash sale</Link>
       <Link to={content.product}>Product banners</Link>

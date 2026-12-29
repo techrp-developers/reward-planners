@@ -144,14 +144,15 @@ test('cancellation is owner-scoped and rejects already started campaigns', async
   assert.equal(fixture.queries[0].args[1], 3);
 });
 
-function workerFixture({ locked = true, failMail = false, cancelled = false } = {}) {
+function workerFixture({ locked = true, failMail = false, cancelled = false, gate } = {}) {
   const queries = [], sent = [];
   let released = false;
   const connection = {
     query: async sql => { queries.push(sql); return [[{ acquired: locked ? 1 : 0 }]]; },
     execute: async (sql) => {
       queries.push(sql);
-      if (sql.startsWith('SELECT *')) return [[{ id: 44, content: JSON.stringify(valid), reply_to: 'rm@example.com' }]];
+      if (sql.startsWith('SELECT *')) return [[{ id: 44, owner_id:18, content: JSON.stringify(gate ? {...valid,senderRole:'marketing_manager'} : valid), reply_to: 'rm@example.com' }]];
+      if (sql.startsWith('SELECT 1 FROM marketing_company_access')) return [[{ok:1}]];
       if (sql.startsWith('SELECT id,email')) return [[{ id: 1, email: 'staff@example.com' }]];
       return [{ affectedRows: cancelled ? 0 : 1 }];
     }, release: () => { released = true; },
@@ -159,6 +160,7 @@ function workerFixture({ locked = true, failMail = false, cancelled = false } = 
   const context = { module: { exports: {} }, console: { error() {} }, require(name) {
     if (name.endsWith('database')) return { getConnection: async () => connection };
     if (name.endsWith('mailService')) return { sendMail: async message => { if (failMail) throw new Error('SMTP down'); sent.push(message); } };
+    if (name.endsWith('marketingChannels')) return {deliveryGate:async()=>gate};
     if (name.endsWith('mailTransport')) return { assertMailConfigured() {} };
     if (name === './content') return content;
     if (name === 'node-cron') return { schedule() {} };
@@ -167,6 +169,15 @@ function workerFixture({ locked = true, failMail = false, cancelled = false } = 
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../services/promotions/worker.js'), 'utf8'), context);
   return { queries, sent, tick: context.module.exports.tick, released: () => released };
 }
+test('linked email checks publication and target companies before dispatch',async()=>{
+  for(const gate of [{companies:[7],wait:true},{companies:[7],expired:true},{companies:[999]}]){
+    const fixture=workerFixture({gate}); await fixture.tick();
+    assert.equal(fixture.sent.length,0);
+  }
+  const fixture=workerFixture({gate:{companies:[7]}}); await fixture.tick();
+  assert.equal(fixture.sent.length,1);
+});
+
 test('worker sends private emails and records sent only after SMTP accepts', async () => {
   const fixture = workerFixture(); await fixture.tick();
   assert.equal(fixture.sent.length, 1);
@@ -193,6 +204,13 @@ test('marketing email checks company access before resolving recipients', async 
   assert.equal(result.code, 403);
   assert.equal(fixture.queries.length, 1);
   assert.equal(fixture.transaction.length, 0);
+});
+
+test('marketing campaign drafts stay out of the sending queue', async () => {
+  const fixture = routesFixture({ role: 'marketing_manager', assigned: true });
+  const result = await fixture.request('POST /', { ...valid, holdForCampaign: true });
+  assert.equal(result.code, 201);
+  assert.ok(fixture.queries.some(entry => entry.sql.includes("SET status='draft'")));
 });
 
 test('assigned marketing managers queue directly with the authenticated sender role', async () => {

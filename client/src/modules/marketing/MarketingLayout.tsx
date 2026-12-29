@@ -12,6 +12,7 @@ const manager = routes.manager;
 const groups = [
   ["Workspace", [
     ["Dashboard", "/marketing/dashboard", FiHome],
+    ["Mobile ads & offers", "/marketing/mobile-ads", FiSmartphone],
     ["Campaign calendar", "/marketing/calendar", FiCalendar],
     ["Ads & revenue", "/marketing/advertisements", FiBarChart2],
   ]],

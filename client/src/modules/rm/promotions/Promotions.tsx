@@ -18,6 +18,7 @@ const errorMessage = (error: unknown) => isAxiosError(error) ? error.response?.d
 export default function Promotions() {
   const { user } = useAuth();
   const marketing = user?.role === "marketing_manager";
+  const hold = marketing && new URLSearchParams(window.location.search).get("campaignDraft")==="1";
   const directory = marketing ? "/manager/promotions" : "/manager/employee-directory";
   const [form, setForm] = useState(initial);
   const [selected, setSelected] = useState<number[]>([]);
@@ -43,8 +44,8 @@ export default function Promotions() {
   async function submit(event: FormEvent) {
     event.preventDefault(); setError(''); setNotice(''); setBusy(true);
     try {
-      const response = await api.post('/manager/promotions', payload());
-      setNotice(`${scheduled ? 'Scheduled' : 'Queued'} for ${response.data.recipients} unique email addresses.`);
+      const response = await api.post('/manager/promotions', {...payload(),holdForCampaign:hold});
+      setNotice(hold ? `Draft #${response.data.id} saved. Link it in Mobile ads & offers to schedule delivery.` : `${scheduled ? 'Scheduled' : 'Queued'} for ${response.data.recipients} unique email addresses.`);
       setForm(initial); setSelected([]); setScheduled(false); setPreview('');
       setImages([]); setAbove([]); setBelow([]); setImageLink(''); setImageLayout('collage'); setEditorVersion(version => version + 1);
       await history.refetch();
@@ -117,8 +118,9 @@ export default function Promotions() {
           {form.mediaType !== 'image' && <label className="block text-sm">Public HTTPS video/document link<input type="url" className={field} value={form.mediaUrl} onChange={e => update('mediaUrl', e.target.value)} placeholder="https://..." /></label>}
         </section>
         <PromotionTextEditor key={`below-${editorVersion}`} label="Text below images" disabled={busy} onChange={ops => { setBelow(ops); setPreview(''); }} />
-        <div className="space-y-3"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={scheduled} onChange={e => { setScheduled(e.target.checked); setPreview(''); }} /><FiCalendar /> Schedule delivery</label>{scheduled && <label className="block space-y-2 text-sm">Delivery time ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input required type="datetime-local" className={field} value={form.scheduledAt} onChange={e => update('scheduledAt', e.target.value)} /></label>}<p className="text-xs text-slate-500">Queued emails start on the next minute while the server's scheduled jobs are running.</p></div>
-        <div className="flex flex-wrap gap-3"><button disabled={busy || companies.isError || (form.audience === 'custom' && !selected.length)} className={button} type="submit">{busy ? 'Working…' : scheduled ? 'Schedule promotion' : 'Queue email campaign'}</button><button disabled={busy} type="button" onClick={() => void showPreview()} className="rounded-lg border border-purple-200 px-4 py-2.5 text-sm font-semibold text-purple-700">Preview email</button></div>
+        {hold ? <p className="text-sm">This draft waits for publication in Mobile ads & offers. The email channel controls its schedule.</p> :
+        <div className="space-y-3"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={scheduled} onChange={e => { setScheduled(e.target.checked); setPreview(''); }} /><FiCalendar /> Schedule delivery</label>{scheduled && <label className="block space-y-2 text-sm">Delivery time ({Intl.DateTimeFormat().resolvedOptions().timeZone})<input required type="datetime-local" className={field} value={form.scheduledAt} onChange={e => update('scheduledAt', e.target.value)} /></label>}<p className="text-xs text-slate-500">Queued emails start on the next minute while the server's scheduled jobs are running.</p></div>}
+        <div className="flex flex-wrap gap-3"><button disabled={busy || companies.isError || (form.audience === 'custom' && !selected.length)} className={button} type="submit">{busy ? 'Working…' : hold ? 'Save campaign draft' : scheduled ? 'Schedule promotion' : 'Queue email campaign'}</button><button disabled={busy} type="button" onClick={() => void showPreview()} className="rounded-lg border border-purple-200 px-4 py-2.5 text-sm font-semibold text-purple-700">Preview email</button></div>
       </form>
       <section className="overflow-hidden rounded-2xl border border-slate-100 bg-white"><div className="border-b border-slate-100 p-5"><h2 className="font-semibold">Email preview</h2><p className="mt-1 text-xs text-slate-500">Preview your current content before scheduling.</p></div>{preview ? <iframe title="Promotion email preview" sandbox="" srcDoc={preview} className="h-[650px] w-full border-0" /> : <div className="flex min-h-96 flex-col items-center justify-center gap-3 p-8 text-center text-slate-400"><FiMail size={40} /><p className="text-sm">Fill in your campaign and click Preview email.</p></div>}</section>
     </div>

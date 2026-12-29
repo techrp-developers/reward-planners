@@ -18,9 +18,21 @@ async function tick() {
     await connection.query("UPDATE rm_promotion_recipients SET status='unknown', error='Delivery interrupted; verify mailbox before resending' WHERE status='sending'");
     const [campaigns] = await connection.execute("SELECT * FROM rm_promotions WHERE status IN ('scheduled','sending') AND scheduled_at<=? ORDER BY scheduled_at LIMIT 5", [Date.now()]);
     for (const campaign of campaigns) {
+      const content = typeof campaign.content === 'string' ? JSON.parse(campaign.content) : campaign.content;
+      if (content.senderRole === 'marketing_manager') {
+        const gate = await require('../../utils/marketingChannels').deliveryGate(
+          connection, 'email', campaign.id, campaign.owner_id, Date.now());
+        if (gate?.expired || (gate && !gate.companies.includes(Number(content.companyId)))) {
+          await connection.execute("UPDATE rm_promotions SET status='cancelled' WHERE id=? AND status IN ('scheduled','sending')", [campaign.id]);
+          continue;
+        }
+        if (gate?.wait) {
+          await connection.execute("UPDATE rm_promotions SET scheduled_at=? WHERE id=? AND status IN ('scheduled','sending')", [Date.now()+60000,campaign.id]);
+          continue;
+        }
+      }
       const [claim] = await connection.execute("UPDATE rm_promotions SET status='sending' WHERE id=? AND status IN ('scheduled','sending')", [campaign.id]);
       if (!claim.affectedRows) continue;
-      const content = typeof campaign.content === 'string' ? JSON.parse(campaign.content) : campaign.content;
       if (content.senderRole === 'marketing_manager') {
         const [[access]] = await connection.execute(
           "SELECT 1 FROM marketing_company_access a JOIN eusers u ON u.user_id=a.user_id JOIN companies c ON c.company_id=a.company_id WHERE a.user_id=? AND a.company_id=? AND u.role='marketing_manager' AND u.is_verified=1 AND c.status=1",

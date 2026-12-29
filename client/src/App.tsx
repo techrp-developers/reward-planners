@@ -35,6 +35,7 @@ const ServiceLayout = lazy(() => import("./modules/service/serviceManager/Servic
 const ServicePartnerLayout = lazy(() => import("./modules/service/servicePartner/ServicePartnerLayout.tsx"));
 const MarketingLayout = lazy(() => import("./modules/marketing/MarketingLayout"));
 const MarketingHome = lazy(() => import("./modules/marketing/MarketingHome"));
+const MobileAds = lazy(() => import("./modules/marketing/MobileAds"));
 const MarketingAccess = lazy(() => import("./modules/marketing/MarketingAccess"));
 const RmLayout = lazy(() => import("./modules/rm/RmLayout.tsx"));
 
@@ -338,6 +339,7 @@ export default function App() {
       {/* ========== MANAGER ========== */}
       <Route element={<MarketingLayout />}>
         <Route path="/marketing/dashboard" element={<MarketingHome />} />
+        <Route path="/marketing/mobile-ads" element={<MobileAds />} />
         <Route path="/marketing/calendar" element={<MarketingHome view="calendar" />} />
         <Route path="/marketing/advertisements" element={<MarketingHome view="ads" />} />
         <Route path="/marketing/notifications" element={<NotificationManager />} />

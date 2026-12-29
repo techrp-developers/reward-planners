@@ -226,6 +226,20 @@ test("cross-company access is rejected however the request is shaped", () => {
 
 /* ---------------- delivery-time revalidation (worker) ---------------- */
 
+test("linked push channels restrict assigned companies and defer paused recipients", async () => {
+  const rows = [{recipient_id:1,campaign_id:10,user_id:100},{recipient_id:2,campaign_id:10,user_id:200}];
+  const campaigns = new Map([[10,{campaign_id:10,created_by:18,created_by_role:"marketing_manager"}]]);
+  const check = gate => recipientAuthority(rows,campaigns,{
+    currentCreator:async()=>({user_id:18,role:"marketing_manager"}),
+    getScope:async()=>({global:false,companyIds:[5,9]}),
+    companiesOf:async()=>new Map([[100,5],[200,9]]),
+    deliveryGate:async()=>gate, audit:async()=>{},
+  });
+  assert.deepEqual([...await check({companies:[5]})],[[2,"out_of_scope"]]);
+  assert.deepEqual([...await check({wait:true})],[[1,"channel_wait"],[2,"channel_wait"]]);
+  assert.deepEqual([...await check({expired:true})],[[1,"channel_expired"],[2,"channel_expired"]]);
+});
+
 test("queued recipients outside the creator's current scope are skipped and audited", async () => {
   const audits = [];
   const claimed = [

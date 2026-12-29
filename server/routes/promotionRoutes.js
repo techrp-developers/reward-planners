@@ -77,6 +77,9 @@ router.post('/', rateLimit({ windowMs: 60000, limit: 10 }), handle(async (req, r
   try {
     await connection.beginTransaction();
     const [result] = await connection.execute('INSERT INTO rm_promotions (owner_id,name,content,reply_to,scheduled_at) VALUES (?,?,?,?,?)', [req.user.user_id, content.name, JSON.stringify(content), req.user.email, content.scheduledAt ? Date.parse(content.scheduledAt) : Date.now()]);
+    if (req.user.role === 'marketing_manager' && req.body.holdForCampaign === true) {
+      await connection.execute("UPDATE rm_promotions SET status='draft' WHERE id=? AND owner_id=?", [result.insertId, req.user.user_id]);
+    }
     for (let start = 0; start < emails.length; start += 500) await connection.query('INSERT INTO rm_promotion_recipients (promotion_id,email) VALUES ?', [emails.slice(start, start + 500).map(email => [result.insertId, email])]);
     await connection.commit();
     res.status(201).json({ success: true, id: result.insertId, recipients: emails.length });
