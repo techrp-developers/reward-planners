@@ -1,3 +1,4 @@
+const catalog = require("../../../../services/catalogCache");
 const db = require("../../../../config/database");
 const fs = require("fs");
 const path = require("path");
@@ -379,7 +380,7 @@ class ServiceBannerController {
   //   Get Banners
   async getBanners(req, res) {
     try {
-      const banners = await ServiceBannerModel.getActiveBanners();
+      const banners = await catalog.read("banners", ["services"], () => ServiceBannerModel.getActiveBanners());
 
       res.json({
         success: true,

@@ -1,3 +1,4 @@
+const catalogCache = require("../../../services/catalogCache");
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MONTH_NAMES = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -63,6 +64,17 @@ function AppError(message, statusCode = 400, code = "WELLNESS_ERROR") {
   return err;
 }
 
+// Both wellness schemas expose the same public fields under different table names.
+function referenceRows(db, query, alternate) {
+  return catalogCache.read("wellness_info", [query], async () => {
+    try { return (await db.execute(query))[0]; }
+    catch (error) {
+      if (error.code !== "ER_NO_SUCH_TABLE") throw error;
+      return (await db.execute(alternate))[0];
+    }
+  });
+}
+
 function mapService(row) {
   const onlinePrice = Number(row.online_price || 0);
   const offlinePrice =
@@ -77,7 +89,7 @@ function mapService(row) {
     title: row.title,
     shortTitle: row.short_title,
     description: row.description,
-    suitableFor: parseJson(row.suitable_for, []),
+    suitableFor: parseJson(row.suitable_for ?? row.suitable_for_json, []),
     whatToExpect: row.what_to_expect || null,
     price: onlinePrice,
     onlinePrice,
@@ -90,8 +102,8 @@ function mapService(row) {
         : Number(row.validity_weeks),
     targetAudience: row.target_audience || null,
     modes,
-    modeTags: parseJson(row.mode_tags, []),
-    tags: parseJson(row.tags, []),
+    modeTags: parseJson(row.mode_tags ?? row.mode_tags_json, []),
+    tags: parseJson(row.tags ?? row.tags_json, []),
     counsellorIds: parseJson(row.counsellor_codes, []),
     isFeatured: Boolean(row.is_featured),
   };
@@ -108,8 +120,8 @@ function mapCounsellor(row) {
     initials: row.initials,
     qualification: row.qualification,
     experienceYears: Number(row.experience_years || 1),
-    languages: parseJson(row.languages, []),
-    specialties: parseJson(row.specialties, []),
+    languages: parseJson(row.languages ?? row.languages_json, []),
+    specialties: parseJson(row.specialties ?? row.specialties_json, []),
     partnerName: row.partner_name || "Pratyaya Wellbeing",
     modes,
     centreCity: row.centre_city || null,
@@ -277,32 +289,36 @@ function createWellnessModel(database) {
   return {
     async getHomeData(userId = null) {
       const [
-        [quotes],
-        [topics],
-        [moods],
-        [services],
-        [counsellors],
-        [helplines],
+        quotes,
+        topics,
+        moods,
+        services,
+        counsellors,
+        helplines,
       ] = await Promise.all([
-        db().execute(
+        catalogCache.rows("wellness_info", db(),
           `SELECT quote_key, eyebrow, quote_text, reflection_tip
              FROM wellness_quotes WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
         ),
-        db().execute(
+        referenceRows(db(),
           `SELECT topic_key, label, subtitle, concern_query, default_service_code
              FROM wellness_topics WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
+          `SELECT topic_key, label, subtitle, concern_query, default_service_code
+             FROM wellness_mind_topics WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
         ),
-        db().execute(
+        referenceRows(db(),
           `SELECT mood_key, label, nudge_text, suggested_service_code
              FROM wellness_moods WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
+          `SELECT mood_key, label, nudge_text, suggested_service_code
+             FROM wellness_mood_options WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
         ),
-        db().execute(
+        catalogCache.rows("wellness", db(),
           `SELECT * FROM wellness_services WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
         ),
-        db().execute(
+        catalogCache.rows("wellness", db(),
           `SELECT * FROM wellness_counsellors WHERE is_active = 1 ORDER BY id ASC`,
         ),
-        db().execute(
+        catalogCache.rows("wellness_info", db(),
           `SELECT helpline_key, label, subtitle, phone_display, phone_dial, kind
              FROM wellness_helplines WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
         ),
@@ -346,7 +362,7 @@ function createWellnessModel(database) {
     },
 
     async getServices({ kind = null, q = "" } = {}) {
-      const [rows] = await db().execute(
+      const rows = await catalogCache.rows("wellness", db(),
         `SELECT * FROM wellness_services WHERE is_active = 1 ORDER BY sort_order ASC, id ASC`,
       );
       let list = rows.map(mapService);
@@ -366,18 +382,32 @@ function createWellnessModel(database) {
     },
 
     async getCounsellors(serviceCode = null) {
-      const [rows] = await db().execute(
+      const rows = await catalogCache.rows("wellness", db(),
         `SELECT * FROM wellness_counsellors WHERE is_active = 1 ORDER BY id ASC`,
       );
       const list = rows.map(mapCounsellor);
       if (!serviceCode) return list;
 
-      const [[svc]] = await db().execute(
-        `SELECT counsellor_codes FROM wellness_services WHERE service_code = ? AND is_active = 1 LIMIT 1`,
-        [serviceCode],
-      );
-      if (!svc) return list;
-      const allowed = new Set(parseJson(svc.counsellor_codes, []));
+      const codes = await catalogCache.read("wellness", ["counsellor-codes", serviceCode], async () => {
+        try {
+          const [[svc]] = await db().execute(
+            "SELECT counsellor_codes FROM wellness_services WHERE service_code = ? AND is_active = 1 LIMIT 1",
+            [serviceCode],
+          );
+          return svc ? parseJson(svc.counsellor_codes, []) : null;
+        } catch (error) {
+          if (error.code !== "ER_BAD_FIELD_ERROR") throw error;
+          const [links] = await db().execute(
+            `SELECT c.counsellor_code FROM wellness_services s
+             LEFT JOIN wellness_service_counsellors sc ON sc.service_id=s.id
+             LEFT JOIN wellness_counsellors c ON c.id=sc.counsellor_id AND c.is_active=1
+             WHERE s.service_code=? AND s.is_active=1`, [serviceCode],
+          );
+          return links.length ? links.map(row => row.counsellor_code).filter(Boolean) : null;
+        }
+      });
+      if (!codes) return list;
+      const allowed = new Set(codes);
       return list.filter((c) => allowed.has(c.id));
     },
 

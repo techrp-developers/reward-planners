@@ -535,13 +535,15 @@ const BusBookingOrderModel = {
                (
                  SELECT CAST(c.CityId AS CHAR) FROM bus_cities c
                   WHERE UPPER(c.Type) = 'CITY'
-                    AND LOWER(TRIM(c.CityName)) = LOWER(TRIM(r.source_city))
+                    AND CONVERT(TRIM(c.CityName) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                      = CONVERT(TRIM(r.source_city) USING utf8mb4) COLLATE utf8mb4_unicode_ci
                   ORDER BY c.CityId ASC LIMIT 1
                ) AS source_city_code,
                (
                  SELECT CAST(c.CityId AS CHAR) FROM bus_cities c
                   WHERE UPPER(c.Type) = 'CITY'
-                    AND LOWER(TRIM(c.CityName)) = LOWER(TRIM(r.destination_city))
+                    AND CONVERT(TRIM(c.CityName) USING utf8mb4) COLLATE utf8mb4_unicode_ci
+                      = CONVERT(TRIM(r.destination_city) USING utf8mb4) COLLATE utf8mb4_unicode_ci
                   ORDER BY c.CityId ASC LIMIT 1
                ) AS destination_city_code
 

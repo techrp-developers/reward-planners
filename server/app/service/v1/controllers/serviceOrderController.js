@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const ServiceOrderModel = require("../models/serviceOrderModel");
 const ServiceMoney=require('../utils/serviceMoney');
 const ServiceOrderDocumentModel = require("../models/serviceOrderDocumentModel");
@@ -1428,7 +1429,7 @@ class ServiceOrderController {
 
   // Issue Reasons
   async getIssueTypes(req, res) {
-    const [rows] = await db.execute(
+    const rows = await catalogCache.rows("support", db,
       `
     SELECT issue_id, issue_text
     FROM service_order_issue_type
@@ -1788,7 +1789,7 @@ class ServiceOrderController {
 
   // Cancellation Reason
   async getCancellationReasons(req, res) {
-    const [rows] = await db.execute(
+    const rows = await catalogCache.rows("support", db,
       `
     SELECT reason_id, reason_text
     FROM order_cancellation_reasons

@@ -4,6 +4,8 @@
   "description": "Reward Planners Backend API",
   "main": "app.js",
   "scripts": {
+    "test:redis": "node scripts/test-service-home-redis.js && node scripts/test-catalog-redis.js && node scripts/test-module-cache.js",
+    "benchmark:redis": "node scripts/benchmark-module-cache.js",
     "migrate:store-sections": "node scripts/migrate-store-sections.js",
     "migrate:section-content": "node scripts/migrate-section-content.js",
     "test:store-sections": "node --test tests/storeSections.test.js tests/vendorProductSections.test.js",

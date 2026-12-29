@@ -479,3 +479,8 @@ test("Express /v1/labstack routes mint tokens, forward v1.3 endpoints, stream PD
 
   assert.equal(requests.length, 6);
 });
+
+test.after(async () => {
+  const database = require.cache[require.resolve("../../../config/database")];
+  if (database) await database.exports.end();
+});

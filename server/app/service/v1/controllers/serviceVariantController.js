@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const fs = require("fs");
 const ServiceVariantModel = require("../models/serviceVariantModel");
 const { uploadToR2 } = require("../../../../utils/r2upload");
@@ -253,7 +254,7 @@ class ServiceVariantController {
     try {
       const { serviceId } = req.params;
 
-      const variants = await ServiceVariantModel.findByServiceId(serviceId);
+      const variants = await catalogCache.lookup("services", "ServiceVariantModel.findByServiceId", ServiceVariantModel.findByServiceId.bind(ServiceVariantModel), serviceId);
 
       res.json({
         success: true,
@@ -315,7 +316,7 @@ class ServiceVariantController {
     try {
       const { variantId } = req.params;
 
-      const sections = await ServiceVariantModel.getVariantSection(variantId);
+      const sections = await catalogCache.lookup("services", "ServiceVariantModel.getVariantSection", ServiceVariantModel.getVariantSection.bind(ServiceVariantModel), variantId);
 
       res.json({
         success: true,

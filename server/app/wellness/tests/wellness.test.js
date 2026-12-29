@@ -417,3 +417,8 @@ test("createEnquiry and createBooking resolve company_id from customer table whe
   assert.equal(bookingParams[1], 7);
   assert.equal(booked.booking.companyId, 7);
 });
+
+test.after(async () => {
+  const database = require.cache[require.resolve("../../../config/database")];
+  if (database) await database.exports.end();
+});

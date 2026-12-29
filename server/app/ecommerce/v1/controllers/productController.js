@@ -1,3 +1,4 @@
+const catalog = require("../../../../services/catalogCache");
 const { discoverySeed } = require("../utils/productDiscovery");
 
 // Section pages (men / women / kids) are shuffled unless the client asks for an explicit sort.
@@ -11,6 +12,21 @@ const { addSectionFilter } = require("../../../../utils/storeSections");
 const ProductModel = require("../models/productModel");
 const RewardModel = require("../../../../models/rewardModel");
 const db = require("../../../../config/database");
+
+function productRead(method, options) {
+  const build = () => ProductModel[method](options);
+  // Avoid caching malformed numeric filters as valid null filters.
+  if (Object.values(options).some(v => typeof v === "number" && !Number.isFinite(v))) return build();
+  return catalog.read("products", [method, options], build);
+}
+
+async function categoryRows(key, sql, params = []) {
+  return catalog.read("categories", [key, params], async () => {
+    const [rows] = await db.execute(sql, params);
+    return rows;
+  });
+}
+
 const fs = require("fs");
 const path = require("path");
 const CDN_BASE_URL = "https://cdn.rewardplanners.com";
@@ -158,7 +174,7 @@ class ProductController {
         req.query.sortOrder?.toUpperCase() === "ASC" ? "ASC" : "DESC";
       const seed = sectionShuffleSeed(req);
 
-      const { products, totalItems } = await ProductModel.getAllProducts({
+      const { products, totalItems } = await productRead("getAllProducts", {
         section: req.query.section,
         seed,
         brandName,
@@ -206,7 +222,7 @@ class ProductController {
               product.category_id,
               product.subcategory_id,
               salePrice,
-              product.is_discount_eligible,
+              product.is_discount_eligible, { displayOnly: true }
             );
 
             rewardCache[key] = rules;
@@ -316,9 +332,9 @@ class ProductController {
         : null;
 
       const { products, category_name, totalItems } =
-        await ProductModel.getProductsByCategory({
-        section: req.query.section,
-        seed,
+        await productRead("getProductsByCategory", {
+          section: req.query.section,
+          seed,
           search,
           sortBy,
           sortOrder,
@@ -365,7 +381,7 @@ class ProductController {
               product.category_id,
               product.subcategory_id,
               salePrice,
-              product.is_discount_eligible,
+              product.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -472,9 +488,9 @@ class ProductController {
         : null;
 
       const { products, subcategory_name, totalItems } =
-        await ProductModel.getProductsBySubcategory({
-        section: req.query.section,
-        seed,
+        await productRead("getProductsBySubcategory", {
+          section: req.query.section,
+          seed,
           search,
           sortBy,
           sortOrder,
@@ -521,7 +537,7 @@ class ProductController {
               product.category_id,
               product.subcategory_id,
               salePrice,
-              product.is_discount_eligible,
+              product.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -612,7 +628,7 @@ class ProductController {
         });
       }
 
-      const product = await ProductModel.getProductById(productId);
+      const product = await catalog.read("products", ["detail", productId], () => ProductModel.getProductById(productId));
 
       if (!product) {
         return res.status(404).json({
@@ -660,7 +676,7 @@ class ProductController {
                   product.category_id,
                   product.subcategory_id,
                   salePrice,
-                  product.is_discount_eligible,
+                  product.is_discount_eligible, { displayOnly: true }
                 );
 
             let rewardCoins = 0;
@@ -749,7 +765,7 @@ class ProductController {
   // categories
   async getCategories(req, res) {
     try {
-      const [rows] = await db.execute(
+      const rows = await categoryRows("getCategories",
         `SELECT category_id, category_name, cover_image, updated_at FROM categories
         WHERE status = 1 AND is_visible_in_ui = 1
         ORDER BY category_name ASC`,
@@ -1040,7 +1056,7 @@ class ProductController {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
 
             rewardCache[key] = rules;
@@ -1351,7 +1367,7 @@ class ProductController {
         });
       }
 
-      const [data] = await db.execute(
+      const data = await categoryRows("getSubcategoriesByCategory",
         `SELECT subcategory_id, subcategory_name, cover_image, updated_at
          FROM sub_categories WHERE category_id = ? AND status = 1`,
         [categoryId],
@@ -1391,7 +1407,7 @@ class ProductController {
       const departmentSubcategories = departmentProducts.replace(
         'p.category_id = c.category_id', 'p.subcategory_id = sc.subcategory_id',
       );
-      const [rows] = await db.execute(`
+      const rows = await categoryRows("getCategoriesWithSubcategories", `
       SELECT 
         c.category_id,
         c.category_name,
@@ -1498,7 +1514,7 @@ class ProductController {
       const q = (req.query.q || "").trim();
       const limit = 10;
 
-      const suggestions = await ProductModel.getSearchSuggestions({
+      const suggestions = await catalog.lookup("discovery", "suggestions", ProductModel.getSearchSuggestions.bind(ProductModel), {
         search: q,
         limit,
       });
@@ -1524,7 +1540,7 @@ class ProductController {
       const limit = positiveInt(req.query.limit, 20, 50);
       const offset = (page - 1) * limit;
 
-      const { products, totalItems } = await ProductModel.loadProducts({
+      const { products, totalItems } = await productRead("loadProducts", {
         section: req.query.section,
         search: q,
         limit,
@@ -1559,7 +1575,7 @@ class ProductController {
             product.category_id,
             product.subcategory_id,
             salePrice,
-            product.is_discount_eligible,
+            product.is_discount_eligible, { displayOnly: true }
           );
 
           /* ===============================

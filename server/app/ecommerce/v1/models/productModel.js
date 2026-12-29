@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const { addSectionFilter } = require("../../../../utils/storeSections");
 const { discoveryOrder } = require("../utils/productDiscovery");
 const db = require("../../../../config/database");
@@ -1865,7 +1866,7 @@ class ProductModel {
       LIMIT ? OFFSET ?
     `;
 
-      const [rows] = await db.execute(query, [
+      const rows = await catalogCache.rows("discovery", db, query, [
         productId,
         category_id,
         subcategory_id,
@@ -1914,7 +1915,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
 
             rewardCache[key] = rules;
@@ -2125,7 +2126,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -2256,7 +2257,7 @@ class ProductModel {
     `;
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
-      const [rows] = await db.execute(query, [search, search, ...sectionParams, String(limit), String(offset)]);
+      const rows = await catalogCache.rows("discovery", db, query, [search, search, ...sectionParams, String(limit), String(offset)]);
       await attachProductCardDetails(rows);
       await applyActiveOffers(rows);
 
@@ -2295,7 +2296,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -2482,7 +2483,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -2617,7 +2618,7 @@ class ProductModel {
       LIMIT ? OFFSET ?
     `;
 
-      const [rows] = await db.execute(query, [days, limit, offset]);
+      const rows = await catalogCache.rows("discovery", db, query, [days, limit, offset]);
       await applyActiveOffers(rows);
 
       /* ===============================
@@ -2655,7 +2656,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -2779,7 +2780,7 @@ class ProductModel {
     `;
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
-      const [rows] = await db.execute(query, [days, search, search, String(limit), String(offset)]);
+      const rows = await catalogCache.rows("discovery", db, query, [days, search, search, String(limit), String(offset)]);
       await attachProductCardDetails(rows);
       await applyActiveOffers(rows);
 
@@ -2818,7 +2819,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -2940,7 +2941,7 @@ class ProductModel {
     `;
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
-      const [rows] = await db.execute(query, [days, search, search, String(limit), String(offset)]);
+      const rows = await catalogCache.rows("discovery", db, query, [days, search, search, String(limit), String(offset)]);
       await attachProductCardDetails(rows);
       await applyActiveOffers(rows);
 
@@ -2979,7 +2980,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }
@@ -3097,7 +3098,7 @@ class ProductModel {
     `;
 
       // MySQL 8 rejects numeric LIMIT/OFFSET bindings from execute(); strings work.
-      const [rows] = await db.execute(query, [search, search, String(limit), String(offset)]);
+      const rows = await catalogCache.rows("discovery", db, query, [search, search, String(limit), String(offset)]);
       await attachProductCardDetails(rows, { reviews: false });
       await applyActiveOffers(rows);
 
@@ -3136,7 +3137,7 @@ class ProductModel {
               row.category_id,
               row.subcategory_id,
               salePrice,
-              row.is_discount_eligible,
+              row.is_discount_eligible, { displayOnly: true }
             );
             rewardCache[key] = rules;
           }

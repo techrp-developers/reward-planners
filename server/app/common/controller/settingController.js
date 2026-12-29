@@ -1,10 +1,11 @@
+const catalogCache = require("../../../services/catalogCache");
 const maintenanceStatus = require("../../../utils/maintenanceStatus");
 const db = require("../../../config/database");
 
 class SettingController {
   async getAppSettings(req, res) {
     try {
-      const [rows] = await db.execute(
+      const rows = await catalogCache.rows("settings", db,
         `SELECT
             id,
             android_version, android_version_code,
@@ -145,6 +146,7 @@ class SettingController {
         [...fields.map((field) => updates[field]), current.id],
       );
 
+      await catalogCache.invalidate("settings");
       const [[settings]] = await db.execute("SELECT * FROM app_settings WHERE id = ?", [current.id]);
       return res.status(200).json({ success: true, message: "App settings updated successfully", data: settings });
     } catch (error) {

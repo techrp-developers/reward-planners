@@ -1,20 +1,28 @@
+const catalogCache = require("../services/catalogCache");
 const db = require("../config/database");
+const redis = require("../config/redis");
 
 // Product lists look up rewards once per product, all at the same moment.
 // Lookups made in the same tick are collected here and answered by one query.
-let pendingRewardLookups = [];
+const pendingRewardLookups = [];
+const pendingDisplayLookups = [];
 
-function flushRewardLookups(model) {
-  const lookups = pendingRewardLookups;
-  pendingRewardLookups = [];
+function flushRewardLookups(model, queue) {
+  const lookups = queue.splice(0);
+  const display = queue === pendingDisplayLookups;
 
-  if (lookups.length === 1) {
+  if (!display && lookups.length === 1) {
     const [only] = lookups;
     model.queryProductRewards(only.item).then(only.resolve, only.reject);
     return;
   }
 
-  model.fetchCandidateRules(lookups.map((lookup) => lookup.item)).then(
+  // Keep transactional lookups separate even if checkout and browsing share a tick.
+  const targets = lookups.map(({ item: { productId, variantId, categoryId, subcategoryId } }) =>
+    [productId, variantId, categoryId, subcategoryId]);
+  const load = () => model.fetchCandidateRules(lookups.map(lookup => lookup.item));
+  const candidates = display ? catalogCache.read("rewards", targets, load) : load();
+  candidates.then(
     (rows) => {
       for (const { item, resolve } of lookups) {
         resolve(
@@ -225,11 +233,13 @@ class RewardModel {
     subcategory_id,
     order_amount,
     isDiscountEligible = true,
+    { displayOnly = false } = {},
   ) {
     if (!isDiscountEligible) return [];
+    const queue = displayOnly && redis.enabled() ? pendingDisplayLookups : pendingRewardLookups;
 
     return new Promise((resolve, reject) => {
-      pendingRewardLookups.push({
+      queue.push({
         item: {
           productId: product_id,
           variantId: variant_id,
@@ -240,8 +250,8 @@ class RewardModel {
         resolve,
         reject,
       });
-      if (pendingRewardLookups.length === 1) {
-        process.nextTick(flushRewardLookups, this);
+      if (queue.length === 1) {
+        process.nextTick(flushRewardLookups, this, queue);
       }
     });
   }

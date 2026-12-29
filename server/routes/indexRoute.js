@@ -1,5 +1,13 @@
 const express = require("express");
 const router = express.Router();
+const { onWrite } = require("../services/catalogCache");
+router.use(["/product", "/variant", "/vendor", "/warehouse", "/order", "/manager/product"], onWrite("discovery", "products", "campaigns", "categories"));
+router.use(["/category", "/subcategory", "/subsubcategory", "/store-sections"], onWrite("discovery", "categories", "stores", "products", "campaigns"));
+router.use("/campaign", onWrite("campaigns"));
+router.use("/content", onWrite("cms"));
+router.use("/maintenance", onWrite("settings"));
+router.use(["/reward", "/product", "/variant"], onWrite("rewards"));
+router.use(["/admin/essential", "/admin/external-services", "/admin/service-partners"], onWrite("essential"));
 const authRoutes = require("./auth");
 const vendorRoutes = require("./vendorRoutes");
 const managerRoutes = require("./managerRoutes");

@@ -1,3 +1,4 @@
+const cachedCampaign = require("../../../../services/campaignCache");
 const CampaignModel = require("../../../../models/campaignModel");
 const { getPublicUrl } = require("../../../../utils/publicUrl");
 const { attachServiceOffers, getBestServiceOffers } = require("../utils/serviceOffers");
@@ -55,7 +56,7 @@ class ServiceCampaignController {
   async getHomeCampaigns(req, res) {
     try {
       const [data, content] = await Promise.all([
-        CampaignModel.getHomeCampaigns("service"),
+        cachedCampaign(["service", "home"], () => CampaignModel.getHomeCampaigns("service")),
         resolveModuleContent("service"),
       ]);
 
@@ -73,7 +74,7 @@ class ServiceCampaignController {
 
   async getUserCampaigns(req, res) {
     try {
-      const campaigns = await CampaignModel.getUserCampaigns({ ...req.query, module: "service" });
+      const campaigns = await cachedCampaign(["service", "list", req.query.campaign_type], () => CampaignModel.getUserCampaigns({ ...req.query, module: "service" }));
 
       return res.json({
         success: true,
@@ -90,7 +91,7 @@ class ServiceCampaignController {
 
   async getUserCampaignById(req, res) {
     try {
-      const campaign = await CampaignModel.getUserCampaignById(req.params.id, "service");
+      const campaign = await cachedCampaign(["service", "detail", req.params.id], () => CampaignModel.getUserCampaignById(req.params.id, "service"));
 
       return res.json({
         success: true,

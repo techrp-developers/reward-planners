@@ -4,6 +4,11 @@ const { SECTIONS, CURRENT_APP_ORDER } = require('../utils/serviceHomeRegistry');
 const { createServiceHomeModel } = require('../models/serviceHomeModel');
 const R = require('../utils/serviceHomeResolver');
 const cache = require('../utils/serviceHomeCache');
+// Imported models may open the MySQL pool even for these isolated tests.
+test.after(async () => {
+  const db = require.cache[require.resolve('../../../../config/database')];
+  if (db) await db.exports.end();
+});
 const { parsePlan } = require('../../../../scripts/migrate-service-home-cms');
 
 const model = createServiceHomeModel({}); // checkStructure needs no database

@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const db = require("../../../../config/database");
 
 const normalizeFeedbackChoice = (value, map) => {
@@ -88,7 +89,7 @@ class ServiceController {
 
       const offset = (page - 1) * limit;
 
-      const services = await ServiceModel.findAll({
+      const services = await catalogCache.lookup("services", "ServiceModel.findAll", ServiceModel.findAll.bind(ServiceModel), {
         category_id,
         search,
         limit,
@@ -114,7 +115,7 @@ class ServiceController {
     try {
       const q = (req.query.q || "").trim();
 
-      const suggestions = await ServiceModel.getSearchSuggestions({
+      const suggestions = await catalogCache.lookup("services", "ServiceModel.getSearchSuggestions", ServiceModel.getSearchSuggestions.bind(ServiceModel), {
         search: q,
         limit: 10,
       });
@@ -322,7 +323,7 @@ class ServiceController {
     try {
       const { id } = req.params;
 
-      const service = await ServiceModel.findLiveById(id);
+      const service = await catalogCache.lookup("services", "ServiceModel.findLiveById", ServiceModel.findLiveById.bind(ServiceModel), id);
 
       if (!service) {
         return res.status(404).json({
@@ -356,7 +357,7 @@ class ServiceController {
       }
 
       // 1 Get category details
-      const category = await ServiceCategoryModel.findById(categoryId);
+      const category = await catalogCache.lookup("services", "ServiceCategoryModel.findById", ServiceCategoryModel.findById.bind(ServiceCategoryModel), categoryId);
 
       if (!category) {
         return res.status(404).json({
@@ -374,7 +375,7 @@ class ServiceController {
           });
         }
 
-        const service = await ServiceModel.findBasicById(
+        const service = await catalogCache.lookup("services", "ServiceModel.findBasicById", ServiceModel.findBasicById.bind(ServiceModel),
           category.direct_service_id,
         );
 
@@ -385,7 +386,7 @@ class ServiceController {
           });
         }
 
-        const variants = await ServiceVariantModel.getVariantsByService(
+        const variants = await catalogCache.lookup("services", "ServiceVariantModel.getVariantsByService", ServiceVariantModel.getVariantsByService.bind(ServiceVariantModel),
           service.id,
         );
 
@@ -407,15 +408,15 @@ class ServiceController {
           await applyResolvedContent(db, service, variants);
         }
 
-        const documents = await ServiceDocumentModel.findActiveByServiceId(
+        const documents = await catalogCache.lookup("documents", "ServiceDocumentModel.findActiveByServiceId", ServiceDocumentModel.findActiveByServiceId.bind(ServiceDocumentModel),
           service.id,
         );
 
-        const enquiryFields = await ServiceFormModel.findFormByServiceId(
+        const enquiryFields = await catalogCache.lookup("documents", "ServiceFormModel.findFormByServiceId", ServiceFormModel.findFormByServiceId.bind(ServiceFormModel),
           service.id,
         );
 
-        const serviceSections = publicServiceSections(await ServiceSectionModel.findByServiceId(
+        const serviceSections = publicServiceSections(await catalogCache.lookup("services", "ServiceSectionModel.findByServiceId", ServiceSectionModel.findByServiceId.bind(ServiceSectionModel),
           service.id,
         ));
 
@@ -439,7 +440,7 @@ class ServiceController {
       }
 
       // ================= NORMAL FLOW =================
-      const services = await ServiceModel.findByCategoryId(categoryId);
+      const services = await catalogCache.lookup("services", "ServiceModel.findByCategoryId", ServiceModel.findByCategoryId.bind(ServiceModel), categoryId);
       await attachServiceOffers(services);
       // Starting price from eligible published variants (never the stale services.price).
       await attachCatalogPricing(services, { variantKey: "__no_variant", serviceKey: "id", correctServicePrice: true });
@@ -475,8 +476,8 @@ class ServiceController {
       const { publicWallet } = require("../utils/serviceDetailEnrichment");
       const db = require("../../../../config/database");
       const model = createSupportTrustModel(db);
-      const [support, trust, wallet] = await Promise.all([
-        model.effectiveSupport(db, { serviceId, categoryId }),
+      const [[support], trust, wallet] = await Promise.all([
+        catalogCache.read("support", ["contact-list", serviceId, categoryId], async () => [await model.effectiveSupport(db, { serviceId, categoryId })]),
         model.approvedClaims(db, { serviceId, categoryId }),
         walletCapability(db),
       ]);
@@ -491,12 +492,12 @@ class ServiceController {
     try {
       const { id } = req.params;
 
-      const service = await ServiceModel.findLiveById(id);
+      const service = await catalogCache.lookup("services", "ServiceModel.findLiveById", ServiceModel.findLiveById.bind(ServiceModel), id);
       if (!service) {
         return res.status(404).json({ success: false, message: "Service not found" });
       }
 
-      const variants = await ServiceVariantModel.getVariantsByService(id);
+      const variants = await catalogCache.lookup("services", "ServiceVariantModel.getVariantsByService", ServiceVariantModel.getVariantsByService.bind(ServiceVariantModel), id);
       const offers = await getBestServiceOffers(variants.map((v) => v.id));
 
       for (let v of variants) {
@@ -512,13 +513,13 @@ class ServiceController {
       // Common content + variant overrides, resolved (see utils/serviceContentResolver).
       await applyResolvedContent(db, service, variants);
 
-      const documents = await ServiceDocumentModel.findActiveByServiceId(
+      const documents = await catalogCache.lookup("documents", "ServiceDocumentModel.findActiveByServiceId", ServiceDocumentModel.findActiveByServiceId.bind(ServiceDocumentModel),
         service.id,
       );
 
-      const enquiryFields = await ServiceFormModel.findFormByServiceId(id);
+      const enquiryFields = await catalogCache.lookup("documents", "ServiceFormModel.findFormByServiceId", ServiceFormModel.findFormByServiceId.bind(ServiceFormModel), id);
 
-      const serviceSections = publicServiceSections(await ServiceSectionModel.findByServiceId(id));
+      const serviceSections = publicServiceSections(await catalogCache.lookup("services", "ServiceSectionModel.findByServiceId", ServiceSectionModel.findByServiceId.bind(ServiceSectionModel), id));
 
       const extra = await enrichServiceDetail({ service, variants, serviceSections });
 
@@ -963,7 +964,7 @@ class ServiceController {
         });
       }
 
-      const services = await ServiceModel.getRelatedServices(serviceId);
+      const services = await catalogCache.lookup("services", "ServiceModel.getRelatedServices", ServiceModel.getRelatedServices.bind(ServiceModel), serviceId);
       await attachServiceOffers(services, "service_id");
       await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
@@ -1256,7 +1257,7 @@ class ServiceController {
     try {
       const limit = positiveInt(req.query.limit, 10, 50);
 
-      const services = await ServiceModel.getTopPicks(limit);
+      const services = await catalogCache.lookup("services", "ServiceModel.getTopPicks", ServiceModel.getTopPicks.bind(ServiceModel), limit);
       await attachServiceOffers(services, "service_id");
       await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 
@@ -1286,7 +1287,7 @@ class ServiceController {
         });
       }
 
-      const services = await ServiceModel.getValueAddedServices(serviceId);
+      const services = await catalogCache.lookup("services", "ServiceModel.getValueAddedServices", ServiceModel.getValueAddedServices.bind(ServiceModel), serviceId);
       await attachServiceOffers(services, "service_id");
       await attachCatalogPricing(services, { variantKey: "variant_id", serviceKey: "service_id" });
 

@@ -1,3 +1,4 @@
+const catalogCache = require("../catalogCache");
 const cron = require("node-cron");
 const db = require("../../config/database");
 const maintenanceStatus = require("../../utils/maintenanceStatus");
@@ -36,6 +37,7 @@ cron.schedule("* * * * *", async () => {
         `,
         [settings.id],
       );
+      await catalogCache.invalidate("settings");
 
       console.log("🚧 Maintenance mode enabled automatically");
     }
@@ -59,6 +61,7 @@ cron.schedule("* * * * *", async () => {
         `,
         [settings.id],
       );
+      await catalogCache.invalidate("settings");
 
       console.log("✅ Maintenance mode disabled automatically");
     }

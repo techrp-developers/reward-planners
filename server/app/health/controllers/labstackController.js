@@ -1,3 +1,4 @@
+const catalogCache = require("../../../services/catalogCache");
 const defaultLabstackService = require("../services/labstackService");
 const { LabstackServiceError } = require("../services/labstackService");
 const { LabstackConfigError } = require("../services/labstackConfig");
@@ -78,7 +79,7 @@ function createLabstackController(labstackService = defaultLabstackService) {
 
     async getLabs(req, res) {
       try {
-        const data = await labstackService.getLabs();
+        const data = await catalogCache.lookup("labs", "labstackService.getLabs", labstackService.getLabs.bind(labstackService));
         return res.status(200).json({
           success: true,
           ok: true,

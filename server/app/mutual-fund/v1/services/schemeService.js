@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 /**
  * Scheme master: downloaded from NSE as a pipe-delimited file and cached in
  * mf_schemes for search and basic order checks.
@@ -70,6 +71,7 @@ function createSchemeService({ repo, nse, now = () => new Date() }) {
     for (let i = 0; i < rows.length; i += BATCH) {
       await repo.upsertSchemes(rows.slice(i, i + BATCH).map((row) => ({ ...row, synced_at: syncedAt })));
     }
+    await catalogCache.invalidate("schemes", "fund_categories", "fund_collections");
     return { schemes: rows.length, synced_at: syncedAt };
   }
 
@@ -107,6 +109,7 @@ function createSchemeService({ repo, nse, now = () => new Date() }) {
     for (let i = 0; i < rows.length; i += BATCH * 2) {
       await repo.upsertSipRules(rows.slice(i, i + BATCH * 2).map((row) => ({ ...row, synced_at: syncedAt })));
     }
+    await catalogCache.invalidate("schemes");
     return { sip_rules: rows.length, synced_at: syncedAt };
   }
 

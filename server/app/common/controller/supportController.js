@@ -1,3 +1,4 @@
+const catalogCache = require("../../../services/catalogCache");
 const db = require("../../../config/database");
 const fs = require("fs");
 const path = require("path");
@@ -29,7 +30,7 @@ async function getSupportTicketColumnSet() {
 class SupportController {
   async getCategories(req, res) {
     try {
-      const [categories] = await db.execute(
+      const categories = await catalogCache.rows("support", db,
         `SELECT category_id, name 
        FROM support_categories 
        WHERE is_active = 1`,

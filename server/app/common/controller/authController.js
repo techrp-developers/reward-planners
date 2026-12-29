@@ -1,3 +1,4 @@
+const catalogCache = require("../../../services/catalogCache");
   const AuthModel = require("../models/authModel");
   const db = require("../../../config/database");
   const fs = require("fs");
@@ -1381,7 +1382,7 @@ const { issueLinkAuthorizationAfterOtp } = require("../services/personalGoogleSe
     // Get all states
     async getStates(req, res) {
       try {
-        const states = await AddressModel.getAllStates();
+        const states = await catalogCache.lookup("states", "AddressModel.getAllStates", AddressModel.getAllStates.bind(AddressModel));
 
         return res.json({
           success: true,

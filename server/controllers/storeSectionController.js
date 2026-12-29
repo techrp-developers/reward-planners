@@ -1,3 +1,4 @@
+const catalog = require("../services/catalogCache");
 const db = require("../config/database");
 const { sectionSlug } = require("../utils/storeSections");
 const { validateBlocks, mobileBlocks } = require("../utils/sectionContent");
@@ -29,7 +30,10 @@ function handler(fn) {
 }
 
 exports.list = handler(async (req, res) => {
-  const [data] = await db.execute("SELECT section_id, name, slug, image, sort_order FROM store_sections WHERE is_active = 1 ORDER BY sort_order, section_id");
+  const data = await catalog.read("stores", ["list"], async () => {
+    const [data] = await db.execute("SELECT section_id, name, slug, image, sort_order FROM store_sections WHERE is_active = 1 ORDER BY sort_order, section_id");
+    return data;
+  });
   res.json({ success: true, data });
 });
 exports.listAdmin = handler(async (req, res) => {
@@ -53,9 +57,12 @@ exports.saveContent = handler(async (req, res) => {
 });
 exports.resolvedContent = handler(async (req, res) => {
   const slug = sectionSlug(req.params.slug);
-  const [[section]] = await db.execute("SELECT section_id, name, slug, image FROM store_sections WHERE slug=? AND is_active=1", [slug]);
-  if (!section) throw badRequest("Section not found", 404);
-  res.json({ success: true, data: { ...section, blocks: mobileBlocks(await readBlocks(section.section_id), slug) } });
+  const data = await catalog.read("stores", ["content", slug], async () => {
+    const [[section]] = await db.execute("SELECT section_id, name, slug, image FROM store_sections WHERE slug=? AND is_active=1", [slug]);
+    if (!section) throw badRequest("Section not found", 404);
+    return { ...section, blocks: mobileBlocks(await readBlocks(section.section_id), slug) };
+  });
+  res.json({ success: true, data });
 });
 
 // PUT replaces section metadata. Deactivate instead of deleting assignments.

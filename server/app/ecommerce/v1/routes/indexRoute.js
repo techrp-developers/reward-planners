@@ -1,5 +1,7 @@
 const express = require("express");
 const router = express.Router();
+const { onWrite } = require("../../../../services/catalogCache");
+router.use(["/orders", "/checkout", "/payment", "/review"], onWrite("discovery", "products", "campaigns"));
 const v1ProductRoutes = require("./productRoute");
 const v1CartRoutes = require("./cartRoute");
 const v1CheckoutRoutes = require("./checkoutRoute");
