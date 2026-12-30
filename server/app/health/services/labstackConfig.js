@@ -78,6 +78,10 @@ function resolveLabstackConfig(env = process.env) {
 
   const apiKey = String(env.LABSTACK_API_KEY || "").trim() || null;
   const defaultConfigId = parsePositiveInt(env.LABSTACK_WIDGET_CONFIG_ID, "LABSTACK_WIDGET_CONFIG_ID");
+  const gymConfigId = parsePositiveInt(
+    env.LABSTACK_GYM_WIDGET_CONFIG_ID,
+    "LABSTACK_GYM_WIDGET_CONFIG_ID",
+  );
   const defaultTokenTtlSeconds = parsePositiveInt(
     env.LABSTACK_WIDGET_TOKEN_TTL_SECONDS,
     "LABSTACK_WIDGET_TOKEN_TTL_SECONDS",
@@ -110,10 +114,12 @@ function resolveLabstackConfig(env = process.env) {
     embedScriptUrl: `${widgetBaseUrl}/embed.js`,
     apiKey,
     defaultConfigId,
+    gymConfigId,
     defaultTokenTtlSeconds,
     defaultFlags,
     timeoutMs,
     isConfigured: Boolean(apiKey),
+    isGymConfigured: Boolean(apiKey && gymConfigId),
   };
 }
 
