@@ -51,3 +51,47 @@ test('images save independent selections, expose navigation, and scope offer que
   await assert.rejects(model.getImageTargetEntry(1, 13), /not found/);
   await assert.rejects(model.updateImageTarget(1, 10, { target_type: 'product', target_ids: [999] }), /no longer exists/);
 });
+
+test('mobile dashboard promotional banner exposes dashboard image dimensions', async () => {
+  const originalResolve = model.resolveAllZones;
+  const originalIcons = icons.getActiveModules;
+  model.resolveAllZones = async () => ({
+    navbar_background: { ...entry, module: 'mobile_dashboard', zone: 'navbar_background', image_url: 'header.png' },
+    bottom_slider: { ...entry, module: 'mobile_dashboard', zone: 'bottom_slider', image_url: 'slider.webp', cta_text: 'Explore' },
+    promotional_banner: {
+      ...entry,
+      module: 'mobile_dashboard',
+      zone: 'promotional_banner',
+      content_type: 'image',
+    },
+  });
+  icons.getActiveModules = async () => [];
+  try {
+    const res = { json(payload) { this.payload = payload; return this; }, status() { return this; } };
+    await cms.getMobileContent({ query: { module: 'mobile_dashboard' } }, res);
+    const { navbar_background: header, bottom_slider: slider } = res.payload.data.content.mobile_dashboard;
+    assert.deepEqual([header.imageSpec.recommendedWidth, header.imageSpec.recommendedHeight], [1125, 270]);
+    assert.deepEqual([slider.imageSpec.recommendedWidth, slider.imageSpec.recommendedHeight], [771, 168]);
+    assert.equal(slider.ctaText, 'Explore');
+    assert.match(slider.imageUrl, /slider.webp/);
+    assert.deepEqual(res.payload.data.content.mobile_dashboard.promotional_banner.imageSpec, {
+      recommendedWidth: 1513,
+      recommendedHeight: 1039,
+      recommendedRatio: 1513 / 1039,
+      recommendedRatioLabel: '1.46:1',
+      formats: ['JPG', 'PNG', 'WebP', 'GIF'],
+      maxFileSize: 800 * 1024,
+    });
+  } finally {
+    model.resolveAllZones = originalResolve;
+    icons.getActiveModules = originalIcons;
+  }
+});
+
+test('bottom slider is a single dashboard image', () => {
+  const slider = { module: 'mobile_dashboard', zone: 'bottom_slider', title: 'Festival', content_type: 'image' };
+  assert.doesNotThrow(() => model.validateEntry(slider, { hasImageFile: true }));
+  assert.throws(() => model.validateEntry(slider), /image_url/);
+  assert.throws(() => model.validateEntry({ ...slider, module: 'product' }, { hasImageFile: true }), /mobile dashboard/);
+  assert.throws(() => model.validateEntry({ ...slider, content_type: 'color', color_value: '#FFFFFF' }), /requires an image/);
+});

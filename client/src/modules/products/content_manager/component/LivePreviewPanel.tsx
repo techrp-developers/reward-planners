@@ -38,7 +38,7 @@ export default function LivePreviewPanel({ entries, draft, now, module, moduleIc
   const resolve = (zone: Zone): ContentEntry | undefined => {
     if (zone === draft.zone) {
       if (mode === "default") return entries.find((entry) => entry.zone === zone && entry.isDefault);
-      return draft;
+      return { ...draft, module };
     }
     if (resolvedZones) {
       const entry = resolvedZones[zone];
@@ -95,11 +95,11 @@ export default function LivePreviewPanel({ entries, draft, now, module, moduleIc
       </div>
 
       <PhoneFrame width={deviceWidth}>
-        <MobileHomePreview resolve={resolve} moduleIcons={moduleIcons} previewModule={previewModule} onSelectModule={setPreviewModule} />
+        <MobileHomePreview dashboard={module === "mobile_dashboard"} resolve={resolve} moduleIcons={moduleIcons} previewModule={previewModule} onSelectModule={setPreviewModule} />
       </PhoneFrame>
 
       <div className="space-y-1.5 rounded-2xl border border-slate-100 bg-white p-3">
-        {([["Navbar", navbar], ["Promo Banner", promo], ["Brand Promotional Banner", brand], ["Offers Banner", offers]] as const).map(([label, entry]) => (
+        {([["Navbar", navbar], ["Promo Banner", promo], ["Brand Promotional Banner", brand], ["Offers Banner", offers], ...(module === "mobile_dashboard" ? [["Bottom Slider", resolve("bottom_slider")] as const] : [])] as const).map(([label, entry]) => (
           <div key={label} className="flex items-center justify-between text-[11px]">
             <span className="font-bold text-slate-500">{label}</span>
             <span className="font-semibold text-slate-700">{entry?.isDefault ? "Default" : entry?.title || "—"}</span>

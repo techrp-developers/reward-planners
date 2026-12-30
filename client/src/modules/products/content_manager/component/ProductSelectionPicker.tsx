@@ -4,7 +4,7 @@ import { listProductSelections, type ContentTargetOption, type ProductSelection 
 const labels = {
   promotional_banner: "Promotion", offers_banner: "Offer", brand_promotional_banner: "Brand promotion",
   featured: "Featured products", flash_sale: "Flash sale", poster: "Poster", dashboard_poster: "Dashboard poster",
-  splash: "Splash screen", navbar_background: "Navigation",
+  splash: "Splash screen", navbar_background: "Navigation", bottom_slider: "Bottom slider",
 };
 
 const rowKey = (row: ProductSelection) => row.zone + "-" + row.contentId + "-" + (row.allProducts ? "all" : row.imageId);

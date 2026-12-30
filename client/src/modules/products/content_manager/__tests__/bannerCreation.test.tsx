@@ -10,13 +10,58 @@ const get = vi.hoisted(() => vi.fn());
 vi.mock("../../../../common/api/api", () => ({ api: { get } }));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function Editor({ save }: { save: (form: FormData) => void }) {
+function Editor({ save, module = "product" }: { save: (form: FormData) => void; module?: "mobile_dashboard" | "product" }) {
   const [draft, setDraft] = useState(() => ({ ...blankEntry("navbar_background"), title: "Sale" }));
-  return <ContentForm entries={[]} now={new Date()} module="product" saving={false} draft={draft}
+  return <ContentForm entries={[]} now={new Date()} module={module} saving={false} draft={draft}
     onChange={patch => setDraft(current => ({ ...current, ...patch }))}
-    onPreview={vi.fn()} onSaveDraft={() => save(buildEntryFormData(draft, { isPublished: false }))}
-    onPublish={() => save(buildEntryFormData(draft, { isPublished: true }))} />;
+    onPreview={vi.fn()} onSaveDraft={() => save(buildEntryFormData(draft, { module, imageFile: draft.imageFile, isPublished: false }))}
+    onPublish={() => save(buildEntryFormData(draft, { module, imageFile: draft.imageFile, isPublished: true }))} />;
 }
+
+it("uses dashboard promotional dimensions only on the mobile dashboard", () => {
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  const save = vi.fn();
+  const { container, rerender } = render(<Editor module="mobile_dashboard" save={save} />);
+  fireEvent.change(screen.getByLabelText(/^Zone/), { target: { value: "promotional_banner" } });
+  const ratio = () => container.querySelector<HTMLElement>(".cms-motion-preview")?.style.aspectRatio;
+  expect(screen.getByText("Recommended: 1513 × 1039 px")).toBeTruthy();
+  expect(screen.getByText("1513 × 1039 px")).toBeTruthy();
+  expect(ratio()).toBe(String(1513 / 1039));
+  rerender(<Editor module="product" save={save} />);
+  expect(screen.queryByText(/1513/)).toBeNull();
+  expect(screen.getByText("2048 × 1008 px")).toBeTruthy();
+  expect(ratio()).toBe(String(2048 / 1008));
+});
+
+it("replaces the default dashboard header without resubmitting its locked placement", () => {
+  const file = new File(["image"], "header.png", { type: "image/png" });
+  const data = buildEntryFormData({
+    ...blankEntry("navbar_background"), id: 1, isDefault: true, contentType: "image",
+  }, { module: "mobile_dashboard", imageFile: file, isPublished: true });
+  expect(data.get("image")).toBe(file);
+  expect(data.has("module")).toBe(false);
+  expect(data.has("zone")).toBe(false);
+});
+
+it("uploads the dashboard slider separately from the header", async () => {
+  const save = vi.fn();
+  const { container } = render(<Editor module="mobile_dashboard" save={save} />);
+  fireEvent.change(screen.getByLabelText(/^Zone/), { target: { value: "bottom_slider" } });
+  expect(screen.getByText("1125 \u00d7 270 px")).toBeTruthy();
+  expect(screen.getByText("771 \u00d7 168 px")).toBeTruthy();
+  const file = new File(["image"], "slider.webp", { type: "image/webp" });
+  fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [file] } });
+  await screen.findByText("Choose another image");
+  fireEvent.click(screen.getByText("Publish"));
+  const data: FormData = save.mock.calls[0][0];
+  expect(data.get("zone")).toBe("bottom_slider");
+  expect(data.get("module")).toBe("mobile_dashboard");
+  expect(data.get("image")).toBe(file);
+  expect(data.has("images[]")).toBe(false);
+  cleanup();
+  render(<Editor save={save} />);
+  expect(screen.queryByText("Bottom Slider Image")).toBeNull();
+});
 
 it.each(["offers_banner", "promotional_banner", "brand_promotional_banner"])("uploads %s images on first publish", async zone => {
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });

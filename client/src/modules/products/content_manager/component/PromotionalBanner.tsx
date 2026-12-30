@@ -3,7 +3,7 @@ import { getResolvedZones, type ContentModule } from "../api/ContentApi";
 import { fromApiEntry } from "../store/mappers";
 import type { ContentEntry, ContentZoneImage } from "../types";
 import { cmsColorToBackground } from "../utils/cmsColor";
-import { useImageDimensions } from "../utils/imageDimensions";
+import { MOBILE_DASHBOARD_PROMO_IMAGE_SPEC, useImageDimensions } from "../utils/imageDimensions";
 import {
   DEFAULT_BANNER_ASPECT_RATIO,
   DEFAULT_GRID_ASPECT_RATIO,
@@ -54,7 +54,14 @@ export default function PromotionalBanner({ module, entry: entryProp, className 
 
   const promotionalImages = extractPromotionalImages(entry).map((image) => ({
     ...image,
-    displayAspectRatio: entry.zone === "brand_promotional_banner" ? 2 : entry.zone === "offers_banner" ? 4 / 5 : undefined,
+    displayAspectRatio:
+      entry.zone === "brand_promotional_banner"
+        ? 2
+        : entry.zone === "offers_banner"
+          ? 4 / 5
+          : (module ?? entry.module) === "mobile_dashboard" && entry.zone === "promotional_banner"
+            ? MOBILE_DASHBOARD_PROMO_IMAGE_SPEC.recommendedRatio
+            : undefined,
   }));
   if (promotionalImages.length === 0) return null;
 

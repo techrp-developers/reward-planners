@@ -1,4 +1,4 @@
-.cms-motion-preview { position: relative; aspect-ratio: 2048 / 1008; overflow: hidden; }
+.cms-motion-preview { position: relative; overflow: hidden; }
 .cms-motion-preview > img { width: 100%; height: 100%; object-fit: contain; }
 .cms-motion-overlay { position: absolute; inset: 0; pointer-events: none; }
 .cms-motion-overlay span { position: absolute; }

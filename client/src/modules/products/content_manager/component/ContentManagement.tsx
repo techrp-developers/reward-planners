@@ -11,6 +11,7 @@ import { buildEntryFormData, createEntry, deactivateEntry, deleteEntry, duplicat
 import { getResolvedModules } from "../api/ModuleIconApi";
 import { fromApiEntry } from "../store/mappers";
 import { isGradientConfig, isValidHexColor } from "../utils/cmsColor";
+import { getZoneImageSpec } from "../utils/imageDimensions";
 import ContentForm from "./ContentForm";
 import ContentTable from "./ContentTable";
 import LivePreviewPanel from "./LivePreviewPanel";
@@ -77,7 +78,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
     queryFn: getResolvedModules,
   });
 
-  const startAdd = () => { setDraft(blankEntry("navbar_background")); setView("form"); };
+  const startAdd = () => { setDraft({ ...blankEntry("navbar_background"), contentType: module === "mobile_dashboard" ? "image" : "color" }); setView("form"); };
   const startEdit = async (entry: ContentEntry) => {
     if (!entry.id) return;
     try {
@@ -235,6 +236,14 @@ export default function ContentManagement({ module }: ContentManagementProps) {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Home screen content</h1>
           <p className="mt-1 text-sm text-slate-500">Manage the navbar, promotional banner and offers banner shown on the {moduleLabel} home screen.</p>
+          {module === "mobile_dashboard" && (
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
+              {([["Top header", "navbar_background"], ["Bottom slider", "bottom_slider"], ["Promotional banner", "promotional_banner"]] as const).map(([label, zone]) => {
+                const spec = getZoneImageSpec(zone, module);
+                return <span key={zone}>{label} <b>{spec.recommendedWidth} &times; {spec.recommendedHeight} px</b> ({spec.recommendedRatioLabel})</span>;
+              })}
+            </div>
+          )}
         </div>
           <div className="flex w-fit gap-1 rounded-lg border border-gray-200 bg-white p-1">
             {module === "product" && <button onClick={() => setView("sections")} className={`rounded-md px-3 py-2 text-sm font-medium ${view === "sections" ? "bg-[#852BAF] text-white" : "text-slate-600"}`}>Sections</button>}
@@ -255,6 +264,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
 
       {view === "sections" && module === "product" ? <StoreSectionsCms /> : view === "table" ? (
         <ContentTable
+          module={module}
           entries={entries}
           now={now}
           loading={loading}

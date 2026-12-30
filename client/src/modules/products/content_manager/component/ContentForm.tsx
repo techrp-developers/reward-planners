@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES } from "../utils/imageDimensions";
+import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES, getZoneImageSpec } from "../utils/imageDimensions";
 import { FiAlertTriangle, FiEye, FiSave, FiUploadCloud } from "react-icons/fi";
 import type { ContentDisplayMode, ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
-import { COLOR_PRESETS, DISPLAY_MODES, GRADIENT_PRESETS, ZONES } from "../types";
+import { COLOR_PRESETS, DISPLAY_MODES, GRADIENT_PRESETS, zonesForModule } from "../types";
 import type { ContentModule } from "../api/ContentApi";
 import { computeStatus, findConflicts } from "../store";
 import {
@@ -43,6 +43,7 @@ interface Props {
 }
 
 export default function ContentForm({ draft, entries, now, module, onChange, onSaveDraft, onPreview, onPublish, saving }: Props) {
+  const spec = getZoneImageSpec(draft.zone, module);
   const showHeaderTextColor = draft.zone === "navbar_background" && module === "mobile_dashboard";
   const showDisplayMode = draft.contentType === "image" && IMAGE_GALLERY_ZONES.includes(draft.zone);
   const headerTextColor = isValidHexColor(draft.textColor) ? draft.textColor : "#FFFFFF";
@@ -120,19 +121,20 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
             onChange={(event) => {
               const zone = event.target.value as Zone;
               setUploadError("");
-              onChange(IMAGE_GALLERY_ZONES.includes(zone)
-                ? { zone, contentType: "image", imageFile: null, imageUrl: "" }
-                : { zone, imageFiles: [], images: [] });
+              onChange({
+                zone, imageFile: null, imageUrl: "", imageFiles: [], images: [],
+                contentType: module === "mobile_dashboard" || IMAGE_GALLERY_ZONES.includes(zone) ? "image" : draft.contentType,
+              });
             }}
             className={`${inputClass} disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400`}
           >
-            {ZONES.map((zone) => <option key={zone.key} value={zone.key}>{zone.label}</option>)}
+            {zonesForModule(module).map((zone) => <option key={zone.key} value={zone.key}>{zone.label}</option>)}
           </select>
         </label>
 
         <label className={labelClass}>
           Content Type
-          <select disabled={reading} value={draft.contentType} onChange={(event) => onChange({ contentType: event.target.value as ContentKind })} className={inputClass}>
+          <select disabled={reading || draft.zone === "bottom_slider"} value={draft.contentType} onChange={(event) => onChange({ contentType: event.target.value as ContentKind })} className={inputClass}>
             <option value="color">Color</option>
             <option value="image">Image</option>
           </select>
@@ -301,6 +303,9 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
                 }}>
                 <FiUploadCloud size={25} aria-hidden="true" />
                 <span><b>Choose images</b> or drop them here</span>
+                {module === "mobile_dashboard" && draft.zone === "promotional_banner" && (
+                  <small>Recommended: {spec.recommendedWidth} × {spec.recommendedHeight} px</small>
+                )}
                 <small>{ARTWORK_LABEL} &middot; Up to 10 images</small>
                 <input aria-label="Banner images" type="file" accept={ARTWORK_ACCEPT} multiple disabled={reading || saving}
                   className="sr-only" onChange={event => {
@@ -314,7 +319,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
               {uploadError && <p role="alert" className="text-red-600">{uploadError}</p>}
               <div className="grid gap-3 sm:grid-cols-2">
                 {images.map((image, index) => <div key={index} className="min-w-0">
-                  <ImageDimensionInfo zone={draft.zone} imageUrl={image.imageUrl} file={files[index]} />
+                  <ImageDimensionInfo zone={draft.zone} module={module} imageUrl={image.imageUrl} file={files[index]} />
                   <button type="button" disabled={reading || saving} className="mt-1 text-xs text-red-600"
                     onClick={() => {
                       setUploadError("");
@@ -330,8 +335,15 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
         ) : (
           <div className="sm:col-span-2">
             <p className={labelClass}>Image</p>
+            {(showHeaderTextColor || draft.zone === "bottom_slider") && (
+              <p className="mt-1 text-xs text-slate-500">
+                {spec.typeLabel}. Use PNG or WebP at 3&times; resolution.
+                {showHeaderTextColor && " Keep decorations clear of the status bar and camera cutout."}
+              </p>
+            )}
             <ImageDimensionInfo
               zone={draft.zone}
+              module={module}
               imageUrl={draft.imageUrl}
               file={draft.imageFile}
               onSelectFile={handleImageUpload}
@@ -340,12 +352,12 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
         )}
 
         {draft.zone === "promotional_banner" && (
-          <MotionEffectFields draft={draft} onChange={onChange} />
+          <MotionEffectFields module={module} draft={draft} onChange={onChange} />
         )}
 
         {draft.contentType === "image" && (
           <div className="sm:col-span-2">
-            <AssetSpecPanel />
+            <AssetSpecPanel module={module} />
           </div>
         )}
 
@@ -378,8 +390,8 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
         </label>
 
         <label className={labelClass}>
-          CTA Text <span className="font-normal text-slate-400">(optional)</span>
-          <input value={draft.ctaText} onChange={(event) => onChange({ ctaText: event.target.value })} placeholder="e.g. Shop Now" className={inputClass} />
+          {draft.zone === "bottom_slider" ? "Slider text" : "CTA Text"} <span className="font-normal text-slate-400">(optional)</span>
+          <input value={draft.ctaText} onChange={(event) => onChange({ ctaText: event.target.value })} placeholder={draft.zone === "bottom_slider" ? "Slide to Explore" : "e.g. Shop Now"} className={inputClass} />
         </label>
 
         <label className={labelClass}>

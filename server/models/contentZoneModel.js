@@ -41,6 +41,7 @@ const ZONES = [
   "promotional_banner",
   "offers_banner",
   "brand_promotional_banner",
+  "bottom_slider",
 ];
 const IMAGE_GALLERY_ZONES = [
   "offers_banner",
@@ -125,6 +126,11 @@ class ContentZoneModel {
       if (!ZONES.includes(data.zone)) {
         errors.push(`zone must be one of: ${ZONES.join(", ")}`);
       }
+    }
+
+    if (data.zone === "bottom_slider") {
+      if (data.module !== "mobile_dashboard") errors.push("Bottom slider requires the mobile dashboard");
+      if (data.content_type !== undefined && data.content_type !== "image") errors.push("Bottom slider requires an image");
     }
 
     if (!isUpdate || data.content_type !== undefined) {
@@ -395,6 +401,7 @@ class ContentZoneModel {
     const results = {};
 
     for (const zone of ZONES) {
+      if (zone === "bottom_slider" && contentModule !== "mobile_dashboard") continue;
       results[zone] = await this.resolveActiveEntry(contentModule, zone, {
         allowDefaultFallback: zone === "navbar_background",
       });
@@ -1036,7 +1043,8 @@ class ContentZoneModel {
     validateMotion(data, existing.zone);
     this.validateEntry({
       ...data,
-      module: data.module ?? existing.module,
+      zone: existing.zone,
+      module: existing.module,
       target_type: data.target_type === undefined ? existing.target_type : data.target_type,
       target_id: data.target_id === undefined ? existing.target_id : data.target_id,
     }, { isUpdate: true });

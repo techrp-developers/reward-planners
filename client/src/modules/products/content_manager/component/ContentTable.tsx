@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { FaSpinner } from "react-icons/fa";
 import { FiChevronLeft, FiChevronRight, FiCopy, FiEdit2, FiImage, FiLock, FiPause, FiSearch, FiTrash2 } from "react-icons/fi";
 import type { ContentEntry, Status, Zone } from "../types";
-import { MOTION_EFFECTS, STATUS_META, ZONES } from "../types";
+import { MOTION_EFFECTS, STATUS_META, zonesForModule } from "../types";
 import { computeStatus } from "../store";
 import { cmsColorToBackground } from "../utils/cmsColor";
 import StatusBadge from "./StatusBadge";
@@ -13,6 +13,7 @@ const PAGE_SIZE = 8;
 const selectClass = "rounded-xl border border-slate-200 px-3 py-2.5 text-xs font-bold text-slate-600 outline-none focus:border-purple-400";
 
 interface Props {
+  module: string;
   entries: ContentEntry[];
   now: Date;
   loading?: boolean;
@@ -24,7 +25,7 @@ interface Props {
 
 const formatDate = (value: string) => (value ? new Date(value).toLocaleString("en-IN", { day: "2-digit", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "—");
 
-export default function ContentTable({ entries, now, loading, onEdit, onDuplicate, onDelete, onDeactivateNow }: Props) {
+export default function ContentTable({ module, entries, now, loading, onEdit, onDuplicate, onDelete, onDeactivateNow }: Props) {
   const [brokenImageIds, setBrokenImageIds] = useState<Set<number>>(new Set());
   const [search, setSearch] = useState("");
   const [zoneFilter, setZoneFilter] = useState<Zone | "all">("all");
@@ -68,7 +69,7 @@ export default function ContentTable({ entries, now, loading, onEdit, onDuplicat
 
         <select value={zoneFilter} onChange={(event) => { setZoneFilter(event.target.value as Zone | "all"); setPage(1); }} className={selectClass}>
           <option value="all">All Zones</option>
-          {ZONES.map((zone) => <option key={zone.key} value={zone.key}>{zone.label}</option>)}
+          {zonesForModule(module).map((zone) => <option key={zone.key} value={zone.key}>{zone.label}</option>)}
         </select>
 
         <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value as Status | "all"); setPage(1); }} className={selectClass}>
@@ -105,7 +106,7 @@ export default function ContentTable({ entries, now, loading, onEdit, onDuplicat
             )}
             {!loading && pageRows.map((entry) => {
               const status = computeStatus(entry, now);
-              const zoneLabel = ZONES.find((zone) => zone.key === entry.zone)?.label;
+              const zoneLabel = zonesForModule(module).find((zone) => zone.key === entry.zone)?.label;
               return (
                 <tr key={entry.id} className="hover:bg-slate-50/70">
                   <td className="px-5 py-3 font-semibold text-slate-500">{entry.id}</td>

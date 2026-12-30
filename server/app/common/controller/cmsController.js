@@ -1,3 +1,4 @@
+const dashboardImageSpec = require("../../../utils/dashboardImageSpec");
 const { motionValues } = require('../../../utils/contentMotion');
 const db = require('../../../config/database');
 const { contentNavigation, contentTargetIds } = require('../../../utils/contentNavigation');
@@ -83,6 +84,12 @@ const publicContentEntry = async (entry) => {
     endAt: entry.end_at,
   };
 
+  const spec = dashboardImageSpec(entry);
+  if (spec) response.imageSpec = spec;
+  if (entry.module === 'mobile_dashboard' && entry.zone === 'navbar_background') {
+    response.textColor = entry.text_color || null;
+  }
+
   if (IMAGE_GALLERY_ZONES.includes(entry.zone) && entry.content_type === 'image') {
     const allBrandImages = entry.zone === 'brand_promotional_banner'
       ? await ContentZoneModel.getAllImagesByContentId(entry.content_id)
@@ -109,6 +116,7 @@ const resolveModuleContent = async (moduleKey) => {
   for (const zone of MOBILE_CONTENT_ZONES) {
     content[zone] = await publicContentEntry(zones[zone]);
   }
+  if (moduleKey === "mobile_dashboard") content.bottom_slider = await publicContentEntry(zones.bottom_slider);
   return content;
 };
 

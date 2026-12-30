@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MOTION_EFFECTS, type ContentEntry, type MotionEffect, type MotionIntensity, type MotionSpeed } from "../types";
+import type { ContentModule } from "../api/ContentApi";
+import { formatFileSize, getZoneImageSpec } from "../utils/imageDimensions";
 import "./MotionEffectFields.css";
 
 const selectClass = "mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-purple-400";
 
-export default function MotionEffectFields({ draft, onChange }: {
+export default function MotionEffectFields({ draft, onChange, module }: {
+  module: ContentModule;
   draft: ContentEntry;
   onChange: (patch: Partial<ContentEntry>) => void;
 }) {
+  const spec = getZoneImageSpec("promotional_banner", module);
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [pageVisible, setPageVisible] = useState(!document.hidden);
@@ -30,6 +34,7 @@ export default function MotionEffectFields({ draft, onChange }: {
   const speed = { slow: 1.5, normal: 1, fast: 0.7 }[draft.motionSpeed] ?? 1;
   const effect = MOTION_EFFECTS.some(option => option.value === draft.motionEffect) ? draft.motionEffect : "none";
   const style = {
+    aspectRatio: spec.recommendedRatio,
     "--motion-duration": `${6 * speed}s`,
     animationPlayState: visible && pageVisible ? "running" : "paused",
   } as CSSProperties;
@@ -82,7 +87,9 @@ export default function MotionEffectFields({ draft, onChange }: {
           </div>
         </> : <span className="flex h-full items-center justify-center text-sm text-slate-500">Upload a banner image to preview motion.</span>}
       </div>
-      <p className="text-xs text-slate-500">Recommended size 2048 x 1008 px, under 500 KB</p>
+      <p className="text-xs text-slate-500">
+        Recommended size {spec.recommendedWidth} × {spec.recommendedHeight} px, under {module === "mobile_dashboard" ? formatFileSize(spec.maxFileSize) : "500 KB"}
+      </p>
     </div>
   );
 }
