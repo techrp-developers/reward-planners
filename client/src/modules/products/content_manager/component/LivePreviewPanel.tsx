@@ -5,6 +5,7 @@ import { getResolvedZones, type ContentModule } from "../api/ContentApi";
 import { fromApiEntry } from "../store/mappers";
 import type { ResolvedModuleIcon } from "../api/ModuleIconApi";
 import { resolveZoneEntry } from "../store";
+import { orderQuery } from "../api/exploreLayout";
 import PhoneFrame from "./PhoneFrame";
 import MobileHomePreview from "./MobileHomePreview";
 
@@ -22,6 +23,7 @@ type PreviewMode = "default" | "campaign";
 const DEVICE_WIDTHS = [360, 390, 430] as const;
 
 export default function LivePreviewPanel({ entries, draft, now, module, moduleIcons = [] }: Props) {
+  const layout = useQuery({ ...orderQuery, enabled: module === "mobile_dashboard" });
   const [mode, setMode] = useState<PreviewMode>("campaign");
   const [previewModule, setPreviewModule] = useState<string>(module);
   const [deviceWidth, setDeviceWidth] = useState<(typeof DEVICE_WIDTHS)[number]>(390);
@@ -57,7 +59,9 @@ export default function LivePreviewPanel({ entries, draft, now, module, moduleIc
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h3 className="text-sm font-black text-slate-900">Live Mobile Preview</h3>
-          <span className="text-[11px] font-semibold text-slate-400">Reward Planner Home</span>
+          <span className="text-[11px] font-semibold text-slate-400">
+            {module === "mobile_dashboard" ? "Slide or tap to preview Explore banners" : "Reward Planner Home"}
+          </span>
         </div>
 
         {!draft.isDefault && (
@@ -95,7 +99,16 @@ export default function LivePreviewPanel({ entries, draft, now, module, moduleIc
       </div>
 
       <PhoneFrame width={deviceWidth}>
-        <MobileHomePreview dashboard={module === "mobile_dashboard"} resolve={resolve} moduleIcons={moduleIcons} previewModule={previewModule} onSelectModule={setPreviewModule} />
+        <MobileHomePreview
+          key={module === "mobile_dashboard" ? draft.zone : module}
+          dashboard={module === "mobile_dashboard"}
+          order={layout.data}
+          startOnExplore={draft.zone !== "navbar_background" && draft.zone !== "bottom_slider"}
+          resolve={resolve}
+          moduleIcons={moduleIcons}
+          previewModule={previewModule}
+          onSelectModule={setPreviewModule}
+        />
       </PhoneFrame>
 
       <div className="space-y-1.5 rounded-2xl border border-slate-100 bg-white p-3">

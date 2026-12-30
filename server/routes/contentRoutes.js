@@ -67,6 +67,10 @@ const contentAdmin = [authenticateToken, authorizeRoles("admin", "vendor_manager
 const splashAdmin = [authenticateToken, authorizeRoles(SPLASH_MANAGER_ROLE, "marketing_manager")];
 // Writes to one CMS entry: an entry used by a splash campaign may only be
 // changed by a Vendor Manager (see middleware/splashLinkGuard.js).
+const exploreLayout = require("../controllers/exploreLayoutController");
+router.get("/explore-layout", ...contentAdmin, exploreLayout.getLayout);
+router.put("/explore-layout", ...contentAdmin, exploreLayout.publishLayout);
+
 const entryWrite = [...contentAdmin, guardSplashLinkedEntry];
 
 // ================================= ADMIN ROUTES =================================

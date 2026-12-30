@@ -1,7 +1,7 @@
 export type Zone = "bottom_slider" | "navbar_background" | "promotional_banner" | "offers_banner" | "brand_promotional_banner";
 export type ContentKind = "color" | "image";
 export type Status = "default" | "draft" | "scheduled" | "active" | "expired";
-export type ContentDisplayMode = "single" | "carousel" | "grid_2" | "grid_3";
+export type ContentDisplayMode = "single" | "carousel" | "grid_2" | "grid_3" | "carousel_2" | "carousel_3";
 export type ContentTargetType = "product" | "category" | "subcategory" | "service" | "service_category" | "service_bundle";
 export type GradientDirection =
   | "left-right"

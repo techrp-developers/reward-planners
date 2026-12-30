@@ -15,9 +15,10 @@ import { getZoneImageSpec } from "../utils/imageDimensions";
 import ContentForm from "./ContentForm";
 import ContentTable from "./ContentTable";
 import LivePreviewPanel from "./LivePreviewPanel";
+import ExploreLayoutEditor from "./ExploreLayoutEditor";
 import StoreSectionsCms from "./StoreSectionsCms";
 
-type View = "table" | "form" | "sections";
+type View = "table" | "form" | "sections" | "explore";
 
 interface ApiErrorBody {
   message?: string;
@@ -235,7 +236,11 @@ export default function ContentManagement({ module }: ContentManagementProps) {
       <header className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Home screen content</h1>
-          <p className="mt-1 text-sm text-slate-500">Manage the navbar, promotional banner and offers banner shown on the {moduleLabel} home screen.</p>
+          <p className="mt-1 text-sm text-slate-500">
+            {module === "mobile_dashboard"
+              ? "The header and slider appear on Home. Promotional banners, brand promotions and offers appear on Explore."
+              : `Manage the navbar, promotional banner and offers banner shown on the ${moduleLabel} home screen.`}
+          </p>
           {module === "mobile_dashboard" && (
             <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600">
               {([["Top header", "navbar_background"], ["Bottom slider", "bottom_slider"], ["Promotional banner", "promotional_banner"]] as const).map(([label, zone]) => {
@@ -246,6 +251,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
           )}
         </div>
           <div className="flex w-fit gap-1 rounded-lg border border-gray-200 bg-white p-1">
+            {module === "mobile_dashboard" && <button onClick={() => setView("explore")} className={view === "explore" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Explore layout</button>}
             {module === "product" && <button onClick={() => setView("sections")} className={`rounded-md px-3 py-2 text-sm font-medium ${view === "sections" ? "bg-[#852BAF] text-white" : "text-slate-600"}`}>Sections</button>}
             <button
               onClick={() => setView("table")}
@@ -262,7 +268,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
           </div>
       </header>
 
-      {view === "sections" && module === "product" ? <StoreSectionsCms /> : view === "table" ? (
+      {view === "explore" && module === "mobile_dashboard" ? <ExploreLayoutEditor /> : view === "sections" && module === "product" ? <StoreSectionsCms /> : view === "table" ? (
         <ContentTable
           module={module}
           entries={entries}

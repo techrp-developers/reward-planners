@@ -1,3 +1,4 @@
+const { defaultOrder, readExploreOrder } = require('../../../controllers/exploreLayoutController');
 const dashboardImageSpec = require("../../../utils/dashboardImageSpec");
 const { motionValues } = require('../../../utils/contentMotion');
 const db = require('../../../config/database');
@@ -103,6 +104,9 @@ const publicContentEntry = async (entry) => {
       imageUrl: response.imageUrl,
       sortOrder: 0,
     }] : [];
+    if (entry.module === 'mobile_dashboard' && response.images.length) {
+      response.imageUrl = response.images[0].imageUrl;
+    }
   }
 
   return response;
@@ -244,6 +248,13 @@ class CmsController {
       ]);
 
       const content = Object.fromEntries(moduleContent);
+      // Older installations may not have the layout table yet.
+      const exploreOrder = content.mobile_dashboard
+        ? await readExploreOrder().catch(error => {
+            console.error('Unable to load Explore order', error.code || error.message);
+            return defaultOrder;
+          })
+        : undefined;
 
       return res.json({
         success: true,
@@ -251,6 +262,7 @@ class CmsController {
         data: {
           modules: moduleRows.map(publicModule),
           content,
+          exploreOrder,
           fetchedAt: new Date().toISOString(),
         },
       });

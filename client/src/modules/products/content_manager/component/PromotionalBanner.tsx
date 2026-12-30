@@ -66,15 +66,19 @@ export default function PromotionalBanner({ module, entry: entryProp, className 
   if (promotionalImages.length === 0) return null;
 
   // The CMS-selected display_mode is the source of truth - never re-derived from image count.
+  const fixedGrid = (module ?? entry.module) === "mobile_dashboard";
   switch (resolveDisplayMode(entry.displayMode)) {
     case "single":
       return <SingleBanner image={promotionalImages[0]} className={className} />;
     case "grid_2":
-      return <BannerGrid images={promotionalImages} columns={2} className={className} />;
+      return <BannerGrid images={promotionalImages} fixedGrid={fixedGrid} columns={2} className={className} />;
     case "grid_3":
-      return <BannerGrid images={promotionalImages} columns={3} className={className} />;
+      return <BannerGrid images={promotionalImages} fixedGrid={fixedGrid} columns={3} className={className} />;
+    case "carousel_2":
+    case "carousel_3":
     case "carousel":
-      return <BannerCarousel images={promotionalImages} className={className} />;
+      return <BannerCarousel key={entry.displayMode} columns={entry.displayMode === "carousel_2" ? 2 : entry.displayMode === "carousel_3" ? 3 : 1}
+        images={promotionalImages} className={className} />;
   }
 }
 
@@ -133,8 +137,8 @@ const GRID_COLUMN_CLASS: Record<1 | 2 | 3, string> = {
 };
 
 /** Renders whatever images are available - fewer than `columns` shares the full width evenly instead of leaving dead space, no placeholder tiles. */
-function BannerGrid({ images, columns, className }: { images: ContentZoneImage[]; columns: 2 | 3; className: string }) {
-  const effectiveColumns = Math.min(columns, images.length) as 1 | 2 | 3;
+function BannerGrid({ images, columns, className, fixedGrid }: { fixedGrid: boolean; images: ContentZoneImage[]; columns: 2 | 3; className: string }) {
+  const effectiveColumns = fixedGrid ? columns : Math.min(columns, images.length) as 1 | 2 | 3;
 
   return (
     <div className={`grid ${GRID_COLUMN_CLASS[effectiveColumns]} gap-2.5 ${className}`}>
@@ -150,7 +154,10 @@ function BannerGrid({ images, columns, className }: { images: ContentZoneImage[]
   );
 }
 
-function BannerCarousel({ images, className }: { images: ContentZoneImage[]; className: string }) {
+function BannerCarousel({ images, className, columns }: { images: ContentZoneImage[]; className: string; columns: number }) {
+  const positions = Math.max(1, images.length - columns + 1);
+  const gap = columns > 1 ? 8 : 0;
+  const step = (width: number) => (width + gap) / columns;
   const scrollerRef = useRef<HTMLDivElement>(null);
   const rafRef = useRef<number | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
@@ -161,6 +168,17 @@ function BannerCarousel({ images, className }: { images: ContentZoneImage[]; cla
     };
   }, []);
 
+  useEffect(() => {
+    if (columns === 1 || positions <= 1 || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    const timer = window.setInterval(() => {
+      const el = scrollerRef.current;
+      if (!el?.clientWidth || document.hidden || el.matches(":hover, :focus-within, :active")) return;
+      const next = (activeIndex + 1) % positions;
+      el.scrollTo({ left: next * (el.clientWidth + gap) / columns, behavior: "smooth" });
+    }, 3500);
+    return () => window.clearInterval(timer);
+  }, [activeIndex, columns, gap, positions]);
+
   const handleScroll = () => {
     if (rafRef.current !== null) return;
 
@@ -169,8 +187,8 @@ function BannerCarousel({ images, className }: { images: ContentZoneImage[]; cla
       const el = scrollerRef.current;
       if (!el || !el.clientWidth) return;
 
-      const index = Math.round(el.scrollLeft / el.clientWidth);
-      const clamped = Math.max(0, Math.min(index, images.length - 1));
+      const index = Math.round(el.scrollLeft / step(el.clientWidth));
+      const clamped = Math.max(0, Math.min(index, positions - 1));
       setActiveIndex((prev) => (prev === clamped ? prev : clamped));
     });
   };
@@ -178,7 +196,7 @@ function BannerCarousel({ images, className }: { images: ContentZoneImage[]; cla
   const scrollToIndex = (index: number) => {
     const el = scrollerRef.current;
     if (!el) return;
-    el.scrollTo({ left: index * el.clientWidth, behavior: "smooth" });
+    el.scrollTo({ left: index * step(el.clientWidth), behavior: "smooth" });
   };
 
   return (
@@ -186,17 +204,19 @@ function BannerCarousel({ images, className }: { images: ContentZoneImage[]; cla
       <div
         ref={scrollerRef}
         onScroll={handleScroll}
+        style={{ gap }}
         className="flex snap-x snap-mandatory overflow-x-auto scroll-smooth [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {images.map((image) => (
-          <div key={image.imageId ?? image.imageUrl} className="w-full shrink-0 snap-start">
+          <div key={image.imageId ?? image.imageUrl} className="shrink-0 snap-start"
+            style={{ width: "calc((100% - " + gap * (columns - 1) + "px) / " + columns + ")" }}>
             <BannerImage image={image} fallbackAspectRatio={DEFAULT_BANNER_ASPECT_RATIO} className="w-full" />
           </div>
         ))}
       </div>
 
-      <div className="mt-2 flex items-center justify-center gap-1.5">
-        {images.map((image, index) => (
+      {positions > 1 && <div className="mx-auto mt-2 flex w-fit items-center justify-center gap-1.5 rounded-full bg-slate-700 px-2 py-1">
+        {images.slice(0, positions).map((image, index) => (
           <button
             key={image.imageId ?? image.imageUrl}
             type="button"
@@ -205,7 +225,7 @@ function BannerCarousel({ images, className }: { images: ContentZoneImage[]; cla
             className={`h-1.5 rounded-full transition-all ${index === activeIndex ? "w-4 bg-white" : "w-1.5 bg-white/40"}`}
           />
         ))}
-      </div>
+      </div>}
     </div>
   );
 }

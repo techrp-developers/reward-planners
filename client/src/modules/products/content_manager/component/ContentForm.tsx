@@ -1,8 +1,9 @@
+import BannerDisplayMode from "./BannerDisplayMode";
 import { useState } from "react";
 import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES, getZoneImageSpec } from "../utils/imageDimensions";
 import { FiAlertTriangle, FiEye, FiSave, FiUploadCloud } from "react-icons/fi";
-import type { ContentDisplayMode, ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
-import { COLOR_PRESETS, DISPLAY_MODES, GRADIENT_PRESETS, zonesForModule } from "../types";
+import type { ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
+import { COLOR_PRESETS, GRADIENT_PRESETS, zonesForModule } from "../types";
 import type { ContentModule } from "../api/ContentApi";
 import { computeStatus, findConflicts } from "../store";
 import {
@@ -123,6 +124,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
               setUploadError("");
               onChange({
                 zone, imageFile: null, imageUrl: "", imageFiles: [], images: [],
+                displayMode: IMAGE_GALLERY_ZONES.includes(zone) ? draft.displayMode : "carousel",
                 contentType: module === "mobile_dashboard" || IMAGE_GALLERY_ZONES.includes(zone) ? "image" : draft.contentType,
               });
             }}
@@ -141,16 +143,10 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
         </label>
 
         {showDisplayMode && (
-          <label className={labelClass}>
-            Display Mode
-            <select
-              value={draft.displayMode}
-              onChange={(event) => onChange({ displayMode: event.target.value as ContentDisplayMode })}
-              className={inputClass}
-            >
-              {DISPLAY_MODES.map((mode) => <option key={mode.key} value={mode.key}>{mode.label}</option>)}
-            </select>
-          </label>
+          <div className={labelClass}>
+            <BannerDisplayMode mode={draft.displayMode} dashboard={module === "mobile_dashboard"}
+              onChange={displayMode => onChange({ displayMode })} className={inputClass} />
+          </div>
         )}
 
         {draft.contentType === "color" ? (

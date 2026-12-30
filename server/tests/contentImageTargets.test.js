@@ -11,6 +11,7 @@ let productParams;
 const dbPath = require.resolve('../config/database');
 require.cache[dbPath] = { id: dbPath, filename: dbPath, loaded: true, exports: {
   async query(sql, params) {
+    if (sql.includes('FROM cms_dashboard_layouts')) return [[]];
     if (sql.includes('UPDATE content_zone_entry_images')) {
       Object.assign(images.find(image => image.image_id === Number(params[4])), { target_type: params[0], target_id: params[1], target_ids: params[2] });
       return [{ affectedRows: 1 }];
@@ -57,6 +58,8 @@ test('mobile dashboard promotional banner exposes dashboard image dimensions', a
   const originalIcons = icons.getActiveModules;
   model.resolveAllZones = async () => ({
     navbar_background: { ...entry, module: 'mobile_dashboard', zone: 'navbar_background', image_url: 'header.png' },
+    offers_banner: { ...entry, module: 'mobile_dashboard' },
+    brand_promotional_banner: { ...entry, module: 'mobile_dashboard', zone: 'brand_promotional_banner' },
     bottom_slider: { ...entry, module: 'mobile_dashboard', zone: 'bottom_slider', image_url: 'slider.webp', cta_text: 'Explore' },
     promotional_banner: {
       ...entry,
@@ -70,6 +73,12 @@ test('mobile dashboard promotional banner exposes dashboard image dimensions', a
     const res = { json(payload) { this.payload = payload; return this; }, status() { return this; } };
     await cms.getMobileContent({ query: { module: 'mobile_dashboard' } }, res);
     const { navbar_background: header, bottom_slider: slider } = res.payload.data.content.mobile_dashboard;
+    for (const zone of ['promotional_banner', 'offers_banner', 'brand_promotional_banner']) {
+      const gallery = res.payload.data.content.mobile_dashboard[zone];
+      assert.equal(gallery.images.length, 2);
+      assert.match(gallery.imageUrl, /a.png/);
+      assert.equal(gallery.imageUrl, gallery.images[0].imageUrl);
+    }
     assert.deepEqual([header.imageSpec.recommendedWidth, header.imageSpec.recommendedHeight], [1125, 270]);
     assert.deepEqual([slider.imageSpec.recommendedWidth, slider.imageSpec.recommendedHeight], [771, 168]);
     assert.equal(slider.ctaText, 'Explore');
@@ -94,4 +103,14 @@ test('bottom slider is a single dashboard image', () => {
   assert.throws(() => model.validateEntry(slider), /image_url/);
   assert.throws(() => model.validateEntry({ ...slider, module: 'product' }, { hasImageFile: true }), /mobile dashboard/);
   assert.throws(() => model.validateEntry({ ...slider, content_type: 'color', color_value: '#FFFFFF' }), /requires an image/);
+});
+
+test("dashboard galleries support both horizontal grids without changing other modules", () => {
+  for (const zone of ["offers_banner", "brand_promotional_banner", "promotional_banner"]) {
+    for (const display_mode of ["carousel_2", "carousel_3"]) {
+      const data = { module: "mobile_dashboard", zone, display_mode, title: "Sale", content_type: "image" };
+      assert.doesNotThrow(() => model.validateEntry(data));
+      assert.throws(() => model.validateEntry({ ...data, module: "service" }), /mobile dashboard/);
+    }
+  }
 });

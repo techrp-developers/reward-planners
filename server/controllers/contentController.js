@@ -265,7 +265,10 @@ const withOffersImageCount = async (entry) => {
     return entry;
 
   const rows = await ContentZoneModel.getImagesByContentId(entry.content_id);
-  return { ...entry, image_count: rows.length || (entry.image_url ? 1 : 0) };
+  const thumbnail = entry.module === "mobile_dashboard" && rows[0]?.image_url
+    ? getEntryImageUrl(rows[0].image_url)
+    : entry.image_url;
+  return { ...entry, image_url: thumbnail, image_count: rows.length || (thumbnail ? 1 : 0) };
 };
 
 const dashboardImageSpec = require("../utils/dashboardImageSpec");

@@ -49,7 +49,7 @@ const IMAGE_GALLERY_ZONES = [
   "brand_promotional_banner",
 ];
 const CONTENT_TYPES = ["color", "image"];
-const DISPLAY_MODES = ["single", "carousel", "grid_2", "grid_3"];
+const DISPLAY_MODES = ["single", "carousel", "grid_2", "grid_3", "carousel_2", "carousel_3"];
 const DEFAULT_DISPLAY_MODE = "carousel";
 const TARGET_TYPES = ["product", "category", "subcategory", "service", "service_category", "service_bundle"];
 const SERVICE_TARGETS = {
@@ -126,6 +126,11 @@ class ContentZoneModel {
       if (!ZONES.includes(data.zone)) {
         errors.push(`zone must be one of: ${ZONES.join(", ")}`);
       }
+    }
+
+    if (["carousel_2", "carousel_3"].includes(data.display_mode) &&
+        (data.module !== "mobile_dashboard" || !IMAGE_GALLERY_ZONES.includes(data.zone))) {
+      errors.push("Multi-column carousels require a mobile dashboard banner");
     }
 
     if (data.zone === "bottom_slider") {

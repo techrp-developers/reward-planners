@@ -24,6 +24,7 @@ export function extractPromotionalImages(entry: ContentEntry | null | undefined)
  */
 export function resolveDisplayMode(displayMode: ContentDisplayMode | null | undefined): ContentDisplayMode {
   return displayMode === "single" || displayMode === "carousel" || displayMode === "grid_2" || displayMode === "grid_3"
+    || displayMode === "carousel_2" || displayMode === "carousel_3"
     ? displayMode
     : "carousel";
 }
