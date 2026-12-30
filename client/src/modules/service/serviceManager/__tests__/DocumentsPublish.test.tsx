@@ -62,3 +62,32 @@ it('suggests document names used by other services and reuses their key and sett
   await user.click(screen.getByRole('button', { name: 'Publish documents' }));
   expect(mocks.save).toHaveBeenCalledWith(24, { definition: { documents: [expect.objectContaining({ document_key: 'aadhaar', document_type: 'identity', instructions: 'Front and back' })] }, token: undefined });
 });
+
+it('lets a document apply to selected variants instead of all variants', async () => {
+  const user = userEvent.setup();
+  const serviceConfig = {
+    ...config(null),
+    variants: [
+      { id: 1, title: 'New PAN', variant_code: null, status: 1 },
+      { id: 2, title: 'Business PAN', variant_code: 'PAN-B', status: 1 },
+    ],
+  };
+  mocks.config.mockResolvedValue(serviceConfig);
+  mocks.save.mockResolvedValue({ draft: { ...draft, token: '9:2:editing' }, warnings: [] });
+  render(<DocumentsTab serviceId={24} />);
+  await user.click(await screen.findByRole('button', { name: 'Add document' }));
+  await user.type(screen.getByRole('combobox', { name: 'Document name' }), 'Business proof');
+
+  const appliesTo = screen.getByRole('combobox', { name: 'Applies to' });
+  expect((appliesTo as HTMLSelectElement).value).toBe('all');
+  await user.selectOptions(appliesTo, 'selected');
+  expect(screen.getByLabelText('PAN-B — Business PAN')).toBeTruthy();
+  expect((screen.getByRole('button', { name: 'Save draft' }) as HTMLButtonElement).disabled).toBe(true);
+  await user.click(screen.getByLabelText('PAN-B — Business PAN'));
+  await user.click(screen.getByRole('button', { name: 'Save draft' }));
+
+  expect(mocks.save).toHaveBeenCalledWith(24, {
+    definition: { documents: [expect.objectContaining({ document_name: 'Business proof', applies_to_variant_ids: [2] })] },
+    token: undefined,
+  });
+});
