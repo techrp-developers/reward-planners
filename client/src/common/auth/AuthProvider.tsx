@@ -98,6 +98,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     case "vendor":
       return "vendor";
 
+    case "marketing_manager":
+      return "marketing";
     case "vendor_manager":
       return "manager";
 
@@ -132,6 +134,8 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     case "vendor":
       return "/vendor/dashboard";
 
+    case "marketing_manager":
+      return "/marketing/dashboard";
     case "vendor_manager":
       return "/manager/dashboard";
 

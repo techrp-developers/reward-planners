@@ -24,6 +24,7 @@ export function extractPromotionalImages(entry: ContentEntry | null | undefined)
  */
 export function resolveDisplayMode(displayMode: ContentDisplayMode | null | undefined): ContentDisplayMode {
   return displayMode === "single" || displayMode === "carousel" || displayMode === "grid_2" || displayMode === "grid_3"
+    || displayMode === "carousel_2" || displayMode === "carousel_3"
     ? displayMode
     : "carousel";
 }
@@ -31,5 +32,5 @@ export function resolveDisplayMode(displayMode: ContentDisplayMode | null | unde
 // Fallback aspect ratios, used only until an image's real dimensions are measured
 // client-side via useImageDimensions() - tune here if design guidance changes.
 // See ZONE_IMAGE_SPECS.promotional_banner (imageDimensions.ts) for the CMS upload guidance.
-export const DEFAULT_BANNER_ASPECT_RATIO = 2048 / 1008; // single banner & carousel slides (full content width)
+export const DEFAULT_BANNER_ASPECT_RATIO = 2048 / 1008; // product/service single banner & carousel slides
 export const DEFAULT_GRID_ASPECT_RATIO = 1; // each tile in a grid_2/grid_3 row (roughly a column width, more square)

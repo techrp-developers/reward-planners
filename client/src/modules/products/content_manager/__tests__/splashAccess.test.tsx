@@ -31,14 +31,14 @@ function openSplashRoute() {
 
 afterEach(() => { cleanup(); auth.user = null; });
 
-describe("Dynamic Splash Screens is for Vendor Managers only", () => {
+describe("Dynamic Splash Screens in the vendor and admin portals", () => {
   it("the vendor manager sidebar lists it under Content", () => {
     auth.user = user("vendor_manager");
     render(<MemoryRouter initialEntries={[routes.manager.content.product]}><ManagerSidebar /></MemoryRouter>);
     const link = screen.getByRole("link", { name: /Dynamic Splash Screens/i });
     expect(link.getAttribute("href")).toBe(SPLASH);
     expect(screen.getByRole("link", { name: /Mobile Dashboard/i })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Bus Booking" }).getAttribute("href")).toBe(routes.manager.content.busBooking);
+    expect(screen.getByRole("link", { name: /^Bus Booking$/i }).getAttribute("href")).toBe(routes.manager.content.busBooking);
   });
 
   it("the admin sidebar has no splash entry and keeps its content pages", () => {

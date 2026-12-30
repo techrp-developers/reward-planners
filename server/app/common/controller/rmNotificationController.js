@@ -116,7 +116,7 @@ async function deny(req, res, { action, reason, campaignId = null, status = 403 
   return res.status(status).json({ success: false, message: reason });
 }
 
-// Each RM manages the campaigns it created (no role sees every campaign).
+// Each sender manages the campaigns it created (no role sees every campaign).
 function canManage(user, campaign) {
   return canManagePushNotifications(user) && Number(campaign.created_by) === Number(user.user_id);
 }
@@ -299,7 +299,7 @@ class RmNotificationController {
           // Whether this server process runs the campaign scheduler.
           scheduler: (() => { const worker = campaignWorkerState(); return { running: worker.campaignWorkerEnabled, ...worker }; })(),
           permissions: {
-            // The full RM-only permission set; the dashboard renders from this.
+            // Render dashboard actions from the authenticated role permissions.
             ...notificationPermissionsFor(req.user),
             send: canSendNotifications(req.user),
             sendAllCompanies: scope.global,

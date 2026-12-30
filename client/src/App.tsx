@@ -33,6 +33,10 @@ const CleanAndRestorationEnquiryList = lazy(() => import('./modules/service/serv
 const CleanAndRestorationEnquiryDetail = lazy(() => import('./modules/service/serviceManager/CleanAndRestorationEnquiries').then(m => ({ default: m.CleanAndRestorationEnquiryDetail })));
 const ServiceLayout = lazy(() => import("./modules/service/serviceManager/ServiceLayout.tsx"));
 const ServicePartnerLayout = lazy(() => import("./modules/service/servicePartner/ServicePartnerLayout.tsx"));
+const MarketingLayout = lazy(() => import("./modules/marketing/MarketingLayout"));
+const MarketingHome = lazy(() => import("./modules/marketing/MarketingHome"));
+const MobileAds = lazy(() => import("./modules/marketing/MobileAds"));
+const MarketingAccess = lazy(() => import("./modules/marketing/MarketingAccess"));
 const RmLayout = lazy(() => import("./modules/rm/RmLayout.tsx"));
 
 /* Dashboards */
@@ -193,6 +197,8 @@ function resolveDashboardPath(role?: string) {
   switch (role) {
     case "vendor":
       return routes.vendor.dashboard;
+    case "marketing_manager":
+      return "/marketing/dashboard";
     case "vendor_manager":
       return routes.manager.dashboard;
     case "warehouse_manager":
@@ -331,6 +337,38 @@ export default function App() {
       </Route>
 
       {/* ========== MANAGER ========== */}
+      <Route element={<MarketingLayout />}>
+        <Route path="/marketing/dashboard" element={<MarketingHome />} />
+        <Route path="/marketing/mobile-ads" element={<MobileAds />} />
+        <Route path="/marketing/calendar" element={<MarketingHome view="calendar" />} />
+        <Route path="/marketing/advertisements" element={<MarketingHome view="ads" />} />
+        <Route path="/marketing/notifications" element={<NotificationManager />} />
+        <Route path="/marketing/email" element={<RmPromotions />} />
+      </Route>
+      <Route element={user?.role === "marketing_manager" ? <MarketingLayout /> : <ManagerLayout />}>
+        {/* Content */}
+        <Route path={routes.manager.content.product} element={<ContentManagement module="product" />} />
+        <Route path={routes.manager.content.service} element={<ContentManagement module="service" />} />
+        <Route path={routes.manager.content.payment} element={<ContentManagement module="payment" />} />
+        <Route path={routes.manager.content.busBooking} element={<ContentManagement module="bus_booking" />} />
+        <Route path={routes.manager.content.mobileDashboard} element={<ContentManagement module="mobile_dashboard" />} />
+        <Route path={routes.manager.content.moduleIcons} element={<ModuleIcon />} />
+        <Route path={routes.manager.content.appIcons} element={<AppIcons />} />
+        <Route path={routes.manager.content.splashscreens} element={<SplashScreens />} />
+
+        <Route path={routes.manager.posters.list} element={<PosterList />} />
+        <Route path={routes.manager.posters.create} element={<PosterEditor />} />
+        <Route path={routes.manager.posters.edit} element={<PosterEditor />} />
+        <Route path={routes.manager.flashSales.list} element={<FlashSaleList />} />
+        <Route path={routes.manager.flashSales.create} element={<FlashSaleEditor />} />
+        <Route path={routes.manager.flashSales.edit} element={<FlashSaleEditor />} />
+        <Route path={routes.manager.featuredProducts.list} element={<FeaturedCampaignList />} />
+        <Route path={routes.manager.featuredProducts.create} element={<FeaturedCampaignEditor />} />
+        <Route path={routes.manager.featuredProducts.edit} element={<FeaturedCampaignEditor />} />
+        <Route path={routes.manager.bbpsLogos} element={<BbpsLogoUpload />} />
+        <Route path={routes.manager.quizSchedule} element={<QuizScheduler />} />
+
+      </Route>
       <Route element={<ManagerLayout />}>
         <Route path={routes.manager.corporateGifting} element={<GiftingEnquiries manager />} />
         <Route path={routes.manager.celebration} element={<CelebrationRequests manager />} />
@@ -385,29 +423,6 @@ export default function App() {
           element={<AttributeManagement />}
         />
 
-        {/* Content */}
-        <Route path={routes.manager.content.product} element={<ContentManagement module="product" />} />
-        <Route path={routes.manager.content.service} element={<ContentManagement module="service" />} />
-        <Route path={routes.manager.content.payment} element={<ContentManagement module="payment" />} />
-        <Route path={routes.manager.content.busBooking} element={<ContentManagement module="bus_booking" />} />
-        <Route path={routes.manager.content.mobileDashboard} element={<ContentManagement module="mobile_dashboard" />} />
-        <Route path={routes.manager.content.moduleIcons} element={<ModuleIcon />} />
-        <Route path={routes.manager.content.appIcons} element={<AppIcons />} />
-        {/* Inside ManagerLayout, which admits only vendor_manager. */}
-        <Route path={routes.manager.content.splashscreens} element={<SplashScreens />} />
-
-        <Route path={routes.manager.posters.list} element={<PosterList />} />
-        <Route path={routes.manager.posters.create} element={<PosterEditor />} />
-        <Route path={routes.manager.posters.edit} element={<PosterEditor />} />
-        <Route path={routes.manager.flashSales.list} element={<FlashSaleList />} />
-        <Route path={routes.manager.flashSales.create} element={<FlashSaleEditor />} />
-        <Route path={routes.manager.flashSales.edit} element={<FlashSaleEditor />} />
-        <Route path={routes.manager.featuredProducts.list} element={<FeaturedCampaignList />} />
-        <Route path={routes.manager.featuredProducts.create} element={<FeaturedCampaignEditor />} />
-        <Route path={routes.manager.featuredProducts.edit} element={<FeaturedCampaignEditor />} />
-        <Route path={routes.manager.bbpsLogos} element={<BbpsLogoUpload />} />
-        <Route path={routes.manager.quizSchedule} element={<QuizScheduler />} />
-
         {/* Orders */}
         <Route path={routes.manager.orders.orderList} element={<OrderList />} />
         <Route path={routes.manager.orders.returns} element={<VendorReturnRequests manager />} />
@@ -451,6 +466,7 @@ export default function App() {
 
       {/* ========== ADMIN ========== */}
       <Route element={<AdminLayout />}>
+        <Route path="/admin/marketing" element={<MarketingAccess />} />
         <Route path={routes.admin.dashboard} element={<AdminDashboard />} />
         {/* Push notifications are RM-only; an old admin link shows Access denied. */}
         <Route path={routes.admin.notifications} element={<NotificationAccessDenied />} />

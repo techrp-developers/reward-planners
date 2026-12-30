@@ -82,18 +82,16 @@ export default function CompanyEmployees() {
   if (loading) return <div className="flex min-h-[60vh] items-center justify-center"><div className="h-11 w-11 animate-spin rounded-full border-3 border-transparent border-r-[#FC3F78] border-t-[#852BAF]" /></div>;
   return <div className="mx-auto max-w-7xl space-y-6">
     <Link to="/rm/employees" className="inline-flex items-center gap-2 text-sm font-bold text-[#852BAF] hover:underline"><FiArrowLeft /> Back to companies</Link>
-    <section className="flex flex-col gap-4 rounded-2xl border border-purple-100 bg-white/70 p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-4">{company?.company_logo ? <img src={company.company_logo} alt="" className="h-12 w-12 rounded-2xl border object-contain" /> : <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-50 text-[#852BAF]"><FiBriefcase /></span>}<div><h1 className="text-2xl font-semibold text-gray-900">{company?.company_name ?? "Company Employees"}</h1><p className="text-xs text-gray-500">{company?.company_email || "No company email"} · {company?.company_phone || "No company phone"}</p></div></div><span className="inline-flex items-center gap-2 rounded-xl bg-purple-50 px-3 py-2 text-xs font-bold text-[#852BAF]"><FiUsers /> {filtered.length} employees</span></section>
-    {company && companyId && (
-      <div className="flex flex-wrap justify-end gap-3">
-        <EmployeeActions key={companyId} companyId={companyId}
-          companies={[{ company_id: Number(companyId), company_name: company.company_name }]}
-          onAdded={() => {
+    <section className="flex flex-col gap-4 rounded-2xl border border-purple-100 bg-white/70 p-5 shadow-sm sm:flex-row sm:items-center sm:justify-between"><div className="flex items-center gap-4">{company?.company_logo ? <img src={company.company_logo} alt="" className="h-12 w-12 rounded-2xl border object-contain" /> : <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-purple-50 text-[#852BAF]"><FiBriefcase /></span>}<div><h1 className="text-2xl font-semibold text-gray-900">{company?.company_name ?? "Company Employees"}</h1><p className="text-xs text-gray-500">{company?.company_email || "No company email"} · {company?.company_phone || "No company phone"}</p></div></div><div className="flex flex-wrap items-center gap-2">
+      {company && companyId && (
+        <EmployeeActions key={companyId} companies={[{ company_id: Number(companyId), company_name: company.company_name }]}
+          fixedCompanyId={companyId} onAdded={() => {
             setSearch("");
             setTab("not-activated");
             void load();
           }} />
-      </div>
-    )}
+      )}
+      <span className="inline-flex items-center gap-2 rounded-xl bg-purple-50 px-3 py-2 text-xs font-bold text-[#852BAF]"><FiUsers /> {filtered.length} employees</span></div></section>
     <section className="overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-sm">
       <div className="flex flex-col gap-4 border-b p-4 xl:flex-row xl:items-center xl:justify-between"><div className="inline-flex w-fit flex-wrap gap-1 rounded-xl bg-gray-100 p-1"><button type="button" aria-pressed={tab === "activated"} onClick={() => setTab("activated")} className={`rounded-lg px-4 py-2 text-sm font-bold ${tab === "activated" ? "bg-white text-emerald-700 shadow-sm" : "text-gray-500"}`}>App activated ({activated})</button><button type="button" aria-pressed={tab === "not-activated"} onClick={() => setTab("not-activated")} className={`rounded-lg px-4 py-2 text-sm font-bold ${tab === "not-activated" ? "bg-white text-amber-700 shadow-sm" : "text-gray-500"}`}>Awaiting app activation ({awaitingActivation})</button><button type="button" aria-pressed={tab === "inactive"} onClick={() => setTab("inactive")} className={`rounded-lg px-4 py-2 text-sm font-bold ${tab === "inactive" ? "bg-white text-[#852BAF] shadow-sm" : "text-gray-500"}`}>Former / inactive staff ({inactive})</button></div><label className="relative block w-full xl:w-80 xl:shrink-0"><FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" /><input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search employees..." className="w-full rounded-xl border bg-gray-50 py-2.5 pl-10 pr-4 text-sm outline-none focus:border-[#852BAF]" /></label></div>
       <p className="border-b border-gray-100 px-5 py-3 text-xs text-gray-500">

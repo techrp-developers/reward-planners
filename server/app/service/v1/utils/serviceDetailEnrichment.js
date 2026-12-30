@@ -6,6 +6,7 @@ const db = require('../../../../config/database');
 const { priceVariants, startingPrice, alignLegacyVariantFields, sameType } = require('./catalogPricing');
 const { walletCapability, activeDocumentsSql } = require('./serviceReadinessSchema');
 const { resolveDocuments } = require('./serviceBookingForm');
+const { customVariantIds, appliesToVariant } = require('./serviceDocumentModes');
 const { createSupportTrustModel } = require('../models/serviceSupportTrustModel');
 
 const norm = value => JSON.stringify(value ?? null).toLowerCase().replace(/\s+/g, ' ').replace(/[“”]/g, '"').trim();
@@ -32,6 +33,7 @@ async function enrichServiceDetail({ service, variants = [], serviceSections = n
   const wallet = await walletCapability(conn);
   const prices = await priceVariants(variants.map(v => v.id), conn, { wallet });
   const [docs] = await conn.query(`SELECT * FROM service_documents WHERE service_id=?${await activeDocumentsSql(conn)} ORDER BY sort_order, id`, [service.id]);
+  const customizedVariants = await customVariantIds(conn, service.id);
   const supportTrust = createSupportTrustModel(conn);
   const support = await supportTrust.effectiveSupport(conn, { serviceId: service.id, categoryId: service.category_id || null });
   const trust = await supportTrust.approvedClaims(conn, { serviceId: service.id, categoryId: service.category_id || null });
@@ -40,9 +42,8 @@ async function enrichServiceDetail({ service, variants = [], serviceSections = n
     alignLegacyVariantFields(variant, pricing);
     if (pricing?.enquiry_only) variant.customer_pricing = pricing;
     // Documents requested after payment for this variant (conditional ones depend on booking answers).
-    variant.effective_documents = resolveDocuments(docs, { variantId: variant.id, answers: {} });
-    variant.conditional_documents = docs.filter(doc => doc.requirement_type === 'conditional' && doc.condition_rule)
-      .filter(doc => { const scope = JSON.parse(doc.applies_to_variant_ids || 'null'); return !Array.isArray(scope) || !scope.length || scope.includes(Number(variant.id)); })
+    variant.effective_documents = resolveDocuments(docs, { variantId: variant.id, answers: {}, custom_variant_ids: customizedVariants });
+    variant.conditional_documents = docs.filter(doc => doc.requirement_type === 'conditional' && doc.condition_rule && appliesToVariant(doc, variant.id, customizedVariants))
       .map(doc => ({ document_key: doc.document_key, document_name: doc.document_name, condition_note: doc.condition_note || 'Depends on your booking details' }));
     // Only approved, evidenced statistics; legacy unapproved section values are not shown.
     variant.trust_stats = trust;

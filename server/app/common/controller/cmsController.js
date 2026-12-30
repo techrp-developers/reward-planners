@@ -1,4 +1,6 @@
 const catalogCache = require("../../../services/catalogCache");
+const { defaultOrder, readExploreOrder } = require('../../../controllers/exploreLayoutController');
+const dashboardImageSpec = require("../../../utils/dashboardImageSpec");
 const { motionValues } = require('../../../utils/contentMotion');
 const db = require('../../../config/database');
 const { contentNavigation, contentTargetIds } = require('../../../utils/contentNavigation');
@@ -84,6 +86,12 @@ const publicContentEntry = async (entry) => {
     endAt: entry.end_at,
   };
 
+  const spec = dashboardImageSpec(entry);
+  if (spec) response.imageSpec = spec;
+  if (entry.module === 'mobile_dashboard' && entry.zone === 'navbar_background') {
+    response.textColor = entry.text_color || null;
+  }
+
   if (IMAGE_GALLERY_ZONES.includes(entry.zone) && entry.content_type === 'image') {
     const allBrandImages = entry.zone === 'brand_promotional_banner'
       ? await ContentZoneModel.getAllImagesByContentId(entry.content_id)
@@ -97,6 +105,9 @@ const publicContentEntry = async (entry) => {
       imageUrl: response.imageUrl,
       sortOrder: 0,
     }] : [];
+    if (entry.module === 'mobile_dashboard' && response.images.length) {
+      response.imageUrl = response.images[0].imageUrl;
+    }
   }
 
   return response;
@@ -128,6 +139,7 @@ const buildModuleContent = async (moduleKey) => {
   for (const zone of MOBILE_CONTENT_ZONES) {
     content[zone] = await publicContentEntry(zones[zone]);
   }
+  if (moduleKey === "mobile_dashboard") content.bottom_slider = await publicContentEntry(zones.bottom_slider);
   return content;
 };
 
@@ -255,6 +267,13 @@ class CmsController {
       ]);
 
       const content = Object.fromEntries(moduleContent);
+      // Older installations may not have the layout table yet.
+      const exploreOrder = content.mobile_dashboard
+        ? await readExploreOrder().catch(error => {
+            console.error('Unable to load Explore order', error.code || error.message);
+            return defaultOrder;
+          })
+        : undefined;
 
       return res.json({
         success: true,
@@ -262,6 +281,7 @@ class CmsController {
         data: {
           modules: moduleRows.map(publicModule),
           content,
+          exploreOrder,
           fetchedAt: new Date().toISOString(),
         },
       });

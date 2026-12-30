@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { lazy, StrictMode, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -24,8 +24,11 @@ const queryClient = new QueryClient({
   },
 });
 
+const EmployeeOffers = lazy(() => import("./modules/marketing/EmployeeOffers"));
+const employeePage = window.location.pathname.replace(/\/$/, "") === "/crm/employee-offers";
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
+    {employeePage ? <Suspense fallback={<p>Loading offers…</p>}><EmployeeOffers /></Suspense> :
     <QueryClientProvider client={queryClient}>
       <BrowserRouter basename="/crm">
         <AuthProvider>
@@ -35,6 +38,6 @@ createRoot(document.getElementById("root")!).render(
           </NotificationProvider>
         </AuthProvider>
       </BrowserRouter>
-    </QueryClientProvider>
+    </QueryClientProvider>}
   </StrictMode>
 );

@@ -72,6 +72,7 @@ export interface ListEntriesResult {
 }
 
 export interface ResolvedZonesResult {
+  bottom_slider?: ApiContentEntry | null;
   navbar_background: ApiContentEntry | null;
   promotional_banner: ApiContentEntry | null;
   offers_banner: ApiContentEntry | null;
@@ -94,7 +95,7 @@ export interface ProductSelection {
   allProducts?: boolean;
   contentId: number;
   imageId: number | null;
-  zone: Zone | "splash";
+  zone: Zone | "splash" | "featured" | "flash_sale" | "poster" | "dashboard_poster";
   title: string;
   products: ContentTargetOption[];
 }
@@ -159,8 +160,11 @@ export const buildEntryFormData = (
 ): FormData => {
   const fd = new FormData();
 
-  fd.append("module", opts.module ?? MODULE);
-  fd.append("zone", draft.zone);
+  // The API locks the placement of default entries, including the dashboard header.
+  if (!draft.id || !draft.isDefault) {
+    fd.append("module", opts.module ?? MODULE);
+    fd.append("zone", draft.zone);
+  }
   fd.append("content_type", draft.contentType);
   fd.append("display_mode", draft.displayMode);
   if (draft.zone === "promotional_banner") {

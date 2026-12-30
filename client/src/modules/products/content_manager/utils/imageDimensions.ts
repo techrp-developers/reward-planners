@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import type { ContentModule } from "../api/ContentApi";
 import type { Zone } from "../types";
 
 /** Artwork formats accepted by splash screens and CMS banners. Keep in sync with ARTWORK_FORMATS in server/services/splashscreenService.js. */
@@ -26,6 +27,14 @@ export type ImageZoneSpec = {
 // Design guidance only - the CMS never crops/forces an upload to these exact
 // pixels. See ratioStatus() below for the actual (tolerant) validation.
 export const ZONE_IMAGE_SPECS: Record<Zone, ImageZoneSpec> = {
+  bottom_slider: {
+    recommendedWidth: 771,
+    recommendedHeight: 168,
+    recommendedRatio: 771 / 168,
+    recommendedRatioLabel: "4.59:1",
+    maxFileSize: 500 * 1024,
+    typeLabel: "Background only, without slider text or button",
+  },
   navbar_background: {
     recommendedWidth: 1317,
     recommendedHeight: 551,
@@ -59,6 +68,32 @@ export const ZONE_IMAGE_SPECS: Record<Zone, ImageZoneSpec> = {
     typeLabel: "Offer / card",
   },
 };
+
+export const MOBILE_DASHBOARD_PROMO_IMAGE_SPEC: ImageZoneSpec = {
+  recommendedWidth: 1513,
+  recommendedHeight: 1039,
+  recommendedRatio: 1513 / 1039,
+  recommendedRatioLabel: "1.46:1",
+  maxFileSize: 800 * 1024,
+  typeLabel: "Dashboard promotional banner",
+};
+
+const dashboardHeader: ImageZoneSpec = {
+  ...ZONE_IMAGE_SPECS.navbar_background,
+  recommendedWidth: 1125,
+  recommendedHeight: 270,
+  recommendedRatio: 1125 / 270,
+  recommendedRatioLabel: "4.17:1",
+  typeLabel: "Background only, without greeting text",
+};
+
+export function getZoneImageSpec(zone: Zone, module?: ContentModule): ImageZoneSpec {
+  if (module === "mobile_dashboard" && zone === "navbar_background") return dashboardHeader;
+  if (module === "mobile_dashboard" && zone === "promotional_banner") {
+    return MOBILE_DASHBOARD_PROMO_IMAGE_SPEC;
+  }
+  return ZONE_IMAGE_SPECS[zone];
+}
 
 const RATIO_TOLERANCE = 0.03;
 

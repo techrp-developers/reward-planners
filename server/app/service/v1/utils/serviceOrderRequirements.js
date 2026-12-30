@@ -5,6 +5,7 @@
 // exactly as before.
 const { bookingSchemaReady } = require('./serviceBookingSchema');
 const { resolveDocuments } = require('./serviceBookingForm');
+const { customVariantIds, appliesToVariant } = require('./serviceDocumentModes');
 
 const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
 
@@ -26,10 +27,12 @@ async function requirementsForParent(conn, parentOrderId, { userId = null } = {}
     if (!Array.isArray(docs)) {
       if (!live.has(order.service_id)) {
         const [rows] = await conn.query('SELECT * FROM service_documents WHERE service_id = ?', [order.service_id]);
-        live.set(order.service_id, rows);
+        const customizedVariants = await customVariantIds(conn, order.service_id);
+        live.set(order.service_id, { rows, customizedVariants });
       }
       // Legacy behaviour: every document of the service, mandatory by is_mandatory.
-      docs = legacyDocs(live.get(order.service_id));
+      const current = live.get(order.service_id);
+      docs = legacyDocs(current.rows.filter(doc => appliesToVariant(doc, order.variant_id, current.customizedVariants)));
     }
     for (const doc of docs) {
 
@@ -63,13 +66,14 @@ function legacyDocs(rows) {
  */
 async function freezeLegacyRequirements(conn, serviceId) {
   if (!(await bookingSchemaReady(conn))) return 0;
-  const [orders] = await conn.query(`SELECT so.id, so.parent_order_id, so.user_id FROM service_orders so
+  const [orders] = await conn.query(`SELECT so.id, so.parent_order_id, so.user_id, so.variant_id FROM service_orders so
     LEFT JOIN service_order_booking_details bd ON bd.service_order_id = so.id
     WHERE so.service_id = ? AND bd.id IS NULL FOR UPDATE`, [serviceId]);
   if (!orders.length) return 0;
   const [rows] = await conn.query('SELECT * FROM service_documents WHERE service_id = ?', [serviceId]);
-  const documents = JSON.stringify(legacyDocs(rows));
+  const customizedVariants = await customVariantIds(conn, serviceId);
   for (const order of orders) {
+    const documents = JSON.stringify(legacyDocs(rows.filter(doc => appliesToVariant(doc, order.variant_id, customizedVariants))));
     await conn.query('INSERT INTO service_order_booking_details (service_order_id,parent_order_id,user_id,document_requirements) VALUES (?,?,?,?)', [order.id, order.parent_order_id, order.user_id, documents]);
   }
   return orders.length;

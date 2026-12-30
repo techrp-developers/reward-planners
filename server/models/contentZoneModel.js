@@ -41,6 +41,7 @@ const ZONES = [
   "promotional_banner",
   "offers_banner",
   "brand_promotional_banner",
+  "bottom_slider",
 ];
 const IMAGE_GALLERY_ZONES = [
   "offers_banner",
@@ -48,7 +49,7 @@ const IMAGE_GALLERY_ZONES = [
   "brand_promotional_banner",
 ];
 const CONTENT_TYPES = ["color", "image"];
-const DISPLAY_MODES = ["single", "carousel", "grid_2", "grid_3"];
+const DISPLAY_MODES = ["single", "carousel", "grid_2", "grid_3", "carousel_2", "carousel_3"];
 const DEFAULT_DISPLAY_MODE = "carousel";
 const TARGET_TYPES = ["product", "category", "subcategory", "service", "service_category", "service_bundle"];
 const SERVICE_TARGETS = {
@@ -125,6 +126,16 @@ class ContentZoneModel {
       if (!ZONES.includes(data.zone)) {
         errors.push(`zone must be one of: ${ZONES.join(", ")}`);
       }
+    }
+
+    if (["carousel_2", "carousel_3"].includes(data.display_mode) &&
+        (data.module !== "mobile_dashboard" || !IMAGE_GALLERY_ZONES.includes(data.zone))) {
+      errors.push("Multi-column carousels require a mobile dashboard banner");
+    }
+
+    if (data.zone === "bottom_slider") {
+      if (data.module !== "mobile_dashboard") errors.push("Bottom slider requires the mobile dashboard");
+      if (data.content_type !== undefined && data.content_type !== "image") errors.push("Bottom slider requires an image");
     }
 
     if (!isUpdate || data.content_type !== undefined) {
@@ -395,6 +406,7 @@ class ContentZoneModel {
     const results = {};
 
     for (const zone of ZONES) {
+      if (zone === "bottom_slider" && contentModule !== "mobile_dashboard") continue;
       results[zone] = await this.resolveActiveEntry(contentModule, zone, {
         allowDefaultFallback: zone === "navbar_background",
       });
@@ -423,27 +435,52 @@ class ContentZoneModel {
     const size = 20;
     const offset = Number.isSafeInteger(page) && page > 0 && page < 1000000 ? (page - 1) * size : 0;
     const [entries] = await db.query(
-      `SELECT content_id, title, zone, target_type, target_id, target_ids,
+      `SELECT * FROM (
+       SELECT content_id, title, zone, target_type, target_id, target_ids, 0 AS is_campaign,
               ${regular ? 'NOT (' + regular + ')' : '0'} AS splash
        FROM content_zone_entries
        WHERE module IN ('product','mobile_dashboard')
          AND zone IN ('promotional_banner','offers_banner','brand_promotional_banner')
-         AND title LIKE ?
          ${regular && !includeSplash ? 'AND ' + regular : ''}
          AND (target_type='product' OR EXISTS (
            SELECT 1 FROM content_zone_entry_images i WHERE i.content_id=content_zone_entries.content_id
              AND i.is_active=1 AND i.target_type='product'))
-       ORDER BY content_id DESC LIMIT ? OFFSET ?`,
+       UNION ALL
+       SELECT c.campaign_id, c.title, c.campaign_type, NULL, NULL, NULL, 1, 0
+       FROM campaigns c
+       WHERE c.module = 'product' AND (
+         (c.campaign_type = 'featured' AND EXISTS (
+           SELECT 1 FROM campaign_featured_products f WHERE f.campaign_id = c.campaign_id))
+         OR (c.campaign_type IN ('flash_sale','poster','dashboard_poster') AND EXISTS (
+           SELECT 1 FROM campaign_items ci WHERE ci.campaign_id = c.campaign_id))
+       )
+       ) sources WHERE title LIKE ?
+       ORDER BY content_id DESC, is_campaign DESC LIMIT ? OFFSET ?`,
       ['%' + search + '%', size + 1, offset],
     );
     if (!entries.length) return { selections: [], more: false };
     const batch = entries.slice(0, size);
-    const [images] = await db.query(
+    const contentIds = batch.filter(row => !Number(row.is_campaign)).map(row => row.content_id);
+    const campaignIds = batch.filter(row => Number(row.is_campaign)).map(row => row.content_id);
+    const [items] = campaignIds.length ? await db.query(
+      `SELECT campaign_id, product_id, display_order AS position_index, 1 AS featured
+       FROM campaign_featured_products WHERE campaign_id IN (?)
+       UNION ALL
+       SELECT campaign_id, product_id, id, 0 FROM campaign_items WHERE campaign_id IN (?)
+       ORDER BY campaign_id, position_index, product_id`,
+      [campaignIds, campaignIds],
+    ) : [[]];
+    const [images] = contentIds.length ? await db.query(
       `SELECT content_id, image_id, target_id, target_ids FROM content_zone_entry_images
        WHERE content_id IN (?) AND is_active=1 AND target_type='product' ORDER BY sort_order,image_id`,
-      [batch.map(row => row.content_id)],
-    );
+      [contentIds],
+    ) : [[]];
     const groups = batch.flatMap(entry => {
+      if (Number(entry.is_campaign)) {
+        const ids = items.filter(item => item.campaign_id === entry.content_id &&
+          Boolean(Number(item.featured)) === (entry.zone === "featured")).map(item => Number(item.product_id));
+        return [{ contentId: entry.content_id, title: entry.title, zone: entry.zone, imageId: null, ids: [...new Set(ids)] }];
+      }
       const sources = images.filter(image => image.content_id === entry.content_id);
       if (entry.target_type === 'product') sources.unshift(entry);
       const lists = sources.map(source => ({
@@ -1011,7 +1048,8 @@ class ContentZoneModel {
     validateMotion(data, existing.zone);
     this.validateEntry({
       ...data,
-      module: data.module ?? existing.module,
+      zone: existing.zone,
+      module: existing.module,
       target_type: data.target_type === undefined ? existing.target_type : data.target_type,
       target_id: data.target_id === undefined ? existing.target_id : data.target_id,
     }, { isUpdate: true });

@@ -9,7 +9,7 @@ const { authenticateToken, authorizeRoles } = require("../middleware/auth");
 router.get(
   "/redirect-targets",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.getRedirectTargets,
 );
 
@@ -17,7 +17,7 @@ router.get(
 router.post(
   "/campaigns",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   uploadCampaignImage,
   campaignController.createCampaign,
 );
@@ -26,7 +26,7 @@ router.post(
 router.get(
   "/campaigns",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.getCampaigns,
 );
 
@@ -34,7 +34,7 @@ router.get(
 router.get(
   "/campaigns/:id",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.getCampaignById,
 );
 
@@ -42,7 +42,7 @@ router.get(
 router.put(
   "/campaigns/:id",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   uploadCampaignImage,
   campaignController.updateCampaign,
 );
@@ -51,7 +51,7 @@ router.put(
 router.patch(
   "/campaigns/:id/status",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.updateStatus,
 );
 
@@ -59,7 +59,7 @@ router.patch(
 router.delete(
   "/campaigns/:id",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.deleteCampaign,
 );
 
@@ -67,28 +67,28 @@ router.delete(
 router.get(
   "/campaigns/:id/items",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.getCampaignItems,
 );
 
 router.get(
   "/featured-products/search",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.searchFeaturedProductOptions,
 );
 
 router.get(
   "/campaigns/:id/featured-products",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.getFeaturedProducts,
 );
 
 router.put(
   "/campaigns/:id/featured-products",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.saveFeaturedProducts,
 );
 
@@ -96,7 +96,7 @@ router.put(
 router.get(
   "/campaigns/:id/available-variants",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.getAvailableVariants,
 );
 
@@ -104,7 +104,7 @@ router.get(
 router.post(
   "/campaigns/:id/items",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.addCampaignItems,
 );
 
@@ -112,7 +112,7 @@ router.post(
 router.post(
   "/campaigns/:id/items/bulk",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.bulkAddCampaignItems,
 );
 
@@ -120,7 +120,7 @@ router.post(
 router.put(
   "/campaigns/:id/items/:variantId",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.updateCampaignItem,
 );
 
@@ -128,7 +128,7 @@ router.put(
 router.delete(
   "/campaigns/:id/items/:variantId",
   authenticateToken,
-  authorizeRoles("vendor_manager", "admin"),
+  authorizeRoles("vendor_manager", "marketing_manager", "admin"),
   campaignController.removeCampaignItem,
 );
 

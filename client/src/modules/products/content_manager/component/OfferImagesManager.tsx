@@ -7,11 +7,11 @@ import { FiAlertTriangle, FiArrowLeft, FiArrowRight, FiCheckCircle, FiPlus, FiTr
 import { toast } from "sonner";
 import type { ContentTargetType, ContentZoneImage, Zone } from "../types";
 import { addEntryImages, deleteEntryImage, reorderEntryImages, setEntryImageActive } from "../api/ContentApi";
-import { ARTWORK_ACCEPT, ARTWORK_LABEL, aspectRatioLabel, ratioStatus, useImageDimensions, ZONE_IMAGE_SPECS } from "../utils/imageDimensions";
+import { ARTWORK_ACCEPT, ARTWORK_LABEL, aspectRatioLabel, getZoneImageSpec, ratioStatus, useImageDimensions } from "../utils/imageDimensions";
 
 
-function OfferImageThumb({ image, order, zone }: { image: ContentZoneImage; order: number; zone: Zone }) {
-  const SPEC = ZONE_IMAGE_SPECS[zone];
+function OfferImageThumb({ image, order, zone, module }: { image: ContentZoneImage; order: number; zone: Zone; module: ContentModule }) {
+  const SPEC = getZoneImageSpec(zone, module);
   const dims = useImageDimensions(image.imageUrl);
   const status = dims ? ratioStatus(dims.width / dims.height, SPEC.recommendedRatio) : null;
 
@@ -57,7 +57,7 @@ interface Props {
 export default function OfferImagesManager({ module = "product", contentId, images, onChange, allowActivation = false, zone = "offers_banner" }: Props) {
   const [editingImageId, setEditingImageId] = useState<number | null>(null);
   const editingImage = images.find(image => image.imageId === editingImageId);
-  const SPEC = ZONE_IMAGE_SPECS[zone];
+  const SPEC = getZoneImageSpec(zone, module);
   const [uploading, setUploading] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -138,7 +138,7 @@ export default function OfferImagesManager({ module = "product", contentId, imag
       <div className="mt-3 flex flex-wrap gap-3">
         {sorted.map((image, index) => (
           <div key={image.imageId ?? image.imageUrl} className="w-32 shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-white">
-            <OfferImageThumb image={image} order={index + 1} zone={zone} />
+            <OfferImageThumb image={image} order={index + 1} zone={zone} module={module} />
             {(module === "product" || module === "service" || module === "mobile_dashboard") && <button type="button" disabled={busy || image.imageId == null} onClick={() => setEditingImageId(image.imageId)} className="w-full px-1 py-2 text-xs font-semibold text-purple-700">{image.targetType ? "Edit destination" : "Set destination"}</button>}
             {image.isActive === false && <p className="text-center text-xs text-slate-500">Inactive</p>}
             {allowActivation && <button type="button" disabled={busy || image.imageId == null} className="w-full py-1 text-xs font-semibold" onClick={async () => {

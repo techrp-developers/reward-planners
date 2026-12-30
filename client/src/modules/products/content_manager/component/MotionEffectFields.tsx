@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { MOTION_EFFECTS, type ContentEntry, type MotionEffect, type MotionIntensity, type MotionSpeed } from "../types";
+import type { ContentModule } from "../api/ContentApi";
+import { formatFileSize, getZoneImageSpec } from "../utils/imageDimensions";
 import "./MotionEffectFields.css";
 
 const selectClass = "mt-2 w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-purple-400";
 
-export default function MotionEffectFields({ draft, onChange }: {
+export default function MotionEffectFields({ draft, onChange, module }: {
+  module: ContentModule;
   draft: ContentEntry;
   onChange: (patch: Partial<ContentEntry>) => void;
 }) {
+  const spec = getZoneImageSpec("promotional_banner", module);
   const ref = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
   const [pageVisible, setPageVisible] = useState(!document.hidden);
@@ -22,16 +26,21 @@ export default function MotionEffectFields({ draft, onChange }: {
     };
   }, []);
 
+  const [previewIndex, setPreviewIndex] = useState(0);
+  const gallery = draft.images?.filter(image => image.imageUrl) ?? [];
+  const current = Math.min(previewIndex, Math.max(0, gallery.length - 1));
+  const artwork = draft.contentType === "image" ? gallery[current]?.imageUrl || draft.imageUrl : "";
   const count = { low: 3, medium: 6, high: 10 }[draft.motionIntensity] ?? 6;
   const speed = { slow: 1.5, normal: 1, fast: 0.7 }[draft.motionSpeed] ?? 1;
   const effect = MOTION_EFFECTS.some(option => option.value === draft.motionEffect) ? draft.motionEffect : "none";
   const style = {
+    aspectRatio: spec.recommendedRatio,
     "--motion-duration": `${6 * speed}s`,
     animationPlayState: visible && pageVisible ? "running" : "paused",
   } as CSSProperties;
 
   return (
-    <div className="sm:col-span-2 space-y-4">
+    <div className="cms-motion-fields sm:col-span-2 space-y-4">
       <div className="grid gap-4 sm:grid-cols-3">
         <label className="text-xs font-bold text-slate-500">
           Motion Effect
@@ -54,10 +63,16 @@ export default function MotionEffectFields({ draft, onChange }: {
           </label>
         </>}
       </div>
-      <p className="text-xs font-bold text-slate-500">Motion Preview</p>
-      <div ref={ref} className="cms-motion-preview rounded-2xl bg-slate-100" data-effect={draft.contentType === "image" && draft.imageUrl ? effect : "none"} style={style}>
-        {draft.contentType === "image" && draft.imageUrl ? <>
-          <img src={draft.imageUrl} alt="Promotional banner motion preview" />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-sm font-semibold">Motion preview</span>
+        {gallery.length > 1 && <select aria-label="Preview banner" value={current} className="rounded-lg border p-2 text-xs"
+          onChange={event => setPreviewIndex(Number(event.target.value))}>
+          {gallery.map((_, i) => <option key={i} value={i}>Image {i + 1} of {gallery.length}</option>)}
+        </select>}
+      </div>
+      <div ref={ref} className="cms-motion-preview rounded-2xl bg-slate-100" data-empty={!artwork} data-effect={artwork ? effect : "none"} style={style}>
+        {artwork ? <>
+          <img src={artwork} alt="Promotional banner motion preview" />
           <div key={`${effect}-${count}-${speed}`} className="cms-motion-overlay" aria-hidden="true">
             {(effect === "falling_petals" || effect === "twinkle") && Array.from({ length: count }, (_, index) => (
               <span key={index} className={effect === "falling_petals" ? "cms-motion-petal" : "cms-motion-star"} style={{
@@ -72,7 +87,9 @@ export default function MotionEffectFields({ draft, onChange }: {
           </div>
         </> : <span className="flex h-full items-center justify-center text-sm text-slate-500">Upload a banner image to preview motion.</span>}
       </div>
-      <p className="text-xs text-slate-500">Recommended size 2048 x 1008 px, under 500 KB</p>
+      <p className="text-xs text-slate-500">
+        Recommended size {spec.recommendedWidth} × {spec.recommendedHeight} px, under {module === "mobile_dashboard" ? formatFileSize(spec.maxFileSize) : "500 KB"}
+      </p>
     </div>
   );
 }

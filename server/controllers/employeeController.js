@@ -638,13 +638,13 @@ class EmployeeController {
 
       await connection.beginTransaction();
       for (let index = 0; index < rows.length; index += 1) {
-        const row = rows[index];
+        const row = (rows[index].__rowNum__ ?? index + 1) + 1;
         const employee = normalizeEmployee({
-          ...row,
+          ...rows[index],
           company_id: companyId,
         });
         let validationError = validateEmployee(employee);
-        if (row.company_id && Number(row.company_id) !== companyId) {
+        if (rows[index].company_id && Number(rows[index].company_id) !== companyId) {
           validationError = "Company ID does not match the selected company";
         }
         for (const field of ["dob", "date_of_joining"]) {
@@ -659,21 +659,21 @@ class EmployeeController {
           }
         }
         if (validationError) {
-          skipped.push({ row: index + 2, reason: validationError });
+          skipped.push({ row, reason: validationError });
           continue;
         }
 
         const duplicate = await EmployeeModel.findDuplicate(employee, connection);
         if (duplicate) {
           skipped.push({
-            row: index + 2,
+            row,
             reason: "Email or phone already exists",
           });
           continue;
         }
 
         const id = await EmployeeModel.create(employee, connection);
-        created.push({ row: index + 2, id, email: employee.email });
+        created.push({ row, id, email: employee.email });
       }
       await connection.commit();
 

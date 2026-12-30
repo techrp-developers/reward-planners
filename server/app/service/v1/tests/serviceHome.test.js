@@ -176,3 +176,14 @@ test('enquiry-only services always show Enquire Now, even with a custom CTA', ()
   assert.equal(card.pricing.enquiry_only, true);
   assert.equal(card.pricing.payable ?? null, null, 'no amount, never ₹0');
 });
+
+test('mobile service cards prefer the chosen variant image over the service fallback', () => {
+  const service = { id: 1, status: 1, publication_status: 'published', category_status: 1, name: 'Tax filing', service_image: 'public/service.webp', pricing_mode: 'enquiry_only' };
+  const variant = { id: 2, service_id: 1, status: 1, title: 'Business', price: '0.00', pricing_mode: 'enquiry_only', image_url: 'public/variant.webp' };
+  const cat = { services: new Map([[1, service]]), variants: new Map([[2, variant]]), variantsByService: new Map([[1, [variant]]]), offers: new Map(), categories: new Map(), bundles: new Map(), campaigns: new Map() };
+
+  const card = R.serviceCard(cat, { item_type: 'variant', service_id: 1, variant_id: 2 });
+  assert.equal(card.image_url, 'https://cdn.rewardplanners.com/public/variant.webp');
+  assert.equal(R.serviceCard(cat, { item_type: 'variant', service_id: 1, variant_id: 2, image_url: 'public/home.webp' }).image_url,
+    'https://cdn.rewardplanners.com/public/home.webp', 'an explicit home-card image remains the override');
+});

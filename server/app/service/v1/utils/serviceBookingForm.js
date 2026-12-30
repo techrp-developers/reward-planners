@@ -236,12 +236,14 @@ function prefillValues(fields, profile = {}) {
  * matches and drops it when it does not. A conditional document without a rule keeps its
  * existing is_mandatory flag and shows its condition note, exactly as before.
  */
-function resolveDocuments(docs, { variantId, answers = {} } = {}) {
+function resolveDocuments(docs, { variantId, answers = {}, custom_variant_ids = [] } = {}) {
   const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
+  const usesCustomDocuments = custom_variant_ids.map(Number).includes(Number(variantId));
   const out = [];
   for (const doc of docs) {
     if (doc.is_active !== undefined && Number(doc.is_active) === 0) continue; // retired (migration 20261204_01)
     const scope = parse(doc.applies_to_variant_ids);
+    if (usesCustomDocuments && !Array.isArray(scope)) continue;
     if (Array.isArray(scope) && scope.length && !scope.map(Number).includes(Number(variantId))) continue;
     const type = doc.requirement_type || (Number(doc.is_mandatory) ? 'mandatory' : 'optional');
     const rule = parse(doc.condition_rule);

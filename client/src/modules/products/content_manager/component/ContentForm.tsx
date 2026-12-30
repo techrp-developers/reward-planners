@@ -1,7 +1,9 @@
-import { ARTWORK_ACCEPT, ARTWORK_LABEL } from "../utils/imageDimensions";
-import { FiAlertTriangle, FiEye, FiSave } from "react-icons/fi";
-import type { ContentDisplayMode, ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
-import { COLOR_PRESETS, DISPLAY_MODES, GRADIENT_PRESETS, ZONES } from "../types";
+import BannerDisplayMode from "./BannerDisplayMode";
+import { useState } from "react";
+import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES, getZoneImageSpec } from "../utils/imageDimensions";
+import { FiAlertTriangle, FiEye, FiSave, FiUploadCloud } from "react-icons/fi";
+import type { ContentEntry, ContentKind, ContentZoneImage, GradientConfig, GradientDirection, Zone } from "../types";
+import { COLOR_PRESETS, GRADIENT_PRESETS, zonesForModule } from "../types";
 import type { ContentModule } from "../api/ContentApi";
 import { computeStatus, findConflicts } from "../store";
 import {
@@ -42,6 +44,7 @@ interface Props {
 }
 
 export default function ContentForm({ draft, entries, now, module, onChange, onSaveDraft, onPreview, onPublish, saving }: Props) {
+  const spec = getZoneImageSpec(draft.zone, module);
   const showHeaderTextColor = draft.zone === "navbar_background" && module === "mobile_dashboard";
   const showDisplayMode = draft.contentType === "image" && IMAGE_GALLERY_ZONES.includes(draft.zone);
   const headerTextColor = isValidHexColor(draft.textColor) ? draft.textColor : "#FFFFFF";
@@ -54,6 +57,39 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
       : { type: "gradient", colors: DEFAULT_GRADIENT_COLORS, direction: DEFAULT_GRADIENT_DIRECTION };
   const solidColor = parsedColor.type === "solid" ? parsedColor.color : DEFAULT_SOLID_COLOR;
   const nativeSolidColor = isValidHexColor(solidColor) ? solidColor : DEFAULT_SOLID_COLOR;
+
+  const [dragging, setDragging] = useState(false);
+  const [reading, setReading] = useState(false);
+  const [uploadError, setUploadError] = useState("");
+  const files = draft.imageFiles ?? [];
+  const images = draft.images ?? [];
+
+  const addImages = async (selected: File[]) => {
+    if (!selected.length) return;
+    if (files.length + selected.length > 10) {
+      setUploadError("Choose up to 10 images in total.");
+      return;
+    }
+    if (selected.some(file => !file.size || !ARTWORK_TYPES.includes(file.type))) {
+      setUploadError("Choose non-empty " + ARTWORK_LABEL + " files.");
+      return;
+    }
+    setReading(true);
+    setUploadError("");
+    try {
+      const added = await Promise.all(selected.map((file, index) => new Promise<ContentZoneImage>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve({ imageId: null, imageUrl: String(reader.result), sortOrder: files.length + index, isActive: true });
+        reader.onerror = () => reject(reader.error);
+        reader.readAsDataURL(file);
+      })));
+      onChange({ imageFiles: [...files, ...selected], images: [...images, ...added] });
+    } catch {
+      setUploadError("Unable to read the selected files. Try choosing them again.");
+    } finally {
+      setReading(false);
+    }
+  };
 
   const handleImageUpload = (file: File) => {
     const reader = new FileReader();
@@ -71,7 +107,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
   };
 
   return (
-    <div className="rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
+    <div className="cms-editor rounded-3xl border border-purple-100 bg-white p-6 shadow-[0_18px_55px_rgba(67,31,91,0.08)]">
       <div className="mb-5 flex items-center justify-between">
         <h2 className="font-black text-slate-900">{draft.isDefault ? "Edit Default Content" : draft.id ? "Edit Content" : "Add Content"}</h2>
         <StatusBadge status={status} />
@@ -82,33 +118,35 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
           Zone
           <select
             value={draft.zone}
-            disabled={draft.isDefault}
-            onChange={(event) => onChange({ zone: event.target.value as Zone })}
+            disabled={draft.isDefault || reading || !!draft.id}
+            onChange={(event) => {
+              const zone = event.target.value as Zone;
+              setUploadError("");
+              onChange({
+                zone, imageFile: null, imageUrl: "", imageFiles: [], images: [],
+                displayMode: IMAGE_GALLERY_ZONES.includes(zone) ? draft.displayMode : "carousel",
+                contentType: module === "mobile_dashboard" || IMAGE_GALLERY_ZONES.includes(zone) ? "image" : draft.contentType,
+              });
+            }}
             className={`${inputClass} disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400`}
           >
-            {ZONES.map((zone) => <option key={zone.key} value={zone.key}>{zone.label}</option>)}
+            {zonesForModule(module).map((zone) => <option key={zone.key} value={zone.key}>{zone.label}</option>)}
           </select>
         </label>
 
         <label className={labelClass}>
           Content Type
-          <select value={draft.contentType} onChange={(event) => onChange({ contentType: event.target.value as ContentKind })} className={inputClass}>
+          <select disabled={reading || draft.zone === "bottom_slider"} value={draft.contentType} onChange={(event) => onChange({ contentType: event.target.value as ContentKind })} className={inputClass}>
             <option value="color">Color</option>
             <option value="image">Image</option>
           </select>
         </label>
 
         {showDisplayMode && (
-          <label className={labelClass}>
-            Display Mode
-            <select
-              value={draft.displayMode}
-              onChange={(event) => onChange({ displayMode: event.target.value as ContentDisplayMode })}
-              className={inputClass}
-            >
-              {DISPLAY_MODES.map((mode) => <option key={mode.key} value={mode.key}>{mode.label}</option>)}
-            </select>
-          </label>
+          <div className={labelClass}>
+            <BannerDisplayMode mode={draft.displayMode} dashboard={module === "mobile_dashboard"}
+              onChange={displayMode => onChange({ displayMode })} className={inputClass} />
+          </div>
         )}
 
         {draft.contentType === "color" ? (
@@ -248,35 +286,60 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
               images={draft.images ?? []}
               onChange={(images: ContentZoneImage[]) => onChange({ images })}
             />
-          ) : draft.zone === "brand_promotional_banner" || draft.zone === "promotional_banner" ? (
-            <div className="sm:col-span-2 text-sm font-semibold">
-              {draft.zone === "brand_promotional_banner" ? "Brand Promotional Images" : "Promotional Images"} (maximum 10)
-              <span className="mt-1 block text-xs text-slate-500">Recommended: 1200 × 600 px · Ratio 2:1 · {ARTWORK_LABEL}. Other dimensions are allowed.</span>
-              <input type="file" accept={ARTWORK_ACCEPT} multiple className="mt-2 block w-full" onChange={async (event) => {
-                const files = Array.from(event.target.files ?? []);
-                if (files.length > 10) { event.target.setCustomValidity("Select at most 10 images."); event.target.reportValidity(); return; }
-                event.target.setCustomValidity("");
-                const images = await Promise.all(files.map((file, index) => new Promise<ContentZoneImage>((resolve, reject) => {
-                  const reader = new FileReader();
-                  reader.onload = () => resolve({ imageId: null, imageUrl: String(reader.result), sortOrder: index, isActive: true });
-                  reader.onerror = () => reject(reader.error);
-                  reader.readAsDataURL(file);
-                })));
-                onChange({ imageFiles: files, images });
-              }} />
-              <div className="mt-2 grid grid-cols-2 gap-2">{draft.images?.map((image, index) => <ImageDimensionInfo key={index} zone={draft.zone} imageUrl={image.imageUrl} file={draft.imageFiles?.[index]} />)}</div>
-              <span className="text-xs text-slate-500">Images upload when you save. The live preview uses your selected display mode.</span>
-            </div>
           ) : (
-            <div className="sm:col-span-2 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-xs font-semibold text-slate-500">
-              Save this campaign as a draft first, then come back to add one or more campaign images.
+            <div className="sm:col-span-2 space-y-3 text-sm font-semibold">
+              <div className="flex items-center justify-between">Banner images <span className="text-xs text-purple-700">{files.length} / 10</span></div>
+              <label className="cms-upload" data-dragging={dragging}
+                onDragOver={event => { event.preventDefault(); setDragging(true); }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={event => {
+                  event.preventDefault();
+                  setDragging(false);
+                  if (!reading && !saving) void addImages(Array.from(event.dataTransfer.files));
+                }}>
+                <FiUploadCloud size={25} aria-hidden="true" />
+                <span><b>Choose images</b> or drop them here</span>
+                {module === "mobile_dashboard" && draft.zone === "promotional_banner" && (
+                  <small>Recommended: {spec.recommendedWidth} × {spec.recommendedHeight} px</small>
+                )}
+                <small>{ARTWORK_LABEL} &middot; Up to 10 images</small>
+                <input aria-label="Banner images" type="file" accept={ARTWORK_ACCEPT} multiple disabled={reading || saving}
+                  className="sr-only" onChange={event => {
+                    const selected = Array.from(event.target.files ?? []);
+                    event.target.value = "";
+                    void addImages(selected);
+                  }} />
+              </label>
+
+              {reading && <p role="status">Reading images...</p>}
+              {uploadError && <p role="alert" className="text-red-600">{uploadError}</p>}
+              <div className="grid gap-3 sm:grid-cols-2">
+                {images.map((image, index) => <div key={index} className="min-w-0">
+                  <ImageDimensionInfo zone={draft.zone} module={module} imageUrl={image.imageUrl} file={files[index]} />
+                  <button type="button" disabled={reading || saving} className="mt-1 text-xs text-red-600"
+                    onClick={() => {
+                      setUploadError("");
+                      onChange({
+                        imageFiles: files.filter((_, i) => i !== index),
+                        images: images.filter((_, i) => i !== index).map((item, sortOrder) => ({ ...item, sortOrder })),
+                      });
+                    }}>Remove image {index + 1}</button>
+                </div>)}
+              </div>
             </div>
           )
         ) : (
           <div className="sm:col-span-2">
             <p className={labelClass}>Image</p>
+            {(showHeaderTextColor || draft.zone === "bottom_slider") && (
+              <p className="mt-1 text-xs text-slate-500">
+                {spec.typeLabel}. Use PNG or WebP at 3&times; resolution.
+                {showHeaderTextColor && " Keep decorations clear of the status bar and camera cutout."}
+              </p>
+            )}
             <ImageDimensionInfo
               zone={draft.zone}
+              module={module}
               imageUrl={draft.imageUrl}
               file={draft.imageFile}
               onSelectFile={handleImageUpload}
@@ -285,12 +348,12 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
         )}
 
         {draft.zone === "promotional_banner" && (
-          <MotionEffectFields draft={draft} onChange={onChange} />
+          <MotionEffectFields module={module} draft={draft} onChange={onChange} />
         )}
 
         {draft.contentType === "image" && (
           <div className="sm:col-span-2">
-            <AssetSpecPanel />
+            <AssetSpecPanel module={module} />
           </div>
         )}
 
@@ -323,8 +386,8 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
         </label>
 
         <label className={labelClass}>
-          CTA Text <span className="font-normal text-slate-400">(optional)</span>
-          <input value={draft.ctaText} onChange={(event) => onChange({ ctaText: event.target.value })} placeholder="e.g. Shop Now" className={inputClass} />
+          {draft.zone === "bottom_slider" ? "Slider text" : "CTA Text"} <span className="font-normal text-slate-400">(optional)</span>
+          <input value={draft.ctaText} onChange={(event) => onChange({ ctaText: event.target.value })} placeholder={draft.zone === "bottom_slider" ? "Slide to Explore" : "e.g. Shop Now"} className={inputClass} />
         </label>
 
         <label className={labelClass}>
@@ -334,7 +397,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
 
         {(module === "product" || module === "service" || module === "mobile_dashboard") && draft.zone !== "navbar_background" && (
           <details className="sm:col-span-2 rounded-xl border border-slate-200 p-3">
-            <summary className="cursor-pointer text-sm font-semibold text-slate-600">Campaign fallback destination (optional)</summary>
+            <summary className="cursor-pointer text-sm font-semibold text-slate-600">{module === "service" ? "Choose services or a destination" : "Choose or reuse products and set a destination"} (optional)</summary>
             <p className="my-2 text-xs text-slate-500">Set each image's destination using Set destination on its thumbnail. This fallback is used only when an image has no destination of its own.</p>
           <ContentTargetSelector
             module={module}
@@ -377,13 +440,13 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
       )}
 
       <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-slate-100 pt-5">
-        <button type="button" onClick={onPreview} disabled={saving} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
+        <button type="button" onClick={onPreview} disabled={saving || reading} className="inline-flex items-center gap-2 rounded-xl border border-slate-200 px-5 py-3 text-sm font-bold text-slate-600 hover:bg-slate-50 disabled:opacity-50">
           <FiEye /> Preview
         </button>
-        <button type="button" onClick={onSaveDraft} disabled={saving} className="inline-flex items-center gap-2 rounded-xl border border-purple-200 bg-purple-50 px-5 py-3 text-sm font-bold text-[#852BAF] hover:bg-purple-100 disabled:opacity-50">
+        <button type="button" onClick={onSaveDraft} disabled={saving || reading} className="inline-flex items-center gap-2 rounded-xl border border-purple-200 bg-purple-50 px-5 py-3 text-sm font-bold text-[#852BAF] hover:bg-purple-100 disabled:opacity-50">
           <FiSave /> Save as Draft
         </button>
-        <button type="button" onClick={onPublish} disabled={saving} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#852BAF] from-60% to-[#C13A8E] px-5 py-3 text-sm font-extrabold text-white shadow disabled:opacity-50">
+        <button type="button" onClick={onPublish} disabled={saving || reading} className="inline-flex items-center gap-2 rounded-xl bg-gradient-to-r from-[#852BAF] from-60% to-[#C13A8E] px-5 py-3 text-sm font-extrabold text-white shadow disabled:opacity-50">
           Publish
         </button>
       </div>

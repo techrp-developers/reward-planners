@@ -61,7 +61,7 @@ export default function NotificationManager() {
   const [params, setParams] = useSearchParams();
   const [meta, setMeta] = useState<ManagerMeta | null>(null);
   const [error, setError] = useState("");
-  // The server refuses everyone but RMs (403); show that, not a generic error.
+  // Show a distinct message when the server denies campaign access.
   const [denied, setDenied] = useState(false);
   // Manage Companies is a server-granted permission (relationship managers).
   const canManageCompanies = Boolean(meta?.permissions.manageCompanyAssignments);
@@ -98,7 +98,7 @@ export default function NotificationManager() {
 
   return (
     <div className="rm-notifications mx-auto w-full max-w-7xl space-y-6 pb-8">
-      <section className="flex items-start gap-4 rounded-2xl border border-purple-100 bg-white/70 p-5 shadow-sm sm:items-center">
+      <section className="mk-page-head flex items-start gap-4 rounded-2xl border border-purple-100 bg-white/70 p-5 shadow-sm sm:items-center">
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-purple-50 text-[#852BAF]"><FiBell aria-hidden="true" size={20} /></span>
         <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight text-gray-900">Push Notification Manager</h1>
@@ -106,7 +106,7 @@ export default function NotificationManager() {
         </div>
       </section>
 
-      <nav className="flex gap-1 overflow-x-auto rounded-xl bg-gray-100 p-1" aria-label="Notification Manager sections">
+      <nav className="mk-tabs flex gap-1 overflow-x-auto rounded-xl bg-gray-100 p-1" aria-label="Notification Manager sections">
         {tabs.map(({ key, label, Icon }) => (
           <button
             key={key}
@@ -133,7 +133,7 @@ export default function NotificationManager() {
           {!meta.infrastructure.campaignTables && (
             <Notice>Campaign tables are not installed yet, so drafts, scheduling and reports are unavailable. The server team must apply <code>migrations/20261027_01_create_notification_campaigns.sql</code>. Templates, history and overview still work.</Notice>
           )}
-          {meta.role === "rm" && !meta.scope.global && meta.scope.companyCount === 0 && tab !== "companies" && (
+          {!meta.scope.global && meta.scope.companyCount === 0 && tab !== "companies" && (
             meta.scope.assignmentsAvailable ? (
               <div className="flex flex-wrap items-center gap-4 rounded-2xl border border-purple-100 bg-white p-5 shadow-sm">
                 <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-purple-50 text-xl text-[#852BAF]"><FiBriefcase /></span>

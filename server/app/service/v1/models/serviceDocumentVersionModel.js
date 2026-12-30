@@ -27,6 +27,9 @@ function normaliseDocuments(input, { variantIds = [], fieldKeys = [], activeVari
   if (!list) return { documents: [], errors: ['documents must be a list.'], warnings };
   if (list.length > MAX_DOCUMENTS) errors.push(`At most ${MAX_DOCUMENTS} documents per service.`);
   const known = new Set(variantIds.map(Number)), keys = new Set(), names = new Set(), fields = new Set(fieldKeys);
+  const rawCustomIds = Array.isArray(input?.custom_variant_ids) ? input.custom_variant_ids : [];
+  const custom_variant_ids = [...new Set(rawCustomIds.map(Number))].sort((a, b) => a - b);
+  if (custom_variant_ids.some(id => !known.has(id))) errors.push('Choose customized variants of this service only.');
   const text = (value, max) => { const out = String(value ?? '').trim(); return out ? out.slice(0, max) : null; };
   const documents = list.slice(0, MAX_DOCUMENTS).map((raw, index) => {
     const where = `Document ${index + 1}`;
@@ -74,10 +77,13 @@ function normaliseDocuments(input, { variantIds = [], fieldKeys = [], activeVari
     return doc;
   });
   for (const variant of activeVariants) {
-    const covered = documents.some(doc => !doc.applies_to_variant_ids || doc.applies_to_variant_ids.includes(Number(variant.id)));
+    const customized = custom_variant_ids.includes(Number(variant.id));
+    const covered = documents.some(doc => customized
+      ? Array.isArray(doc.applies_to_variant_ids) && doc.applies_to_variant_ids.includes(Number(variant.id))
+      : !doc.applies_to_variant_ids || doc.applies_to_variant_ids.includes(Number(variant.id)));
     if (!covered) warnings.push(`Variant ${variant.id} ${variant.title}: no documents would be requested after publishing.`);
   }
-  return { documents: documents.sort((a, b) => a.sort_order - b.sort_order), errors, warnings };
+  return { documents: documents.sort((a, b) => a.sort_order - b.sort_order), custom_variant_ids, errors, warnings };
 }
 
 /** Live service_documents rows -> definition entries. */
@@ -152,7 +158,11 @@ function createDocumentVersionModel(db) {
     const draft = await draftRow(db, serviceId);
     return {
       service, variants, condition_fields: fields, rule_ops: F.RULE_OPS, requirement_types: REQUIREMENTS, subjects: SUBJECTS,
-      live: { version_no: published ? versionRow(published).version_no : null, documents: live },
+      live: {
+        version_no: published ? versionRow(published).version_no : null,
+        documents: live,
+        custom_variant_ids: Array.isArray(versionRow(published)?.definition?.custom_variant_ids) ? versionRow(published).definition.custom_variant_ids : [],
+      },
       draft: draft && { ...draft, validation: normaliseDocuments(draft.definition, { variantIds: variants.map(v => v.id), fieldKeys: fields.map(f => f.key), activeVariants: variants.filter(v => Number(v.status) === 1) }) },
       orders_with_frozen_requirements: Number(frozen.n),
       // Older orders without a snapshot are frozen automatically before the next publish.
@@ -166,11 +176,11 @@ function createDocumentVersionModel(db) {
     const work = async conn => {
       const { variants } = await serviceRow(conn, serviceId);
       const fields = await formFields(conn, serviceId);
-      const { documents, errors, warnings } = normaliseDocuments(body.definition ?? body, { variantIds: variants.map(v => v.id), fieldKeys: fields.map(f => f.key), activeVariants: variants.filter(v => Number(v.status) === 1) });
+      const { documents, custom_variant_ids, errors, warnings } = normaliseDocuments(body.definition ?? body, { variantIds: variants.map(v => v.id), fieldKeys: fields.map(f => f.key), activeVariants: variants.filter(v => Number(v.status) === 1) });
       if (errors.length) throw Object.assign(P.invalid(errors[0], 422), { errors, warnings });
       const draft = await draftRow(conn, serviceId, true);
       if (draft) checkToken(draft, body.token);
-      const definition = json({ documents });
+      const definition = json({ documents, custom_variant_ids });
       let id = draft?.id;
       if (draft) {
         await conn.query(`UPDATE service_document_versions SET definition=?, updated_by=?, review_state='editing', submitted_by=NULL, submitted_at=NULL, approved_by=NULL, approved_at=NULL,
@@ -235,7 +245,7 @@ function createDocumentVersionModel(db) {
       const draft = await draftRow(conn, serviceId, true);
       if (!draft) throw conflict('There is no draft to publish.', 'DOCUMENT_DRAFT_MISSING');
       checkToken(draft, body.token);
-      const { documents, errors } = normaliseDocuments(draft.definition, { variantIds: variants.map(v => v.id), fieldKeys: (await formFields(conn, serviceId)).map(f => f.key) });
+      const { documents, custom_variant_ids, errors } = normaliseDocuments(draft.definition, { variantIds: variants.map(v => v.id), fieldKeys: (await formFields(conn, serviceId)).map(f => f.key) });
       if (errors.length) throw Object.assign(P.invalid(errors[0], 422), { errors });
 
       // 1. Older orders without a snapshot keep exactly what they were asked for.
@@ -243,6 +253,8 @@ function createDocumentVersionModel(db) {
       // 2. Apply the definition; retire (never delete) rows that are no longer required.
       const [rows] = await conn.query('SELECT * FROM service_documents WHERE service_id=? ORDER BY is_active DESC, id DESC FOR UPDATE', [serviceId]);
       const before = rows.filter(row => Number(row.is_active) === 1).map(row => ({ id: row.id, ...fromRow(row) }));
+      const [[previousPublished]] = await conn.query("SELECT definition FROM service_document_versions WHERE service_id=? AND state='published' ORDER BY version_no DESC LIMIT 1", [serviceId]);
+      const previousDefinition = parse(previousPublished?.definition) || {};
       const byKey = new Map();
       for (const row of rows) if (!byKey.has(row.document_key)) byKey.set(row.document_key, row);
       const summary = { added: [], updated: [], retired: [], reactivated: [] };
@@ -270,7 +282,10 @@ function createDocumentVersionModel(db) {
       const [[{ next }]] = await conn.query('SELECT COALESCE(MAX(version_no),0)+1 AS next FROM service_document_versions WHERE service_id=?', [serviceId]);
       await conn.query("UPDATE service_document_versions SET state='superseded' WHERE service_id=? AND state='published'", [serviceId]);
       await conn.query(`UPDATE service_document_versions SET state='published', version_no=?, definition=?, before_publish=?, published_by=?, published_at=NOW(), updated_by=?,
-        note=CONCAT(COALESCE(note,''), IF(note IS NULL OR note='', '', ' | '), ?) WHERE id=?`, [Number(next), json({ documents }), json({ documents: before }), actor, actor, reason, draft.id]);
+        note=CONCAT(COALESCE(note,''), IF(note IS NULL OR note='', '', ' | '), ?) WHERE id=?`, [Number(next), json({ documents, custom_variant_ids }), json({
+          documents: before,
+          custom_variant_ids: Array.isArray(previousDefinition.custom_variant_ids) ? previousDefinition.custom_variant_ids : [],
+        }), actor, actor, reason, draft.id]);
       await audit(conn, actor, draft.id, 'publish', reason, { documents: before.map(doc => doc.document_key) }, { service_id: serviceId, version_no: Number(next), ...summary, frozen_orders: frozen });
       return { version_no: Number(next), ...summary, frozen_orders: frozen };
     });
@@ -323,18 +338,27 @@ function createDocumentVersionModel(db) {
     if (variantId != null && !variants.some(v => Number(v.id) === variantId)) throw P.invalid('Choose a variant of this service.');
     const source = body.source === 'draft' ? 'draft' : 'live';
     let docs;
+    let custom_variant_ids = [];
     if (source === 'draft') {
       const draft = await draftRow(db, serviceId);
       if (!draft) throw P.invalid('There is no draft to preview.', 404);
       docs = draft.definition.documents || [];
-    } else docs = await liveDocuments(db, serviceId);
+      custom_variant_ids = Array.isArray(draft.definition.custom_variant_ids) ? draft.definition.custom_variant_ids : [];
+    } else {
+      docs = await liveDocuments(db, serviceId);
+      const [[published]] = await db.query("SELECT definition FROM service_document_versions WHERE service_id=? AND state='published' ORDER BY version_no DESC LIMIT 1", [serviceId]);
+      const definition = parse(published?.definition) || {};
+      custom_variant_ids = Array.isArray(definition.custom_variant_ids) ? definition.custom_variant_ids : [];
+    }
     const answers = body.answers && typeof body.answers === 'object' && !Array.isArray(body.answers) ? body.answers : {};
-    const effective = F.resolveDocuments(docs.map(doc => ({ ...doc, is_mandatory: doc.requirement_type === 'mandatory' ? 1 : 0 })), { variantId, answers });
+    const effective = F.resolveDocuments(docs.map(doc => ({ ...doc, is_mandatory: doc.requirement_type === 'mandatory' ? 1 : 0 })), { variantId, answers, custom_variant_ids });
     const included = new Set(effective.map(doc => doc.document_key));
     const excluded = docs.filter(doc => !included.has(doc.document_key)).map(doc => ({
       document_key: doc.document_key, document_name: doc.document_name,
-      reason: Array.isArray(doc.applies_to_variant_ids) && doc.applies_to_variant_ids.length && !doc.applies_to_variant_ids.includes(variantId)
-        ? 'Not used for this variant.' : 'The booking answers do not meet its condition.',
+      reason: custom_variant_ids.includes(variantId) && !Array.isArray(doc.applies_to_variant_ids)
+        ? 'Replaced by this variant’s customized document list.'
+        : Array.isArray(doc.applies_to_variant_ids) && doc.applies_to_variant_ids.length && !doc.applies_to_variant_ids.includes(variantId)
+          ? 'Not used for this variant.' : 'The booking answers do not meet its condition.',
     }));
     return { source, variant_id: variantId, answers, documents: effective, excluded, condition_fields: await formFields(db, serviceId) };
   }

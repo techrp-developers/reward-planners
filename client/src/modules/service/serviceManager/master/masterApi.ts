@@ -166,7 +166,7 @@ export interface DocumentDefinitionItem {
 }
 export interface DocumentVersion {
   id: number; version_no: number | null; state: string; review_state: 'editing' | 'submitted' | 'approved'; source: string | null; note: string | null;
-  definition: { documents: DocumentDefinitionItem[] }; updated_by_name: string | null; submitted_by: number | null; submitted_by_name: string | null; submitted_at: string | null;
+  definition: { documents: DocumentDefinitionItem[]; custom_variant_ids?: number[] }; updated_by_name: string | null; submitted_by: number | null; submitted_by_name: string | null; submitted_at: string | null;
   approved_by_name: string | null; approved_at: string | null; published_by_name: string | null; published_at: string | null; updated_at: string; token: string;
 }
 export interface DocumentConfig {
@@ -174,7 +174,7 @@ export interface DocumentConfig {
   variants: { id: number; title: string; variant_code: string | null; status: number }[];
   condition_fields: { key: string; label: string; input_type: string; options: { value: string; label: string }[] | null }[];
   rule_ops: BookingRule['op'][];
-  live: { version_no: number | null; documents: DocumentDefinitionItem[] };
+  live: { version_no: number | null; documents: DocumentDefinitionItem[]; custom_variant_ids: number[] };
   draft: (DocumentVersion & { validation: { errors: string[]; warnings: string[] } }) | null;
   orders_with_frozen_requirements: number; orders_to_freeze_on_publish: number;
 }
@@ -185,7 +185,7 @@ export interface DocumentPreview {
 }
 const documentsPath = (id: number) => `${masterApi}/services/${id}/documents`;
 export const getDocumentConfig = async (id: number, signal?: AbortSignal) => (await api.get<{ data: DocumentConfig }>(documentsPath(id), { signal })).data.data;
-export const saveDocumentDraft = async (id: number, body: { definition: { documents: DocumentDefinitionItem[] }; token?: string }) => (await api.put<{ data: { draft: DocumentVersion; warnings: string[] } }>(`${documentsPath(id)}/draft`, body)).data.data;
+export const saveDocumentDraft = async (id: number, body: { definition: { documents: DocumentDefinitionItem[]; custom_variant_ids: number[] }; token?: string }) => (await api.put<{ data: { draft: DocumentVersion; warnings: string[] } }>(`${documentsPath(id)}/draft`, body)).data.data;
 export const documentAction = async (id: number, action: 'submit' | 'approve' | 'send-back' | 'publish' | 'discard', body: { token?: string; note?: string; reason?: string }) => (await api.post<{ data: Record<string, unknown> }>(`${documentsPath(id)}/${action}`, body)).data.data;
 export const previewDocuments = async (id: number, body: { source: 'draft' | 'live'; variant_id: number | null; answers: Record<string, unknown> }) => (await api.post<{ data: DocumentPreview }>(`${documentsPath(id)}/preview`, body)).data.data;
 /** Document names already used by any service (Aadhaar, PAN, …), most used first. */

@@ -66,13 +66,11 @@ interface CompanyForm {
   company_phone: string;
 }
 
-
 const emptyCompanyForm: CompanyForm = {
   company_name: "",
   company_email: "",
   company_phone: "",
 };
-
 
 const text = (value: unknown) => String(value ?? "").toLowerCase();
 
@@ -334,15 +332,13 @@ export default function EmployeeDirectory() {
               </button>
             ))}
           </div>
-          <div className="flex flex-col gap-2 sm:flex-row">
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap">
             <label className="relative block sm:w-72">
               <FiSearch className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-400" />
               <input value={search} onChange={(event) => setSearch(event.target.value)} aria-label={tab === "companies" ? "Search companies" : "Search app accounts"} placeholder={tab === "companies" ? "Search companies..." : "Search name, company or email..."} className="w-full rounded-xl border border-gray-200 bg-gray-50 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-[#852BAF] focus:bg-white focus:ring-4 focus:ring-purple-100" />
             </label>
             {tab === "companies" && <button onClick={openCreateCompany} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#852BAF] hover:bg-[#702393] px-4 py-2.5 text-sm font-bold text-white shadow-sm transition "><FiPlus /> Add Company</button>}
-            <EmployeeActions companies={companies} onAdded={() => {
-              fetchCompanies().catch(() => setError("Unable to refresh companies."));
-            }} />
+            <EmployeeActions companies={companies} onAdded={() => { void fetchCompanies().catch(() => setError("Employees saved. Refresh to see updated counts.")); }} />
           </div>
         </div>
 

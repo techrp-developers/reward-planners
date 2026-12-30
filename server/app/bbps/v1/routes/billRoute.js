@@ -27,21 +27,21 @@ router.get("/operators", providerReadLimiter, BillController.getOperators);
 router.get(
   "/operators/logos",
   authenticateToken,
-  authorizeRoles("admin", "vendor_manager"),
+  authorizeRoles("admin", "vendor_manager", "marketing_manager"),
   OperatorLogoController.list,
 );
 
 router.delete(
   "/operators/logo/:operatorId",
   authenticateToken,
-  authorizeRoles("admin", "vendor_manager"),
+  authorizeRoles("admin", "vendor_manager", "marketing_manager"),
   OperatorLogoController.remove,
 );
 
 router.post(
   "/operators/logo",
   authenticateToken,
-  authorizeRoles("admin", "vendor_manager"),
+  authorizeRoles("admin", "vendor_manager", "marketing_manager"),
   operatorLogoUpload.single("logo"),
   OperatorLogoController.upload,
 );

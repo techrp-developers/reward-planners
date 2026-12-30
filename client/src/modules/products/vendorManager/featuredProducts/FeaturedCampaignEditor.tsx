@@ -738,7 +738,6 @@ export default function FeaturedCampaignEditor() {
       </div>
 
       <div className="mb-4"><ProductSelectionPicker
-        note="Pick a saved Promotional Banner, Offers Banner or Splash Screen campaign, tick the products you want, then add them. They are added after the products already selected; duplicates are skipped."
         onUse={(products) => setSelected((current) => {
           const have = new Set(current.map((item) => item.product_id));
           const added = products.filter((product) => !have.has(product.id)).map((product): ProductOption => ({

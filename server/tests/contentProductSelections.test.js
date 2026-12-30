@@ -41,3 +41,34 @@ test("splash managers can reuse splash products with pagination", async () => {
   assert.equal(result.selections[0].zone, "splash");
   assert.equal(result.more, true);
 });
+
+test("featured and flash sale lists keep product order and isolate matching CMS IDs", async () => {
+  db.query = async (sql, params) => {
+    if (sql.includes("information_schema")) return [[{ n: 2 }]];
+    if (sql.includes("FROM content_zone_entries")) {
+      assert.match(sql, /FROM campaigns c/);
+      assert.match(sql, /c.module = 'product'/);
+      return [[
+        { content_id: 7, title: "Featured", zone: "featured", is_campaign: 1 },
+        { content_id: 7, title: "Banner", zone: "offers_banner", target_type: "product", target_id: 2 },
+        { content_id: 6, title: "Sale", zone: "flash_sale", is_campaign: 1 },
+      ]];
+    }
+    if (sql.includes("FROM campaign_featured_products")) {
+      assert.deepEqual(params, [[7, 6], [7, 6]]);
+      return [[
+        { campaign_id: 7, featured: 1, product_id: 3 },
+        { campaign_id: 7, featured: 1, product_id: 2 },
+        { campaign_id: 6, featured: 0, product_id: 3 },
+        { campaign_id: 6, featured: 0, product_id: 3 },
+      ]];
+    }
+    if (sql.includes("FROM content_zone_entry_images")) {
+      assert.deepEqual(params, [[7]]);
+      return [[]];
+    }
+    return [[{ product_id: 2, product_name: "Bag" }, { product_id: 3, product_name: "Hat" }]];
+  };
+  const { selections } = await content.productSelections();
+  assert.deepEqual(selections.map(list => list.products.map(product => product.id)), [[3, 2], [2], [3]]);
+});

@@ -3,6 +3,7 @@ import { notificationApi, type OverviewData } from "../notificationApi";
 import type { ManagerMeta } from "../notificationTypes";
 import { Card, Metric, Notice, Spinner, inputCls, labelCls, secondaryBtn } from "../components";
 import { apiErrorMessage } from "../notificationUtils";
+import { CampaignPeopleReport } from "../../../marketing/PeopleReports";
 import type { TabNavigation } from "../NotificationManager";
 
 export default function OverviewTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavigation }) {
@@ -21,6 +22,7 @@ export default function OverviewTab({ meta, nav }: { meta: ManagerMeta; nav: Tab
 
   return (
     <div className="space-y-5">
+      {meta.infrastructure.campaignTables && <CampaignPeopleReport />}
       <Card>
         <div className="grid gap-3 p-4 sm:grid-cols-3">
           <label>

@@ -265,11 +265,30 @@ const withOffersImageCount = async (entry) => {
     return entry;
 
   const rows = await ContentZoneModel.getImagesByContentId(entry.content_id);
-  return { ...entry, image_count: rows.length || (entry.image_url ? 1 : 0) };
+  const thumbnail = entry.module === "mobile_dashboard" && rows[0]?.image_url
+    ? getEntryImageUrl(rows[0].image_url)
+    : entry.image_url;
+  return { ...entry, image_url: thumbnail, image_count: rows.length || (thumbnail ? 1 : 0) };
 };
 
-const hydrateEntry = async (entry) =>
-  withOffersImages(withPublicImageUrl(entry));
+const dashboardImageSpec = require("../utils/dashboardImageSpec");
+
+const hydrateEntry = async (entry) => {
+  const result = await withOffersImages(withPublicImageUrl(entry));
+  const spec = dashboardImageSpec(result);
+  if (!spec) return result;
+  return {
+    ...result,
+    image_spec: {
+      recommended_width: spec.recommendedWidth,
+      recommended_height: spec.recommendedHeight,
+      recommended_ratio: spec.recommendedRatio,
+      recommended_ratio_label: spec.recommendedRatioLabel,
+      formats: spec.formats,
+      max_file_size: spec.maxFileSize,
+    },
+  };
+};
 const hydrateEntryForList = async (entry) =>
   withOffersImageCount(withPublicImageUrl(entry));
 
@@ -279,7 +298,7 @@ class ContentController {
       const data = await ContentZoneModel.productSelections({
         search: String(req.query.search || "").trim().slice(0, 255),
         page: Number(req.query.page),
-        includeSplash: req.user.role === SPLASH_MANAGER_ROLE,
+        includeSplash: [SPLASH_MANAGER_ROLE, "marketing_manager"].includes(req.user.role),
       });
       res.set("Cache-Control", "private, no-store").json({ success: true, data });
     } catch (error) { next(error); }

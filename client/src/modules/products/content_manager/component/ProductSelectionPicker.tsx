@@ -3,10 +3,11 @@ import { listProductSelections, type ContentTargetOption, type ProductSelection 
 
 const labels = {
   promotional_banner: "Promotion", offers_banner: "Offer", brand_promotional_banner: "Brand promotion",
-  splash: "Splash screen", navbar_background: "Navigation",
+  featured: "Featured products", flash_sale: "Flash sale", poster: "Poster", dashboard_poster: "Dashboard poster",
+  splash: "Splash screen", navbar_background: "Navigation", bottom_slider: "Bottom slider",
 };
 
-const rowKey = (row: ProductSelection) => row.contentId + "-" + (row.allProducts ? "all" : row.imageId);
+const rowKey = (row: ProductSelection) => row.zone + "-" + row.contentId + "-" + (row.allProducts ? "all" : row.imageId);
 
 interface Props {
   onUse: (products: ContentTargetOption[]) => void;
@@ -24,12 +25,16 @@ export default function ProductSelectionPicker({ onUse, note }: Props) {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [checked, setChecked] = useState<Set<number>>(new Set());
 
-  useEffect(() => {
-    if (!open) return;
-    let active = true;
+  const changePage = (nextPage: number) => {
+    setPage(nextPage);
     setResult(null);
     setFailed(false);
     setExpanded(null);
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
     const timer = window.setTimeout(() => {
       listProductSelections(search.trim(), page)
         .then(data => { if (active) setResult(data); })
@@ -52,14 +57,14 @@ export default function ProductSelectionPicker({ onUse, note }: Props) {
   });
 
   return <div className="mt-3">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
+    <button type="button" aria-expanded={open} onClick={() => { changePage(page); setOpen(!open); }}
       className="rounded-lg border border-purple-200 bg-white px-3 py-2 text-xs font-semibold text-purple-800">
       {open ? "Close product lists" : "Reuse products"}
     </button>
     {open && <div className="mt-2 space-y-2 rounded-xl border border-purple-100 bg-white p-3 text-xs">
-      <p>{note ?? "Pick a saved campaign or image, tick the products you want, then use them. This replaces your selection. You can edit the copy separately."}</p>
+      <p>{note ?? "Add products from saved campaigns or images. Existing products stay selected and duplicates are skipped. Prices and schedules stay with the original campaign."}</p>
       <input className="w-full rounded-lg border border-slate-200 px-3 py-2" aria-label="Search saved campaigns"
-        placeholder="Search by campaign title" value={search} onChange={e => { setSearch(e.target.value); setPage(1); }} />
+        placeholder="Search by campaign title" value={search} onChange={e => { setSearch(e.target.value); changePage(1); }} />
       {failed ? <p role="alert">Could not load saved products. Reopen this list to retry.</p>
         : !result ? <p>Loading products…</p>
         : !result.selections.length ? <p>No available product selections on this page.</p>
@@ -99,8 +104,8 @@ export default function ProductSelectionPicker({ onUse, note }: Props) {
           })}
         </div>}
       {result && <div className="flex justify-between text-purple-800">
-        {page > 1 && <button type="button" onClick={() => setPage(page - 1)}>Previous lists</button>}
-        {result.more && <button type="button" onClick={() => setPage(page + 1)}>More lists</button>}
+        {page > 1 && <button type="button" onClick={() => changePage(page - 1)}>Previous lists</button>}
+        {result.more && <button type="button" onClick={() => changePage(page + 1)}>More lists</button>}
       </div>}
     </div>}
   </div>;

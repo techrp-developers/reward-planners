@@ -5,6 +5,7 @@ export interface User {
   role:
     | "vendor"
     | "vendor_manager"
+    | "marketing_manager"
     | "admin"
     | "warehouse_manager"
     | "hr"

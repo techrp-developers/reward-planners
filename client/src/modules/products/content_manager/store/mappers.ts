@@ -14,6 +14,7 @@ const targetIdsFromApi = (row: { target_ids?: number[] | string | null; target_i
 
 export const fromApiEntry = (row: ApiContentEntry): ContentEntry => ({
   id: row.content_id,
+  module: row.module,
   zone: row.zone,
   contentType: row.content_type,
   colorValue: row.color_value || "#852BAF",

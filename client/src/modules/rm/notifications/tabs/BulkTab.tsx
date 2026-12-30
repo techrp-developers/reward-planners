@@ -275,7 +275,7 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
 
           {globalRows.length > 0 && (
             <div className="mt-4 space-y-2 rounded-lg bg-amber-50 p-4 text-sm text-amber-950">
-              <p>{globalRows.length} row(s) request All companies. Your RM account can reach employees at your assigned companies only.</p>
+              <p>{globalRows.length} row(s) request All companies. Your account can reach employees at your assigned companies only.</p>
               {meta.scope.companyCount > 0 ? (
                 <>
                   <p>Keep department and designation filters and preview the updated counts before confirming.</p>
@@ -284,7 +284,7 @@ export default function BulkTab({ meta, nav }: { meta: ManagerMeta; nav: TabNavi
                   </button>
                 </>
               ) : (
-                <p>No active companies are assigned to your RM account.
+                <p>No active companies are assigned to your account.
                   {meta.permissions.manageCompanyAssignments && <button type="button" className={secondaryBtn} onClick={() => nav.go("companies")}>Manage Companies</button>}
                 </p>
               )}

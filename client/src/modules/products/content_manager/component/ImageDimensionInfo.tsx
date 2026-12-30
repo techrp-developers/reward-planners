@@ -1,7 +1,8 @@
 import { useRef, useState } from "react";
 import { FiAlertTriangle, FiCheckCircle, FiUploadCloud } from "react-icons/fi";
 import type { Zone } from "../types";
-import { ZONES } from "../types";
+import type { ContentModule } from "../api/ContentApi";
+import { zonesForModule } from "../types";
 import {
   ARTWORK_ACCEPT,
   ARTWORK_LABEL,
@@ -10,11 +11,12 @@ import {
   isLowResolution,
   ratioStatus,
   useImageDimensions,
-  ZONE_IMAGE_SPECS,
+  getZoneImageSpec,
 } from "../utils/imageDimensions";
 
 interface Props {
   zone: Zone;
+  module?: ContentModule;
   /** Current image to show - a fresh selection's data URL, or the already-saved remote URL. */
   imageUrl: string;
   /** Set only right after a fresh file selection, so we can read its real byte size. Cleared once saved. */
@@ -22,12 +24,12 @@ interface Props {
   onSelectFile?: (file: File) => void;
 }
 
-export default function ImageDimensionInfo({ zone, imageUrl, file, onSelectFile }: Props) {
+export default function ImageDimensionInfo({ zone, module, imageUrl, file, onSelectFile }: Props) {
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const spec = ZONE_IMAGE_SPECS[zone];
-  const zoneLabel = ZONES.find((z) => z.key === zone)?.label ?? zone;
+  const spec = getZoneImageSpec(zone, module);
+  const zoneLabel = zonesForModule(module).find((z) => z.key === zone)?.label ?? zone;
   const dims = useImageDimensions(imageUrl && imageUrl !== brokenUrl ? imageUrl : null);
 
   const ratio = dims ? dims.width / dims.height : null;
@@ -45,7 +47,7 @@ export default function ImageDimensionInfo({ zone, imageUrl, file, onSelectFile 
     return (
       <div className="mt-2">
         <label
-          className="grid w-full max-w-xs cursor-pointer place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 py-8 text-slate-400 hover:border-purple-300 hover:text-[#852BAF]"
+          className="grid w-full max-w-xs cursor-pointer place-items-center rounded-xl border border-dashed border-slate-300 bg-slate-50 py-1 text-slate-400 hover:border-purple-300 hover:text-[#852BAF]"
           style={{ aspectRatio: `${spec.recommendedWidth} / ${spec.recommendedHeight}`, maxHeight: 220 }}
         >
           <span className="flex flex-col items-center gap-2 px-4 text-center text-xs font-bold">

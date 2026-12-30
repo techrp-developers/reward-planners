@@ -7,7 +7,7 @@ const controller = require("../controller/rmNotificationController");
 
 const router = express.Router();
 
-// Dashboard session auth (eusers), not the mobile customer token. RMs only:
+// Dashboard session auth (eusers), not the mobile customer token. RM and marketing manager access:
 // this router is mounted at /api/crm/v1/rm/notifications and /v1/rm/notifications,
 // so both prefixes get exactly this guard.
 router.use(authenticateToken, requirePushNotificationManager);

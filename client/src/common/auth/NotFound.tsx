@@ -10,6 +10,8 @@ export default function NotFoundPage() {
     switch (role) {
       case "vendor":
         return "/vendor/dashboard";
+      case "marketing_manager":
+        return "/marketing/dashboard";
       case "vendor_manager":
         return "/manager/dashboard";
       case "warehouse_manager":

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { FiEdit2, FiRefreshCw, FiSearch } from "react-icons/fi";
 import { notificationApi, type AttemptRow, type RecipientRow } from "../notificationApi";
+import { CampaignOutcome } from "../../../marketing/PeopleReports";
 import type { Campaign, CampaignDiagnostics, DiagnosticState, Language, ManagerMeta } from "../notificationTypes";
 import { Card, EmptyState, LanguageTabs, Metric, Modal, Notice, NotificationPreviews, Pagination, Spinner, StatusPill, Tag, dangerBtn, inputCls, labelCls, primaryBtn, secondaryBtn } from "../components";
 import { AUDIENCE_LABELS, LANGUAGE_LABELS, SKIP_REASON_LABELS, SCHEDULER_OFF_MESSAGE, apiErrorMessage, campaignActions, displayStatus, firebaseUnavailableText, formatInZone, sendNowBlockedReason, toNumber, toZonedInputs, waitingNote } from "../notificationUtils";
@@ -328,6 +329,7 @@ function CampaignDetail({ meta, nav, campaignId, onClose, onChanged }: { meta: M
                 <Metric label="Failed" value={summary?.failed ?? 0} tone="bg-red-600" />
                 <Metric label="Skipped" value={summary?.skipped ?? 0} hint={summary?.pendingRetry ? `${summary.pendingRetry} retrying` : "Consent, quiet hours, caps"} tone="bg-amber-500" />
               </div>
+              {summary && summary.recipients > 0 && <CampaignOutcome summary={summary} />}
               {summary && summary.recipients > 0 && (
                 <div className="rounded-xl border border-gray-100 p-4 text-xs" data-testid="delivery-breakdown">
                   <p className="mb-2 font-extrabold uppercase tracking-wider text-gray-500">Delivery breakdown</p>

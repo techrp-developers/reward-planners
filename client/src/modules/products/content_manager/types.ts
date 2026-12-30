@@ -1,7 +1,7 @@
-export type Zone = "navbar_background" | "promotional_banner" | "offers_banner" | "brand_promotional_banner";
+export type Zone = "bottom_slider" | "navbar_background" | "promotional_banner" | "offers_banner" | "brand_promotional_banner";
 export type ContentKind = "color" | "image";
 export type Status = "default" | "draft" | "scheduled" | "active" | "expired";
-export type ContentDisplayMode = "single" | "carousel" | "grid_2" | "grid_3";
+export type ContentDisplayMode = "single" | "carousel" | "grid_2" | "grid_3" | "carousel_2" | "carousel_3";
 export type ContentTargetType = "product" | "category" | "subcategory" | "service" | "service_category" | "service_bundle";
 export type GradientDirection =
   | "left-right"
@@ -43,6 +43,7 @@ export type MotionSpeed = "slow" | "normal" | "fast";
 
 export interface ContentEntry {
   id: number;
+  module?: string;
   zone: Zone;
   contentType: ContentKind;
   colorValue: string;
@@ -83,6 +84,16 @@ export const ZONES: { key: Zone; label: string }[] = [
   { key: "offers_banner", label: "Offers Banner" },
   { key: "brand_promotional_banner", label: "Brand Promotional Banner" },
 ];
+
+const dashboardZones: typeof ZONES = [
+  { key: "navbar_background", label: "Top Header Image (Navbar)" },
+  { key: "bottom_slider", label: "Bottom Slider Image" },
+  ...ZONES.filter(zone => zone.key !== "navbar_background"),
+];
+
+export function zonesForModule(module?: string) {
+  return module === "mobile_dashboard" ? dashboardZones : ZONES;
+}
 
 export const DISPLAY_MODES: { key: ContentDisplayMode; label: string }[] = [
   { key: "single", label: "Single Banner" },
