@@ -598,7 +598,7 @@ class EmployeeController {
     try {
       const csv = /\.csv$/i.test(req.file.originalname) || req.file.mimetype === "text/csv";
       workbook = XLSX.read(req.file.buffer, {
-        type: "buffer", cellDates: true, raw: csv, ...(csv ? { codepage: 65001 } : {}),
+        type: "buffer", cellDates: true, raw: true, ...(csv ? { codepage: 65001 } : {}),
       });
     } catch {
       return res.status(400).json({
@@ -644,7 +644,7 @@ class EmployeeController {
           company_id: companyId,
         });
         let validationError = validateEmployee(employee);
-        if (rows[index].company_id && Number(rows[index].company_id) !== companyId) {
+        if (req.user?.role !== "rm" && rows[index].company_id && Number(rows[index].company_id) !== companyId) {
           validationError = "Company ID does not match the selected company";
         }
         for (const field of ["dob", "date_of_joining"]) {
