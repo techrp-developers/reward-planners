@@ -30,6 +30,7 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
   const query = useServiceRead('documents', 'config', signal => getDocumentConfig(serviceId, signal), { serviceId });
   const [config, setConfig] = useState<DocumentConfig | null>(null), [error, setError] = useState('');
   const [working, setWorking] = useState<DocumentDefinitionItem[]>([]), [dirty, setDirty] = useState(false);
+  const [customVariantIds, setCustomVariantIds] = useState<number[]>([]), [scope, setScope] = useState<'common' | number>('common');
   const [messages, setMessages] = useState<{ errors: string[]; warnings: string[] }>({ errors: [], warnings: [] }), [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false), [text, setText] = useState('');
   const [versions, setVersions] = useState<Awaited<ReturnType<typeof documentVersions>> | null>(null);
@@ -43,7 +44,11 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
   // Adopt refreshed server data only while nothing is being edited; unsaved edits are never replaced.
   const latest = query.data;
   const apply = (data: DocumentConfig) => {
-    setConfig(data); setWorking(structuredClone(data.draft ? data.draft.definition.documents : data.live.documents)); setDirty(false);
+    setConfig(data);
+    const definition = data.draft?.definition || data.live;
+    setWorking(structuredClone(definition.documents));
+    setCustomVariantIds([...(definition.custom_variant_ids || [])]);
+    setDirty(false);
     setMessages({ errors: data.draft?.validation.errors || [], warnings: data.draft?.validation.warnings || [] });
   };
   if (latest && latest !== config && !dirty) apply(latest);
@@ -56,15 +61,63 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
   const draft = config.draft;
   // Keys already stored (live or in the draft) are locked: orders and uploads are filed under them.
   const savedKeys = new Set([...config.live.documents, ...(draft?.definition.documents || [])].map(doc => doc.document_key));
-  const edit = (next: DocumentDefinitionItem[]) => { setWorking(next); setDirty(true); setNotice(''); };
-  const invalidVariantScope = working.some(doc => Array.isArray(doc.applies_to_variant_ids) && doc.applies_to_variant_ids.length === 0);
+  const variantIds = config.variants.map(variant => variant.id);
+  const selectedVariant = config.variants.find(variant => variant.id === scope);
+  const sharedDocument = (doc: DocumentDefinitionItem, customIds = customVariantIds) => {
+    if (doc.applies_to_variant_ids === null) return true;
+    const commonIds = variantIds.filter(id => !customIds.includes(id));
+    return commonIds.length > 0 && commonIds.every(id => doc.applies_to_variant_ids?.includes(id));
+  };
+  const commonDocuments = working.filter(doc => sharedDocument(doc));
+  const customDocuments = selectedVariant && customVariantIds.includes(selectedVariant.id)
+    ? working.filter(doc => !sharedDocument(doc) && doc.applies_to_variant_ids?.includes(selectedVariant.id))
+    : [];
+  const edit = (next: DocumentDefinitionItem[], nextCustomIds = customVariantIds) => {
+    setWorking(next); setCustomVariantIds(nextCustomIds); setDirty(true); setNotice('');
+  };
+  const editOne = (index: number, patch: Partial<DocumentDefinitionItem>) =>
+    edit(working.map((item, i) => i === index ? { ...item, ...patch } : item));
+  const setVariantDocument = (doc: DocumentDefinitionItem, variantId: number, include: boolean) => {
+    const currentIds = doc.applies_to_variant_ids === null ? variantIds : doc.applies_to_variant_ids;
+    const nextIds = new Set(currentIds);
+    if (include) nextIds.add(variantId); else nextIds.delete(variantId);
+    const appliesTo = variantIds.filter(id => nextIds.has(id));
+    const index = working.indexOf(doc);
+    if (!appliesTo.length) edit(working.filter((_, i) => i !== index));
+    else editOne(index, { applies_to_variant_ids: appliesTo });
+  };
+  const beginCustom = (variantId: number) => {
+    const nextCustomIds = [...new Set([...customVariantIds, variantId])];
+    edit(working.map(doc => doc.applies_to_variant_ids === null
+      ? { ...doc, applies_to_variant_ids: [...variantIds] }
+      : doc), nextCustomIds);
+  };
+  const useCommon = (variantId: number) => {
+    const nextCustomIds = customVariantIds.filter(id => id !== variantId);
+    const updated = working.flatMap(doc => {
+      if (sharedDocument(doc)) {
+        const ids = doc.applies_to_variant_ids === null ? variantIds : [...new Set([...doc.applies_to_variant_ids, variantId])];
+        return [{ ...doc, applies_to_variant_ids: nextCustomIds.length || ids.length !== variantIds.length ? ids : null }];
+      }
+      if (!doc.applies_to_variant_ids?.includes(variantId)) return [doc];
+      const ids = doc.applies_to_variant_ids.filter(id => id !== variantId);
+      return ids.length ? [{ ...doc, applies_to_variant_ids: ids }] : [];
+    });
+    edit(updated, nextCustomIds);
+  };
+  const removeDocument = (index: number) => {
+    const doc = working[index];
+    if (selectedVariant && customVariantIds.includes(selectedVariant.id) && !sharedDocument(doc)) {
+      setVariantDocument(doc, selectedVariant.id, false);
+    } else edit(working.filter((_, i) => i !== index));
+  };
   const run = async (work: () => Promise<unknown>, success: string) => {
     setBusy(true); setNotice('');
     try { await work(); setDirty(false); setText(''); await load(); setNotice(success); }
     catch (err) { const data = errorList(err); setMessages({ errors: data?.errors || [workspaceError(err)], warnings: data?.warnings || [] }); }
     finally { setBusy(false); }
   };
-  const definition = () => ({ documents: withKeys(working) });
+  const definition = () => ({ documents: withKeys(working), custom_variant_ids: customVariantIds });
   const save = () => run(async () => { const out = await saveDocumentDraft(serviceId, { definition: definition(), token: draft?.token }); setMessages({ errors: [], warnings: out.warnings }); }, 'Draft saved. Nothing changes for customers until you publish.');
   const reason = text.trim() || 'Published from Service Master';
   // Unsaved edits are saved first, then the saved draft is published in the same click.
@@ -87,23 +140,66 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
       {messages.warnings.length > 0 && <div className="sm-notice"><ul>{messages.warnings.map(item => <li key={item}>{item}</li>)}</ul></div>}
       {notice && <div className="sm-success" role="status">{notice}</div>}
       <datalist id={listId}>{suggestions.map(item => <option key={item.document_key} value={item.document_name}>{item.used_by > 1 ? `Used by ${item.used_by} services` : undefined}</option>)}</datalist>
-      {!working.length && <EmptyState title="No documents yet" description="Add the documents customers must upload, e.g. Aadhaar card or PAN card." />}
-      {working.map((doc, index) => <DocumentEditor key={index} doc={doc} index={index} last={index === working.length - 1} listId={listId}
-        locked={Boolean(doc.document_key) && savedKeys.has(doc.document_key)} suggestions={suggestions} variants={config.variants}
-        onChange={patch => edit(working.map((item, i) => (i === index ? { ...item, ...patch } : item)))}
-        onMove={step => { const list = [...working]; const [item] = list.splice(index, 1); list.splice(index + step, 0, item); edit(list.map((d, i) => ({ ...d, sort_order: i + 1 }))); }}
-        onRemove={() => edit(working.filter((_, i) => i !== index))} />)}
-      {invalidVariantScope && <p className="sm-error-text" role="alert">Select at least one variant for every variant-specific document.</p>}
+      <label>Edit Required Documents For<select value={String(scope)} onChange={event => {
+        if (dirty && !window.confirm('Discard unsaved document changes?')) return;
+        if (dirty) apply(config);
+        setScope(event.target.value === 'common' ? 'common' : Number(event.target.value));
+      }}>
+        <option value="common">Common Documents — All Variants</option>
+        {config.variants.map(variant => <option key={variant.id} value={variant.id}>{variant.title}{variant.status ? '' : ' (inactive)'}</option>)}
+      </select></label>
+
+      {selectedVariant && <div className="sm-segmented" role="radiogroup" aria-label={`Required documents for ${selectedVariant.title}`}>
+        <label><input type="radio" checked={!customVariantIds.includes(selectedVariant.id)} onChange={() => useCommon(selectedVariant.id)} />Use Common Documents</label>
+        <label><input type="radio" checked={customVariantIds.includes(selectedVariant.id)} onChange={() => beginCustom(selectedVariant.id)} />Customize for This Variant</label>
+      </div>}
+
+      {selectedVariant && !customVariantIds.includes(selectedVariant.id)
+        ? <p className="sm-help">{selectedVariant.title} uses the common required documents shown when “Common Documents — All Variants” is selected.</p>
+        : selectedVariant
+          ? <p className="sm-help">This variant has its own list, replacing the common documents. Common documents start selected; add or remove items for this variant.</p>
+          : <p className="sm-help">Common documents are shared by variants that use the common document list.</p>}
+
+      {scope === 'common' && commonDocuments.map(doc => {
+        const index = working.indexOf(doc);
+        return <DocumentEditor key={doc.document_key || index} doc={doc} index={index} last={index === working.length - 1} listId={listId}
+          locked={Boolean(doc.document_key) && savedKeys.has(doc.document_key)} suggestions={suggestions}
+          onChange={patch => editOne(index, patch)}
+          onMove={step => { const list = [...working]; const [item] = list.splice(index, 1); list.splice(index + step, 0, item); edit(list.map((d, i) => ({ ...d, sort_order: i + 1 }))); }}
+          onRemove={() => removeDocument(index)} />;
+      })}
+      {selectedVariant && !customVariantIds.includes(selectedVariant.id) && commonDocuments.map(doc => (
+        <div className="sm-notice" key={`inherited-${doc.document_key}`}>{doc.document_name} · Common document</div>
+      ))}
+      {selectedVariant && customVariantIds.includes(selectedVariant.id) && <>
+        {commonDocuments.map(doc => <label className="sm-checkbox" key={`common-${doc.document_key}`}>
+          <input type="checkbox" checked={doc.applies_to_variant_ids?.includes(selectedVariant.id) ?? true}
+            onChange={event => setVariantDocument(doc, selectedVariant.id, event.target.checked)} />
+          Include common document: {doc.document_name}
+        </label>)}
+        {customDocuments.map(doc => {
+          const index = working.indexOf(doc);
+          return <DocumentEditor key={doc.document_key || index} doc={doc} index={index} last={index === working.length - 1} listId={listId}
+            locked={Boolean(doc.document_key) && savedKeys.has(doc.document_key)} suggestions={suggestions}
+            onChange={patch => editOne(index, patch)}
+            onMove={step => { const list = [...working]; const [item] = list.splice(index, 1); list.splice(index + step, 0, item); edit(list.map((d, i) => ({ ...d, sort_order: i + 1 }))); }}
+            onRemove={() => removeDocument(index)} />;
+        })}
+      </>}
+      {scope === 'common' && !commonDocuments.length && <EmptyState title="No common documents yet" description="Add the documents shared by variants using common requirements." />}
+      {selectedVariant && !customVariantIds.includes(selectedVariant.id) && !commonDocuments.length && <EmptyState title="No common documents yet" description="Choose Customize for This Variant to add variant-specific requirements." />}
+      {selectedVariant && customVariantIds.includes(selectedVariant.id) && !commonDocuments.length && !customDocuments.length && <EmptyState title="No documents for this variant" description="Add documents specific to this variant below." />}
       <div className="sm-toolbar">
-        <button className="sm-btn" onClick={() => edit([...working, blank(working.length)])}><Plus size={14} />Add document</button>
-        <div>{dirty && <small>Unsaved changes · </small>}<button className="sm-btn" disabled={busy || !dirty || invalidVariantScope} onClick={() => void save()}>Save draft</button></div>
+        {(scope === 'common' || (selectedVariant && customVariantIds.includes(selectedVariant.id))) &&
+          <button className="sm-btn" onClick={() => edit([...working, { ...blank(working.length), applies_to_variant_ids: scope === 'common' ? null : [selectedVariant!.id] }])}><Plus size={14} />Add document</button>}
+        <div>{dirty && <small>Unsaved changes · </small>}<button className="sm-btn" disabled={busy || !dirty} onClick={() => void save()}>Save draft</button></div>
       </div>
       <div className="sm-form">
         <label>Change note <span className="sm-optional">(optional, shown in history)</span>
           <textarea rows={2} maxLength={500} value={text} placeholder="e.g. Added Aadhaar for applicants above 18" onChange={event => setText(event.target.value)} /></label>
         <footer>
           {draft && <button className="sm-btn" disabled={busy} onClick={() => { if (window.confirm('Discard this draft? The live documents stay unchanged.')) void discard(); }}><Trash2 size={14} />Discard draft</button>}
-          <button className="sm-btn sm-primary" disabled={busy || invalidVariantScope || (!dirty && !draft) || (messages.errors.length > 0 && !dirty)} onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish documents'}</button>
+          <button className="sm-btn sm-primary" disabled={busy || (!dirty && !draft) || (messages.errors.length > 0 && !dirty)} onClick={() => void publish()}>{busy ? 'Publishing…' : 'Publish documents'}</button>
         </footer>
       </div>
     </section>
@@ -120,9 +216,8 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
   </>;
 }
 
-function DocumentEditor({ doc, index, last, listId, locked, suggestions, variants, onChange, onMove, onRemove }: {
+function DocumentEditor({ doc, index, last, listId, locked, suggestions, onChange, onMove, onRemove }: {
   doc: DocumentDefinitionItem; index: number; last: boolean; listId: string; locked: boolean; suggestions: DocumentSuggestion[];
-  variants: DocumentConfig['variants'];
   onChange: (patch: Partial<DocumentDefinitionItem>) => void; onMove: (step: number) => void; onRemove: () => void;
 }) {
   const id = (name: string) => `doc-${index}-${name}`;
@@ -148,24 +243,6 @@ function DocumentEditor({ doc, index, last, listId, locked, suggestions, variant
     <label>Requirement<select value={doc.requirement_type} onChange={event => onChange({ requirement_type: event.target.value as DocumentDefinitionItem['requirement_type'] })}>
       <option value="mandatory">Mandatory</option><option value="optional">Optional</option>{doc.requirement_type === 'conditional' && <option value="conditional">Conditional (set earlier)</option>}
     </select></label>
-    <label>Applies to<select value={doc.applies_to_variant_ids === null ? 'all' : 'selected'} onChange={event => onChange({
-      applies_to_variant_ids: event.target.value === 'all' ? null : (doc.applies_to_variant_ids ?? []),
-    })}>
-      <option value="all">All variants (common)</option><option value="selected">Customize for selected variants</option>
-    </select></label>
-    {doc.applies_to_variant_ids !== null && <fieldset>
-      <legend>Variants that require this document</legend>
-      {!variants.length && <p className="sm-help">Add a variant before assigning this document to specific variants.</p>}
-      {variants.map(variant => <label key={variant.id}>
-        <input type="checkbox" checked={doc.applies_to_variant_ids?.includes(variant.id) ?? false}
-          onChange={event => {
-            const selected = new Set(doc.applies_to_variant_ids || []);
-            if (event.target.checked) selected.add(variant.id); else selected.delete(variant.id);
-            onChange({ applies_to_variant_ids: variants.filter(item => selected.has(item.id)).map(item => item.id) });
-          }} />
-        {variant.variant_code ? `${variant.variant_code} — ` : ''}{variant.title}{variant.status ? '' : ' (inactive)'}
-      </label>)}
-    </fieldset>}
     <label>Instructions for the customer<input value={doc.instructions || ''} maxLength={500} onChange={event => onChange({ instructions: event.target.value || null })} /></label>
   </fieldset>;
 }

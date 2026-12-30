@@ -11,6 +11,7 @@ const { bookingSchemaReady, bookingEnforced, draftHours } = require('../utils/se
 const { liveServiceSql } = require('../utils/serviceMasterSchema');
 const { readinessSchemaReady, activeDocumentsSql } = require('../utils/serviceReadinessSchema');
 const Slots = require('../utils/serviceDocumentSlots');
+const { customVariantIds, appliesToVariant } = require('../utils/serviceDocumentModes');
 
 const json = value => (value == null ? null : JSON.stringify(value));
 const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
@@ -214,14 +215,16 @@ function createServiceBookingModel(db) {
     const fields = F.effectiveFields(form.definition, variant.variant_id).map(({ variant_ids, is_active, ...field }) => field);
     const me = userId ? await profile(db, userId) : {};
     const [docs] = await db.query(`SELECT * FROM service_documents WHERE service_id=?${await activeDocumentsSql(db)}`, [variant.service_id]);
+    const customizedVariants = await customVariantIds(db, variant.service_id);
+    const applicableDocs = docs.filter(doc => appliesToVariant(doc, variant.variant_id, customizedVariants));
     return {
       service_id: variant.service_id, variant_id: variant.variant_id, service_name: variant.service_name, variant_title: variant.title,
       form_version: form.version_no, settings: form.definition.settings,
       applicant: { options: form.definition.settings.allow_someone_else ? ['self', 'someone_else'] : ['self'], relationships: F.RELATIONSHIPS, self: { name: me.name || null, mobile: me.phone || null, email: me.email || null } },
       fields, prefill: F.prefillValues(fields, me),
       // Documents preview: what will be asked for after payment (conditional ones depend on answers).
-      documents_preview: F.resolveDocuments(docs, { variantId: variant.variant_id, answers: {} }).concat(
-        docs.filter(doc => doc.requirement_type === 'conditional' && parse(doc.condition_rule)?.field).map(doc => ({ document_key: doc.document_key, document_name: doc.document_name, requirement: 'conditional', condition_note: doc.condition_note || null }))),
+      documents_preview: F.resolveDocuments(docs, { variantId: variant.variant_id, answers: {}, custom_variant_ids: customizedVariants }).concat(
+        applicableDocs.filter(doc => doc.requirement_type === 'conditional' && parse(doc.condition_rule)?.field).map(doc => ({ document_key: doc.document_key, document_name: doc.document_name, requirement: 'conditional', condition_note: doc.condition_note || null }))),
     };
   }
 
@@ -390,7 +393,8 @@ function createServiceBookingModel(db) {
       const valid = entry?.result?.valid;
       const answers = valid ? entry.result.answers : {};
       const [docs] = await conn.query(`SELECT * FROM service_documents WHERE service_id=?${await activeDocumentsSql(conn)}`, [line.service_id]);
-      const documents = F.resolveDocuments(docs, { variantId: line.variant_id, answers });
+      const customizedVariants = await customVariantIds(conn, line.service_id);
+      const documents = F.resolveDocuments(docs, { variantId: line.variant_id, answers, custom_variant_ids: customizedVariants });
       const form = valid ? entry.result.form : await formFor(conn, line.service_id);
       await conn.query(`INSERT INTO service_order_booking_details (service_order_id,parent_order_id,user_id,booking_ref,form_version_id,form_version_no,form_snapshot,applicant_type,applicant_json,answers_json,document_requirements)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)`, [order.id, parentOrderId, userId, valid ? entry.row.booking_ref : null, form.id, form.version_no,

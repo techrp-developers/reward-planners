@@ -8,6 +8,7 @@
 const P = require('../utils/managerPolicy');
 const R = require('../utils/serviceContentResolver');
 const { resolveDocuments } = require('../utils/serviceBookingForm');
+const { customVariantIds } = require('../utils/serviceDocumentModes');
 
 const EDITABLE = Object.keys(R.SECTIONS); // description, included, journey, important, faq
 const MAX_ITEMS = 50;
@@ -122,6 +123,7 @@ function createServiceContentModel(db, { isSchemaReady = schemaReady } = {}) {
     const ready = await isSchemaReady(db);
     const { common, resolved } = await R.loadResolved(db, service, variants.map(v => v.id));
     const [docs] = await db.execute('SELECT * FROM service_documents WHERE service_id=? ORDER BY sort_order, id', [serviceId]).catch(() => [[]]);
+    const customizedVariants = await customVariantIds(db, serviceId);
     const commonValue = Object.fromEntries(EDITABLE.map(section => [section, section === 'description' ? { text: common.description } : toValue(section, common.rows)]));
     const commonConfigured = Object.fromEntries(EDITABLE.map(section => [section, section === 'description' ? Boolean(common.description.trim()) : common.rows.some(row => R.SECTIONS[section].includes(row.section_type) && !R.isEmpty(row.content))]));
     const [ownRows] = variants.length ? await db.execute(`SELECT variant_id, section_type, title, content FROM service_variant_sections WHERE variant_id IN (${marks(variants)})`, variants.map(v => v.id)) : [[]];
@@ -138,7 +140,7 @@ function createServiceContentModel(db, { isSchemaReady = schemaReady } = {}) {
           // What this variant shows (the customer preview) and, for custom sections, the editable value.
           effective: Object.fromEntries(EDITABLE.map(section => [section, section === 'description' ? { text: item.description } : toValue(section, item.rows)])),
           custom: Object.fromEntries(EDITABLE.map(section => [section, item.sources[section] === 'custom' ? toValue(section, own.filter(row => R.SECTIONS[section].includes(row.section_type))) : null])),
-          documents: resolveDocuments(docs, { variantId: v.id, answers: {} }).map(doc => ({ document_key: doc.document_key, document_name: doc.document_name, requirement: doc.requirement, requirement_type: doc.requirement_type, condition_note: doc.condition_note })),
+          documents: resolveDocuments(docs, { variantId: v.id, answers: {}, custom_variant_ids: customizedVariants }).map(doc => ({ document_key: doc.document_key, document_name: doc.document_name, requirement: doc.requirement, requirement_type: doc.requirement_type, condition_note: doc.condition_note })),
         }];
       })),
     };

@@ -115,7 +115,7 @@ function serviceCard(cat, item) {
     item_type: variant ? 'variant' : 'service', service_id: Number(service.id), variant_id: Number(chosen.variant.id),
     title: item.display_name || (variant ? chosen.variant.title : service.name), subtitle: item.subtitle || null,
     service_name: service.name, variant_title: chosen.variant.title, category_name: service.category_name,
-    image_url: publicUrl(item.image_url) || publicUrl(service.service_image, service.updated_at) || publicUrl(chosen.variant.image_url),
+    image_url: publicUrl(item.image_url) || publicUrl(chosen.variant.image_url) || publicUrl(service.service_image, service.updated_at),
     background_color: item.background_color || null, background: parse(item.background_config),
     // A custom CTA never turns an enquiry-only service into a booking prompt.
     cta_label: chosen.pricing.enquiry_only ? 'Enquire Now' : (item.cta_text || 'Book Now'),

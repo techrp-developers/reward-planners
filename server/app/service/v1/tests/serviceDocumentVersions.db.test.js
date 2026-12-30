@@ -51,7 +51,7 @@ test('document workflow: draft, preview, publish, history freeze, rollback', { s
     await t.test('invalid drafts list every error; a valid draft changes nothing live', async () => {
       await assert.rejects(model.saveDraft(service, { definition: { documents: [{ document_key: 'Bad Key', requirement_type: 'sometimes' }, { document_key: 'aadhaar_card', document_name: 'A', requirement_type: 'conditional', applies_to_variant_ids: [999999] }] } }, admin.user_id),
         e => e.status === 422 && e.errors.length >= 4);
-      const saved = await model.saveDraft(service, { definition: { documents: definition } }, admin.user_id);
+      const saved = await model.saveDraft(service, { definition: { documents: definition, custom_variant_ids: [v2] } }, admin.user_id);
       draft = saved.draft;
       assert.equal(draft.review_state, 'editing');
       assert.deepEqual((await live()).map(r => r.document_key), ['aadhaar_card', 'old_property_tax_receipt'], 'live documents untouched by a draft');
@@ -63,7 +63,7 @@ test('document workflow: draft, preview, publish, history freeze, rollback', { s
       assert.equal(basic.documents.find(d => d.document_key === 'income_proof').requirement, 'optional', 'a conditional document without a rule is optional with its note');
       assert.ok(basic.excluded.some(d => d.document_key === 'premium_form' && /variant/.test(d.reason)));
       const premium = await model.preview(service, { source: 'draft', variant_id: v2 });
-      assert.ok(premium.documents.some(d => d.document_key === 'premium_form' && d.subject === 'order'));
+      assert.deepEqual(premium.documents.map(d => d.document_key), ['premium_form'], 'custom variant replaces the common document list');
       const current = await model.preview(service, { source: 'live', variant_id: v1 });
       assert.ok(current.documents.some(d => d.document_key === 'old_property_tax_receipt'));
     });
@@ -88,6 +88,7 @@ test('document workflow: draft, preview, publish, history freeze, rollback', { s
       const [aadhaar] = await q("SELECT requires_document_number, number_label FROM service_documents WHERE service_id=? AND document_key='aadhaar_card'", [service]);
       assert.equal(aadhaar.requires_document_number, 1); assert.equal(aadhaar.number_label, 'Aadhaar number');
       assert.equal((await model.getConfig(service)).draft, null);
+      assert.deepEqual((await model.preview(service, { source: 'live', variant_id: v2 })).documents.map(d => d.document_key), ['premium_form']);
     });
 
     await t.test('history and rollback create a draft that must be published again', async () => {

@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const F = require('../utils/serviceBookingForm');
 const { statusAfterPayment } = require('../utils/serviceOrderRequirements');
+const { normaliseDocuments } = require('../models/serviceDocumentVersionModel');
 
 const definition = {
   settings: { address_requirement: 'service_location', allow_someone_else: true },
@@ -111,6 +112,26 @@ test('resolveDocuments: variant scope, conditional rules and legacy flags', () =
   assert.deepEqual(loan.map(d => d.document_key).sort(), ['gst', 'legacy', 'noc', 'pan']);
   assert.equal(loan.find(d => d.document_key === 'noc').requirement, 'mandatory');
   assert.equal(loan.find(d => d.document_key === 'gst').requirement, 'optional');
+});
+
+test('a customized variant replaces common documents while common variants still inherit them', () => {
+  const docs = [
+    { document_key: 'pan', document_name: 'PAN card', requirement_type: 'mandatory', is_mandatory: 1, applies_to_variant_ids: null },
+    { document_key: 'business_proof', document_name: 'Business proof', requirement_type: 'mandatory', is_mandatory: 1, applies_to_variant_ids: '[12]' },
+  ];
+  assert.deepEqual(F.resolveDocuments(docs, { variantId: 11, answers: {}, custom_variant_ids: [12] }).map(doc => doc.document_key), ['pan']);
+  assert.deepEqual(F.resolveDocuments(docs, { variantId: 12, answers: {}, custom_variant_ids: [12] }).map(doc => doc.document_key), ['business_proof']);
+});
+
+test('document definitions validate and preserve customized variant IDs', () => {
+  const definition = { custom_variant_ids: [12], documents: [
+    { document_key: 'pan_card', document_name: 'PAN card', requirement_type: 'mandatory', applies_to_variant_ids: null },
+    { document_key: 'business_proof', document_name: 'Business proof', requirement_type: 'mandatory', applies_to_variant_ids: [12] },
+  ] };
+  const normalized = normaliseDocuments(definition, { variantIds: [11, 12], activeVariants: [{ id: 11, title: 'Personal' }, { id: 12, title: 'Business' }] });
+  assert.deepEqual(normalized.errors, []);
+  assert.deepEqual(normalized.custom_variant_ids, [12]);
+  assert.deepEqual(normalized.warnings, []);
 });
 
 test('status after payment depends only on mandatory documents', () => {
