@@ -238,7 +238,7 @@ function prefillValues(fields, profile = {}) {
  */
 function resolveDocuments(docs, { variantId, answers = {}, custom_variant_ids = [] } = {}) {
   const parse = value => { if (value == null || typeof value === 'object') return value; try { return JSON.parse(value); } catch { return null; } };
-  const usesCustomDocuments = custom_variant_ids.map(Number).includes(Number(variantId));
+  const usesCustomDocuments = (Array.isArray(custom_variant_ids) ? custom_variant_ids : []).map(Number).includes(Number(variantId));
   const out = [];
   for (const doc of docs) {
     if (doc.is_active !== undefined && Number(doc.is_active) === 0) continue; // retired (migration 20261204_01)

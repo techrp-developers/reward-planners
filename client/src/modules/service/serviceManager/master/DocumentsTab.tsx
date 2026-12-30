@@ -168,9 +168,12 @@ export default function DocumentsTab({ serviceId, onDirty }: { serviceId: number
           onMove={step => { const list = [...working]; const [item] = list.splice(index, 1); list.splice(index + step, 0, item); edit(list.map((d, i) => ({ ...d, sort_order: i + 1 }))); }}
           onRemove={() => removeDocument(index)} />;
       })}
-      {selectedVariant && !customVariantIds.includes(selectedVariant.id) && commonDocuments.map(doc => (
-        <div className="sm-notice" key={`inherited-${doc.document_key}`}>{doc.document_name} · Common document</div>
-      ))}
+      {selectedVariant && !customVariantIds.includes(selectedVariant.id) && <div className="sm-notice">
+        <strong>{selectedVariant.title} uses common documents</strong>
+        {commonDocuments.length
+          ? <ul>{commonDocuments.map(doc => <li key={`inherited-${doc.document_key}`}>{doc.document_name} · {doc.requirement_type}</li>)}</ul>
+          : <p>No common documents are configured.</p>}
+      </div>}
       {selectedVariant && customVariantIds.includes(selectedVariant.id) && <>
         {commonDocuments.map(doc => <label className="sm-checkbox" key={`common-${doc.document_key}`}>
           <input type="checkbox" checked={doc.applies_to_variant_ids?.includes(selectedVariant.id) ?? true}

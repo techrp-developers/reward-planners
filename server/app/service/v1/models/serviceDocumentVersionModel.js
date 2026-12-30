@@ -156,12 +156,13 @@ function createDocumentVersionModel(db) {
     const [[frozen]] = await db.query('SELECT COUNT(*) AS n FROM service_order_booking_details d JOIN service_orders o ON o.id=d.service_order_id WHERE o.service_id=? AND d.document_requirements IS NOT NULL', [serviceId]);
     const [[unfrozen]] = await db.query('SELECT COUNT(*) AS n FROM service_orders o LEFT JOIN service_order_booking_details d ON d.service_order_id=o.id WHERE o.service_id=? AND d.id IS NULL', [serviceId]);
     const draft = await draftRow(db, serviceId);
+    const publishedVersion = versionRow(published);
     return {
       service, variants, condition_fields: fields, rule_ops: F.RULE_OPS, requirement_types: REQUIREMENTS, subjects: SUBJECTS,
       live: {
-        version_no: published ? versionRow(published).version_no : null,
+        version_no: publishedVersion?.version_no ?? null,
         documents: live,
-        custom_variant_ids: Array.isArray(versionRow(published)?.definition?.custom_variant_ids) ? versionRow(published).definition.custom_variant_ids : [],
+        custom_variant_ids: Array.isArray(publishedVersion?.definition?.custom_variant_ids) ? publishedVersion.definition.custom_variant_ids : [],
       },
       draft: draft && { ...draft, validation: normaliseDocuments(draft.definition, { variantIds: variants.map(v => v.id), fieldKeys: fields.map(f => f.key), activeVariants: variants.filter(v => Number(v.status) === 1) }) },
       orders_with_frozen_requirements: Number(frozen.n),
