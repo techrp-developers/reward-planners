@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const { getSudoku } = require('sudoku-gen');
 const db = require('../../../../config/database');
 const { notifyUser } = require('../../../common/utils/notification');
@@ -141,6 +142,7 @@ exports.completeGame = async (req, res) => {
     );
 
     await connection.commit();
+    catalogCache.invalidate("leaderboards");
     notifyUser(
       {
         userId,
@@ -181,7 +183,7 @@ exports.completeGame = async (req, res) => {
 
 exports.getLeaderboard = async (req, res) => {
   try {
-    const [leaders] = await db.execute(
+    const leaders = await catalogCache.rows("leaderboards", db,
       `SELECT
         user_id,
         username,

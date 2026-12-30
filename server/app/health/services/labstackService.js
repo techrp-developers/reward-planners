@@ -1,5 +1,10 @@
+const http = require("node:http");
+const https = require("node:https");
 const axios = require("axios");
 const defaultHealthProfileModel = require("../models/healthProfileModel");
+
+const SHARED_HTTP_AGENT = new http.Agent({ keepAlive: true });
+const SHARED_HTTPS_AGENT = new https.Agent({ keepAlive: true });
 const {
   MAX_TOKEN_EXPIRY_SECONDS,
   LabstackConfigError,
@@ -14,6 +19,7 @@ const MAX_FLAGS = 50;
 const MAX_MEMBER_UNIQUE_IDS = 50;
 const MAX_FEEDBACK_COMMENT_LENGTH = 1000;
 const FEEDBACK_TYPES = new Set(["SAMPLE_COLLECTION", "ORDER_COMPLETE"]);
+const WIDGET_TYPES = new Set(["lab", "gym"]);
 
 class LabstackServiceError extends Error {
   constructor(message, statusCode = 400, code = "LABSTACK_ERROR", details = null) {
@@ -386,6 +392,41 @@ function resolveOptionalConfigId(rawConfigId, defaultConfigId) {
   return num;
 }
 
+/**
+ * Resolves the target LabStack widget configId from an explicit override or widgetType ("lab" | "gym").
+ */
+function resolveWidgetConfigId(input = {}, config = {}) {
+  const rawWidgetType = input.widgetType;
+  let widgetType = null;
+
+  if (rawWidgetType !== undefined && rawWidgetType !== null && String(rawWidgetType).trim() !== "") {
+    if (typeof rawWidgetType !== "string") {
+      throw new LabstackServiceError("widgetType must be a string", 400, "INVALID_WIDGET_TYPE");
+    }
+    widgetType = rawWidgetType.trim().toLowerCase();
+    if (!WIDGET_TYPES.has(widgetType)) {
+      throw new LabstackServiceError("widgetType must be one of lab, gym", 400, "INVALID_WIDGET_TYPE");
+    }
+  }
+
+  if (input.configId !== undefined && input.configId !== null && String(input.configId).trim() !== "") {
+    return resolveOptionalConfigId(input.configId, null);
+  }
+
+  if (widgetType === "gym") {
+    if (!config?.gymConfigId) {
+      throw new LabstackConfigError(
+        "LABSTACK_GYM_WIDGET_CONFIG_ID is not configured on the server",
+        "LABSTACK_GYM_NOT_CONFIGURED",
+        503,
+      );
+    }
+    return config.gymConfigId;
+  }
+
+  return config?.defaultConfigId ?? null;
+}
+
 function resolveFlags(inputFlags, defaultFlags = []) {
   if (inputFlags !== undefined && inputFlags !== null && !Array.isArray(inputFlags)) {
     throw new LabstackServiceError("flags must be an array of strings", 400, "INVALID_FLAGS");
@@ -491,7 +532,7 @@ function buildGenerateTokenRequest({ userId, profile, input = {}, config }) {
     );
   }
 
-  const configId = resolveOptionalConfigId(input.configId, config?.defaultConfigId);
+  const configId = resolveWidgetConfigId(input, config);
   const flags = resolveFlags(input.flags, config?.defaultFlags);
   const expiresInSeconds = resolveExpirySeconds(
     input.expiresInSeconds,
@@ -834,7 +875,9 @@ class LabstackService {
       embedScriptUrl: config.embedScriptUrl,
       consoleBaseUrl: config.consoleBaseUrl,
       defaultConfigId: config.defaultConfigId,
+      gymConfigId: config.gymConfigId,
       isConfigured: config.isConfigured,
+      isGymConfigured: config.isGymConfigured,
     };
   }
 
@@ -867,6 +910,9 @@ class LabstackService {
         url: path,
         method,
         timeout: timeoutMs,
+        ...(this.httpClient === axios
+          ? { httpAgent: SHARED_HTTP_AGENT, httpsAgent: SHARED_HTTPS_AGENT }
+          : {}),
         headers: {
           "ls-api-key": apiKey,
           ...(data !== undefined ? { "Content-Type": "application/json" } : {}),

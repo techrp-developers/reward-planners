@@ -596,8 +596,10 @@ class EmployeeController {
 
     let workbook;
     try {
-      // Keep CSV phone numbers as text, including any leading zeros.
-      workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: true, raw: true });
+      const csv = /\.csv$/i.test(req.file.originalname) || req.file.mimetype === "text/csv";
+      workbook = XLSX.read(req.file.buffer, {
+        type: "buffer", cellDates: true, raw: true, ...(csv ? { codepage: 65001 } : {}),
+      });
     } catch {
       return res.status(400).json({
         success: false,
@@ -641,7 +643,21 @@ class EmployeeController {
           ...rows[index],
           company_id: companyId,
         });
-        const validationError = validateEmployee(employee);
+        let validationError = validateEmployee(employee);
+        if (req.user?.role !== "rm" && rows[index].company_id && Number(rows[index].company_id) !== companyId) {
+          validationError = "Company ID does not match the selected company";
+        }
+        for (const field of ["dob", "date_of_joining"]) {
+          const value = employee[field];
+          if (!value) continue;
+          const date = value instanceof Date ? value : new Date(value + "T00:00:00Z");
+          if (!Number.isFinite(date.getTime()) || date.getUTCFullYear() < 1000 ||
+              (typeof value === "string" && date.toISOString().slice(0, 10) !== value)) {
+            validationError = "Invalid " + field + ". Use YYYY-MM-DD";
+          } else {
+            employee[field] = date.toISOString().slice(0, 10);
+          }
+        }
         if (validationError) {
           skipped.push({ row, reason: validationError });
           continue;

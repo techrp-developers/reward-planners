@@ -13,6 +13,17 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 - **Rate limits:** KYC check 5 a minute; other writes 30 a minute. A `429` shows "please wait a minute".
 - **Until NSE is configured** every call answers `503 MF_NOT_CONFIGURED`. Show a "coming soon" state.
 
+## 0a. Build without NSE: the mock server
+
+You do not have to wait for NSE. `npm run mf:mock` (in `server/`) starts a pretend backend at **`http://127.0.0.1:4010/v1/mf`** (`-- --port 5000` to change it, `-- --lan` to reach it from a phone on your Wi-Fi at `http://<PC-ip>:4010/v1/mf`; the default port is 4010).
+
+- It serves the **real routes and rules**, so requests, responses, error codes and validation are identical to production. Only the back end is pretend: an in-memory database (restart = reset) and a stand-in for NSE that says yes.
+- **No login.** Every call is user 1; send `x-user: 2` to be someone else. The `Authorization` header is ignored.
+- It has 12 made-up "Demo" funds (ELSS, flexi cap, large cap, multi cap, Nifty 50 index, hybrid, liquid, money market) with five years of prices, so Explore, Recommended, charts, calculators and SIP rules all show data. Terms are switched on (`mock-1`), so you can build the accept-terms screen.
+- You can walk the whole journey: register (`POST /onboarding/ucc`, `/onboarding/fatca`, `/onboarding/refresh` makes the account active), accept terms, buy, add a mandate, start a SIP, sell.
+- Things NSE does later are triggered by hand, then you call the usual `refresh`: `POST /__mock/approve-mandate {"mandate_id":1}`, `POST /__mock/pay-order {"order_id":1}`, `POST /__mock/allot-order {"order_id":1,"units":"9.5","nav":"10.5","folio":"7712345"}`. `GET /__mock` lists them.
+- **Not real:** the payment page and authorisation links (`https://nse.test/...`), UPI, push notifications, and anything about money. Use it to build and test screens, never to judge NSE's behaviour.
+
 ## 1. App launch: which screen?
 
 `GET /journey`
@@ -35,7 +46,14 @@ Everything is under **`/v1/mf`**. This guide says which call each screen makes a
 | `VERIFYING` | "Checking with the exchange…" (call `POST /onboarding/ucc/reconcile`) |
 | `FAILED` | retry button and `account.status_remark` |
 
-If `ready_to_invest` is `true`, go straight to the home tabs. Otherwise open the screen for `next_step.key`.
+**Explore first, register when they invest** (the pattern of Groww and similar apps). Do not force onboarding at launch. Open the MF home tabs for everyone who is signed in, and use `/journey` for two things only:
+
+1. **A banner** on the home screen while `ready_to_invest` is `false`: "Finish setting up your investment account" (or NSE's reason when `next_step.key` is `ACTIVATION`), which opens the screen for `next_step.key`.
+2. **The Invest, SIP and Buy buttons.** When the investor taps one and `ready_to_invest` is `false`, open the onboarding screen for `next_step.key` instead, then bring them back to the fund they were looking at.
+
+These work for a signed-in user who has **no MF account at all** (checked against the live backend): fund list, categories, collections, fund page, compare, **Recommended**, **Due** (empty), market status, watchlist, calculators, terms, an empty portfolio and activity, and `/journey` itself. Only orders, payments, mandates and plans are refused, with `409 UCC_NOT_REGISTERED` ("Complete investor account registration first"): treat that code as "start onboarding" and not as an error message to show.
+
+Every `/v1/mf` call needs the app's normal sign-in token. If you want browsing before the user signs in to the app at all, that is a separate decision: the explore calls contain only public fund data and could be exposed without a token, but today they are not.
 
 ## 2. Onboarding screens
 
@@ -99,6 +117,34 @@ All of these read-only calls work before the user is active. They show **Regular
 
 `yearly` is `[{ year, invested, value }]`, ready for a chart. Invalid input is a `400` with the field name.
 
+## 3a. Home sections: Recommended and Due
+
+Two sections for the top of the MF home screen. Both are read-only and cheap (our own records, no call to NSE).
+
+**Due** `GET /due?days=30` (`days` 1 to 90, default 30). Show it first, with a badge from `counts.total`; hide a part that is empty.
+
+```json
+{ "as_of": "2026-12-25", "days": 30,
+  "counts": { "actions": 2, "sips": 1, "mandates_expiring": 0, "total": 3 },
+  "actions": [ { "type": "ORDER_AUTHORISE", "priority": 2, "title": "Authorise your order",
+                 "message": "Bandhan Liquid Fund: ₹100", "reference_type": "order", "reference_id": 4,
+                 "action": { "label": "Authorise", "method": "POST", "path": "/links", "body": { "target": "ORDER", "id": 4 } } } ],
+  "sips": [ { "plan_id": 21, "plan_type": "SIP", "scheme_name": "...", "amount": "500.00", "due_date": "2026-12-28", "days_left": 3, "warning": null } ],
+  "mandates_expiring": [ { "mandate_id": 11, "amount": "10000.00", "end_date": "2027-01-05", "days_left": 11 } ] }
+```
+
+- `actions[].type`: `TERMS`, `ORDER_AUTHORISE`, `ORDER_PAY`, `MANDATE_AUTHORISE`. Each carries the exact call to make in `action`; for `/links` open the returned `first_holder_link` in an in-app browser. A `TERMS` action opens `action.url` when present. Show `priority` 1 first.
+- An order that NSE has marked `INVALID` or cancelled, a paid order, and one older than 7 days are not listed.
+- `sips[].warning` is set when the autopay mandate ends before that instalment: show it in amber and offer `POST /mandates`.
+- After the investor acts, call `GET /due` again (and `POST /orders/:id/refresh` if you want the order state sooner).
+
+**Recommended** `GET /recommended` → `{ shelves: [{ key, title, note, ranked_by, funds: [fund + rank + reason] }], basis, disclaimer }`.
+
+- Shelves: tax saving (ELSS), core equity, Nifty 50 index funds, hybrid, and "for money you need soon". A shelf with no ranked funds is omitted.
+- Each fund is the usual fund object (open it with `GET /funds/:code`), plus `rank` and a plain-language `reason`.
+- **Always show `disclaimer` on the screen**, under the shelves, and show `ranked_by`. This is a ranking by past returns, not personal advice, and the app must not call it a "best" or "guaranteed" pick.
+- Only Regular, Growth, purchasable funds with enough price history are ranked, so coverage grows as history is loaded (`mf:sync-funds -- --backfill N`).
+
 ## 3b. Terms and risk disclosure
 
 `GET /terms` (also inside `GET /journey` as `terms`) → `{ required, accepted, version, url }`. When `required` is true and `accepted` is false, show the terms (open `url`, or your own text for that `version`) before the user's first purchase, SIP or autopay, and send `POST /terms/accept` `{ "version": "<the version you showed>" }`. The server records the time and IP. `409 TERMS_VERSION_CHANGED` means the text you showed is out of date: reload `GET /terms` and show the new one. `409 TERMS_REQUIRED` from a buy, SIP or mandate means the user has not accepted yet. Selling is never blocked by terms.
@@ -108,6 +154,10 @@ All of these read-only calls work before the user is active. They show **Regular
 Only when `ready_to_invest` is true. Until then show "Complete your account" on any Invest button.
 
 1. **Lumpsum** `POST /orders/purchase` `{ "scheme_code", "amount" }` (+ `Idempotency-Key`). Validate the amount in the UI from the fund page's `rules.purchase`. For a fund the user already holds, send `"buy_sell_type": "ADDITIONAL"` and that holding's `folio_no` from `GET /portfolio`. For a first purchase omit both. A `400` with `details.field: "amount"` carries a message to show. `422 NSE_REJECTED` shows NSE's reason (for example "Client status is inactive").
+> **Verified on UAT (28 Dec):** `payment_mode: MANDATE` is accepted by `POST /payments`. The response has a `payment_url`; the order stays `2FA PENDING` until the investor authorises it there, so open `payment_url` in an in-app browser and then poll `GET /orders/:id`.
+
+> **Until NSE makes the member "trusted", `POST /payments` answers `422 NSE_REJECTED` ("Payment can not be done through API for non-trusted members").** In that case send the investor to NSE's page instead: `POST /links` `{ "target": "ORDER", "id": orderId }` returns `first_holder_link`. Open it in an in-app browser: the investor authorises with an OTP and pays there, then poll `GET /orders/:id` until `payment_status` is `SUCCESS`. Build the screen so either route can be switched on without an app release.
+
 2. **Pay** `POST /payments` `{ "payment_mode": "UPI", "order_ids": [id], "bank_id", "vpa" }`. `UPI` needs `bank_id, vpa`; `NETBANKING` needs `bank_id`; `MANDATE` needs `mandate_id`. Open `payment_url` if one is returned.
    - **`INITIATED` does not mean paid.** Show "Waiting for payment confirmation" and poll `GET /payments/:id`.
    - Never mark an order paid in the UI from a payment-app redirect alone.
@@ -201,3 +251,15 @@ Types: `mf_order_allotted`, `mf_redemption_processed`, `mf_switch_completed`, `m
 ## 11. Not built yet (plan screens without these)
 
 A consolidated account statement (CAS) from the registrars, a tax-ready capital gains report (the current one is FIFO by order date and not tax advice), non-individual (company) accounts, nominee and contact changes after registration, and fund risk, expense-ratio and AUM data.
+
+## 12. What has and has not been proven against NSE
+
+| Proven live on NSE's test system | Cannot be proven on it (NSE does not simulate it) |
+|---|---|
+| Sign-up, activation, FATCA, authorisation | Money actually leaving the bank |
+| Placing a purchase order | Payment confirmation and allotment (units, NAV, folio) |
+| Investor authorising the order on NSE's page | Selling (redemption) and switching, which need units |
+| Registering and approving an autopay mandate | SIP and XSIP instalments actually running |
+| Paying by mandate (accepted) | Payment by UPI or NEFT through our API (needs NSE's "trusted member" switch) |
+
+Build every screen, including holdings and the "units allotted" notification: the code for the right-hand column is complete and unit-tested, but it first runs for real on production with a small amount. See [GO_LIVE.md](GO_LIVE.md).

@@ -1,3 +1,4 @@
+const catalog = require("../../../../services/catalogCache");
 const fs = require("fs");
 const path = require("path");
 const ServiceCategoryModel = require("../models/serviceCategoryModel");
@@ -7,7 +8,7 @@ class ServiceCatalogController {
   // Find all categories
   async getCategories(req, res) {
     try {
-      const categories = await ServiceCategoryModel.findAll(true);
+      const categories = await catalog.read("categories", ["services"], () => ServiceCategoryModel.findAll(true));
 
       res.json({
         success: true,

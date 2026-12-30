@@ -102,6 +102,9 @@ function createInvestRouter({ services, config, auth, adminAuth }) {
   router.post("/watchlist", mf.watchlistAdd);
   router.delete("/watchlist/:code", mf.watchlistRemove);
   router.get("/activity", mf.activity);
+  // Home sections: rule-based picks, and what needs the investor's attention.
+  router.get("/recommended", mf.recommended);
+  router.get("/due", mf.due);
   router.get("/statements/transactions", mf.statementTransactions);
   router.get("/statements/holdings", mf.statementHoldings);
   router.get("/statements/gains", mf.statementGains);

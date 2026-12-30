@@ -564,7 +564,7 @@ const ServiceOrderView: React.FC = () => {
                       <span className={getStatusBadge(item.status)}>
                         {item.status.replaceAll("_", " ")}
                       </span>
-                      <ServiceStatusSelect value={item.status} options={user?.role === 'service_manager' ? ['documents_uploaded', 'payment_done'].includes(item.status) ? ['in_progress'] : item.status === 'in_progress' ? ['completed'] : [] : STATUS_OPTIONS}
+                      <ServiceStatusSelect value={item.status} options={item.status === 'documents_pending' ? [] : user?.role === 'service_manager' ? ['documents_uploaded', 'payment_done'].includes(item.status) ? ['in_progress'] : item.status === 'in_progress' ? ['completed'] : [] : STATUS_OPTIONS}
                         busy={updatingStatus} disabled={item.status === "completed" || item.status === "cancelled"}
                         label={`Change status for ${item.service_name}`}
                         onChange={status => void updateServiceStatus(item.id, status)} />

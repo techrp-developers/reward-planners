@@ -33,11 +33,17 @@ class HealthProfileModel {
     const customer = customerRows[0];
     if (!customer) return null;
 
-    let address = null;
-    let requestedAddressMissing = false;
+    const hasExplicitAddress = addressId !== null && addressId !== undefined;
+    const addressCondition = hasExplicitAddress
+      ? "ca.address_id = ? AND ca.user_id = ? AND ca.status = 1"
+      : "ca.user_id = ? AND ca.status = 1";
+    const addressOrder = hasExplicitAddress
+      ? ""
+      : "ORDER BY ca.is_default DESC, ca.address_id DESC";
+    const addressParams = hasExplicitAddress ? [addressId, userId] : [userId];
 
-    if (addressId !== null && addressId !== undefined) {
-      const [addrRows] = await this.db.execute(
+    const addressPromise = this.db
+      .execute(
         `SELECT
            ca.address_id,
            ca.address_type,
@@ -51,61 +57,34 @@ class HealthProfileModel {
            s.state_name
          FROM customer_addresses ca
          LEFT JOIN states s ON ca.state_id = s.state_id
-         WHERE ca.address_id = ?
-           AND ca.user_id = ?
-           AND ca.status = 1
+         WHERE ${addressCondition}
+         ${addressOrder}
          LIMIT 1`,
-        [addressId, userId],
-      );
-      address = addrRows[0] || null;
-      if (!address) {
-        requestedAddressMissing = true;
-      }
-    } else {
-      const [addrRows] = await this.db.execute(
-        `SELECT
-           ca.address_id,
-           ca.address_type,
-           ca.address1,
-           ca.address2,
-           ca.city,
-           ca.zipcode,
-           ca.landmark,
-           ca.contact_name,
-           ca.contact_phone,
-           s.state_name
-         FROM customer_addresses ca
-         LEFT JOIN states s ON ca.state_id = s.state_id
-         WHERE ca.user_id = ?
-           AND ca.status = 1
-         ORDER BY ca.is_default DESC, ca.address_id DESC
-         LIMIT 1`,
-        [userId],
-      );
-      address = addrRows[0] || null;
-    }
+        addressParams,
+      )
+      .then(([addrRows]) => ({
+        address: addrRows[0] || null,
+        requestedAddressMissing: hasExplicitAddress && !addrRows[0],
+      }));
 
-    let fitnessGender = null;
-    try {
-      const [fitnessRows] = await this.db.execute(
-        `SELECT gender FROM fitness_profiles WHERE user_id = ? LIMIT 1`,
-        [userId],
-      );
-      fitnessGender = fitnessRows[0]?.gender || null;
-    } catch {
-      fitnessGender = null;
-    }
+    const fitnessPromise = this.db
+      .execute(`SELECT gender FROM fitness_profiles WHERE user_id = ? LIMIT 1`, [userId])
+      .then(([fitnessRows]) => fitnessRows[0]?.gender || null)
+      .catch(() => null);
 
-    let gmcFallback = null;
-    try {
-      const [gmcRows] = await this.db.execute(
+    const gmcPromise = this.db
+      .execute(
         `SELECT dob, phone FROM gmc_employee WHERE user_id = ? ORDER BY id DESC LIMIT 1`,
         [userId],
-      );
-      gmcFallback = gmcRows[0] || null;
-    } catch {
-      gmcFallback = null;
-    }
+      )
+      .then(([gmcRows]) => gmcRows[0] || null)
+      .catch(() => null);
+
+    const [{ address, requestedAddressMissing }, fitnessGender, gmcFallback] = await Promise.all([
+      addressPromise,
+      fitnessPromise,
+      gmcPromise,
+    ]);
 
     return {
       userId: customer.user_id,

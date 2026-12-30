@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const db = require("../../../../config/database");
 const ServiceBundleModel = require("../models/serviceBundleModel");
 const ServiceFormModel = require("../models/serviceFormModel");
@@ -61,7 +62,7 @@ class ServiceBundleController {
   // service bundle list
   async getServiceBundles(req, res) {
     try {
-      const [rows] = await db.execute(
+      const rows = await catalogCache.rows("services", db,
         `SELECT id, name, description, bundle_price, original_price, banner_image, updated_at
        FROM service_bundles
        WHERE status = 1`,
@@ -94,7 +95,7 @@ class ServiceBundleController {
       }
 
       // bundle
-      const [[bundle]] = await db.execute(
+      const [bundle] = await catalogCache.rows("services", db,
         `SELECT * FROM service_bundles WHERE id = ?`,
         [id],
       );
@@ -108,14 +109,14 @@ class ServiceBundleController {
       bundle.banner_image = getPublicUrl(bundle.banner_image, bundle.updated_at);
 
       // 2 Items (services inside bundle)
-      const items = await ServiceBundleModel.getBundleItems(id);
+      const items = await catalogCache.lookup("services", "ServiceBundleModel.getBundleItems", ServiceBundleModel.getBundleItems.bind(ServiceBundleModel), id);
 
       // 3 Sections (features, stats etc)
-      const sectionsRaw = await ServiceBundleModel.getBundleSections(id);
+      const sectionsRaw = await catalogCache.lookup("services", "ServiceBundleModel.getBundleSections", ServiceBundleModel.getBundleSections.bind(ServiceBundleModel), id);
       const sections = formatBundleSections(sectionsRaw);
 
       // 4 Enquiry fields
-      const enquiryFields = await ServiceFormModel.findFormByBundleId(id);
+      const enquiryFields = await catalogCache.lookup("documents", "ServiceFormModel.findFormByBundleId", ServiceFormModel.findFormByBundleId.bind(ServiceFormModel), id);
 
       // 5  Calculate pricing summary
       const individual_total = items.reduce(

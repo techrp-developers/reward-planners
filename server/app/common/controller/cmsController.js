@@ -1,3 +1,4 @@
+const catalogCache = require("../../../services/catalogCache");
 const { defaultOrder, readExploreOrder } = require('../../../controllers/exploreLayoutController');
 const dashboardImageSpec = require("../../../utils/dashboardImageSpec");
 const { motionValues } = require('../../../utils/contentMotion');
@@ -114,7 +115,25 @@ const publicContentEntry = async (entry) => {
 
 const MOBILE_CONTENT_ZONES = ['navbar_background', 'promotional_banner', 'offers_banner', 'brand_promotional_banner'];
 
-const resolveModuleContent = async (moduleKey) => {
+async function contentLifetime(moduleKey, ttl) {
+  try {
+    const [[row]] = await db.execute(`
+      SELECT TIMESTAMPDIFF(MICROSECOND, NOW(6), MIN(boundary)) / 1000000 AS seconds
+      FROM (
+        SELECT MIN(start_at) AS boundary FROM content_zone_entries WHERE module=? AND start_at > NOW()
+        UNION ALL
+        SELECT DATE_ADD(MIN(end_at), INTERVAL 1 SECOND) FROM content_zone_entries WHERE module=? AND end_at >= NOW()
+      ) AS schedule`, [moduleKey, moduleKey]);
+    return row.seconds == null ? ttl : Math.min(ttl, Number(row.seconds));
+  } catch { return 0; }
+}
+
+const resolveModuleContent = moduleKey => moduleKey === 'payment' || !MOBILE_CONTENT_MODULES.includes(moduleKey)
+  ? buildModuleContent(moduleKey)
+  : catalogCache.read('cms', ['zones', moduleKey],
+      () => buildModuleContent(moduleKey), ttl => contentLifetime(moduleKey, ttl));
+
+const buildModuleContent = async (moduleKey) => {
   const zones = await ContentZoneModel.resolveAllZones(moduleKey);
   const content = {};
   for (const zone of MOBILE_CONTENT_ZONES) {
@@ -188,7 +207,7 @@ class CmsController {
         if (!rules) {
           rules = await RewardModel.getProductRewards(
             product.product_id, product.variant_id, product.category_id,
-            product.subcategory_id, salePrice, product.is_discount_eligible,
+            product.subcategory_id, salePrice, product.is_discount_eligible, { displayOnly: true }
           );
           rewardCache.set(cacheKey, rules);
         }
@@ -240,7 +259,7 @@ class CmsController {
     try {
       const requestedModules = getRequestedModules(req.query.modules || req.query.module);
       const [moduleRows, moduleContent] = await Promise.all([
-        ModuleIconModel.getActiveModules(),
+        catalogCache.read('cms', ['icons'], () => ModuleIconModel.getActiveModules()),
         Promise.all(requestedModules.map(async (moduleKey) => [
           moduleKey,
           await resolveModuleContent(moduleKey),

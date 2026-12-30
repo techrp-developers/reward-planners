@@ -76,7 +76,7 @@ function errorHandler(error, req, res, next) {
 }
 
 function createController(services) {
-  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin, terms, market } = services;
+  const { onboarding, schemes, mandates, orders, payments, plans, reports, links, nav, portfolio, fundData, explore, watchlist, activity, tools, statements, admin, terms, market, recommended, due } = services;
   const uid = (req) => req.user.user_id;
   const id = (req) => req.params.id;
 
@@ -130,6 +130,8 @@ function createController(services) {
     watchlistAdd: handle((req) => watchlist.add(uid(req), req.body), { status: 201, message: "Saved to watchlist" }),
     watchlistRemove: handle((req) => watchlist.remove(uid(req), req.params.code), { message: "Removed from watchlist" }),
     activity: handle((req) => activity.timeline(uid(req), req.query)),
+    recommended: handle(() => recommended.get()),
+    due: handle((req) => due.get(uid(req), req.query)),
     statementTransactions: handleStatement((req) => statements.transactions(uid(req), req.query), "transactions"),
     statementGains: handleStatement((req) => statements.gains(uid(req), req.query), "realised-gains"),
     statementHoldings: handleStatement(async (req) => {

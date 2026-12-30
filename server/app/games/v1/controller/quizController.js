@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const { randomUUID } = require('crypto');
 const db = require('../../../../config/database');
 const policy = require('../quizPolicy');
@@ -77,6 +78,7 @@ async function mutate(req, res, operation) {
       [JSON.stringify(state), finished ? 1 : 0, state.score, state.score, finished ? 1 : 0, userId],
     );
     await connection.commit();
+    if (finished) catalogCache.invalidate("leaderboards");
     res.json({ success: true, data: policy.publicState(state, now) });
   } catch (error) {
     if (connection) await connection.rollback();
@@ -93,7 +95,7 @@ exports.answer = (req, res) => mutate(req, res, 'answer');
 exports.next = (req, res) => mutate(req, res, 'next');
 exports.leaderboard = async (req, res) => {
   try {
-    const [rows] = await db.execute(`SELECT p.user_id, c.name, p.best_score AS score, p.total_games
+    const rows = await catalogCache.rows("leaderboards", db, `SELECT p.user_id, c.name, p.best_score AS score, p.total_games
       FROM quiz_players p JOIN customer c ON c.user_id = p.user_id
       WHERE p.best_score IS NOT NULL AND c.status = 1 ORDER BY p.best_score DESC, p.user_id ASC LIMIT 10`);
     const [[player]] = await db.execute(

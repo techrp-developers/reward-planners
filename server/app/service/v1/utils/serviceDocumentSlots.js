@@ -116,14 +116,14 @@ function slotForField(slots, field) {
  * documents_uploaded -> documents_pending when one of its mandatory slots is rejected/missing.
  * Returns { uploaded: [ids], reopened: [ids] }.
  */
-async function refreshItemStatuses(conn, parentOrderId) {
+async function refreshItemStatuses(conn, parentOrderId, { final = true } = {}) {
   const slots = await listSlots(conn, parentOrderId);
   const [orders] = await conn.query("SELECT id, status FROM service_orders WHERE parent_order_id=? AND payment_status='paid' FOR UPDATE", [parentOrderId]);
   const out = { uploaded: [], reopened: [] };
   for (const order of orders) {
     const mine = slots.filter(slot => slot.items.some(item => Number(item.service_order_id) === Number(order.id) && item.requirement === 'mandatory'));
     const complete = mine.every(usable);
-    if (order.status === 'documents_pending' && complete) {
+    if (final && order.status === 'documents_pending' && complete) {
       await conn.query("UPDATE service_orders SET status='documents_uploaded' WHERE id=? AND status='documents_pending'", [order.id]);
       out.uploaded.push(order.id);
     } else if (order.status === 'documents_uploaded' && !complete) {
@@ -142,4 +142,10 @@ async function settleItemsWithoutDocuments(conn, parentOrderId) {
   return result.affectedRows;
 }
 
-module.exports = { applicantKey, createSlots, slotMode, listSlots, slotForField, refreshItemStatuses, settleItemsWithoutDocuments, usable, REF };
+function documentStatus(row) {
+  if (row.verification_status === 'rejected') return 'resubmission_required';
+  if (Number(row.uploaded)) return row.verification_status === 'verified' ? 'verified' : 'submitted';
+  return /^requested_[a-f0-9]{32}$/.test(row.document_key) ? 'new_document_requested' : 'pending';
+}
+
+module.exports = { documentStatus, applicantKey, createSlots, slotMode, listSlots, slotForField, refreshItemStatuses, settleItemsWithoutDocuments, usable, REF };

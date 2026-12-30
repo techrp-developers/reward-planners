@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const cat = require("../models/catalogueModel");
 const svc = require("../services/enquiryService");
 const v = require("../validators/enquiryValidator");
@@ -6,17 +7,17 @@ const pricing = require("../services/pricingService");
 const userId = (req) => req.user?.user_id || null;
 
 exports.types = wrap(async (req, res) =>
-  res.json({ success: true, data: await cat.types() }),
+  res.json({ success: true, data: await catalogCache.lookup("essential", "cat.types", cat.types.bind(cat)) }),
 );
 exports.categories = wrap(async (req, res) =>
   res.json({
     success: true,
-    data: await pricing.attachCategoryPricing(await cat.categories(v.id(req.params.typeId, "typeId")), null, userId(req)),
+    data: await pricing.attachCategoryPricing(await catalogCache.lookup("essential", "cat.categories", cat.categories.bind(cat), v.id(req.params.typeId, "typeId")), null, userId(req)),
   }),
 );
 // data stays the field array older clients expect; pricing is added alongside it.
 exports.form = wrap(async (req, res) => {
-  const data = await svc.form(req.params.categoryId);
+  const data = await catalogCache.lookup("essential", "svc.form", svc.form.bind(svc), req.params.categoryId);
   const providerId = req.query.providerId ? v.id(req.query.providerId, "providerId") : null;
   res.json({ success: true, data, ...(await pricing.formPricing(req.params.categoryId, providerId, userId(req))) });
 });
@@ -57,19 +58,19 @@ exports.detail = wrap(async (req, res) =>
 // normal answer: the app shows its own empty / "not accepting" state. Submitting
 // an enquiry still answers 503 EXTERNAL_SERVICES_NOT_CONFIGURED (enquiryService).
 exports.providers = wrap(async (req, res) =>
-  res.json({ success: true, data: await cat.providers() }),
+  res.json({ success: true, data: await catalogCache.lookup("essential", "cat.providers", cat.providers.bind(cat)) }),
 );
 exports.providerTypes = wrap(async (req, res) =>
   res.json({
     success: true,
-    data: await cat.providerTypes(v.id(req.params.providerId, "providerId")),
+    data: await catalogCache.lookup("essential", "cat.providerTypes", cat.providerTypes.bind(cat), v.id(req.params.providerId, "providerId")),
   }),
 );
 exports.providerCategories = wrap(async (req, res) =>
   res.json({
     success: true,
     data: await pricing.attachCategoryPricing(
-      await cat.providerCategories(
+      await catalogCache.lookup("essential", "cat.providerCategories", cat.providerCategories.bind(cat),
         v.id(req.params.providerId, "providerId"),
         v.id(req.params.typeId, "typeId"),
       ),

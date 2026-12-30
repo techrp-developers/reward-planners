@@ -41,7 +41,8 @@ function createMandateService({ repo, nse, vault }) {
       send: async (row) => {
         const response = await nse.post("mandate", {
           reg_data: [{
-            client_code: investor.client_code, amount: input.amount, mandate_type: input.mandate_type,
+            // NSE refuses "5000.00" for a mandate ("INVALID AMOUNT", verified on UAT) but takes "5000".
+            client_code: investor.client_code, amount: String(Number(input.amount)), mandate_type: input.mandate_type,
             account_no: bank.account_no, ac_type: bank.account_type, ifsc_code: bank.ifsc,
             micr_code: bank.micr || "", start_date: slash(input.start_date), end_date: slash(input.end_date),
             member_mandate_no: row.member_mandate_no,

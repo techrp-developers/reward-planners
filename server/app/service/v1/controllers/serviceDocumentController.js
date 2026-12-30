@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 const db = require("../../../../config/database");
 const ServiceDocumentModel = require("../models/serviceDocumentModel");
 const { assertNoDirectDocumentWrites } = require("../models/serviceDocumentVersionModel");
@@ -38,7 +39,7 @@ class ServiceDocumentController {
     try {
       const { serviceId } = req.params;
 
-      const docs = await ServiceDocumentModel.findByServiceId(serviceId);
+      const docs = await catalogCache.lookup("documents", "ServiceDocumentModel.findByServiceId", ServiceDocumentModel.findByServiceId.bind(ServiceDocumentModel), serviceId);
 
       res.json({
         success: true,

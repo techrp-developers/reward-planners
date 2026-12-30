@@ -15,6 +15,7 @@ const { createNseClient } = require("../app/mutual-fund/v1/nse/client");
 const { createRepository } = require("../app/mutual-fund/v1/models/repository");
 const { GROUPS } = require("../app/mutual-fund/v1/masters");
 const { todayIso, addDays, dash, daysBetween } = require("../app/mutual-fund/v1/utils/dates");
+const axios = require("axios");
 
 const TABLES = [
   "mf_investors", "mf_investor_banks", "mf_mandates", "mf_orders", "mf_plans", "mf_payments", "mf_schemes",
@@ -46,6 +47,30 @@ function checkConfig(config) {
   else ok(`Terms and risk disclosure version ${config.termsVersion} must be accepted before investing`);
   if (config.elogEnabled) ok("eLOG consent is ON (the app records consent itself)");
   else ok("eLOG consent is OFF: consent is given on NSE's authorisation page (the safe default)");
+}
+
+/**
+ * Proves the callback address really reaches THIS API from the internet. It sends a made-up token to
+ * our own callback route: a working setup answers "Payment not found" (404), and nothing is changed.
+ */
+async function checkCallback(config) {
+  const base = config.callbackBaseUrl;
+  if (!base || !base.startsWith("https://")) return;
+  let host = "";
+  try { host = new URL(base).hostname; } catch { return fail("MF_CALLBACK_BASE_URL is not a valid address"); }
+  if (host === "localhost" || host.endsWith(".local") || /^(127|10|192\.168)\./.test(host) || /^172\.(1[6-9]|2\d|3[01])\./.test(host)) {
+    return warn(`MF_CALLBACK_BASE_URL points at a private address (${host}): NSE cannot reach it`);
+  }
+  try {
+    const response = await axios.post(`${base}/v1/mf/callbacks/payment/doctor-check`, {}, {
+      timeout: 10000, maxRedirects: 0, validateStatus: () => true, headers: { "ngrok-skip-browser-warning": "1" },
+    });
+    if (response.status === 404 && response.data?.code === "NOT_FOUND") ok("The callback address reaches this API from the internet");
+    else if (response.status === 503) warn("The callback address answers, but that server has no NSE settings (MF_NOT_CONFIGURED): it must be this app, configured");
+    else warn(`The callback address answered HTTP ${response.status}, not this API's "Payment not found": check the address, the proxy and that it routes /v1 to this app`);
+  } catch (error) {
+    warn(`The callback address could not be reached (${error.code || error.message}): NSE would not reach it either`);
+  }
 }
 
 async function checkDatabase() {
@@ -139,6 +164,7 @@ async function main() {
   }
   if (!missingSettings(config).length) await checkNse(config);
   checkMasters();
+  await checkCallback(config);
   warn("Not checked here: that push notifications reach a real phone (send one test and look)");
 
   const failures = lines.filter((level) => level === "FAIL").length;

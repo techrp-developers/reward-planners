@@ -1,3 +1,4 @@
+const catalogCache = require("../../../../services/catalogCache");
 /**
  * Discovery: the "explore funds" screens (list, categories, fund page, compare).
  *
@@ -86,7 +87,8 @@ function createExploreService({ repo, fundData }) {
   }
 
   async function categories(query = {}) {
-    const rows = await repo.fundCategories(filtersFrom({ ...query, class: undefined, category: undefined, search: undefined }));
+    const filters = filtersFrom({ ...query, class: undefined, category: undefined, search: undefined });
+    const rows = await catalogCache.read("fund_categories", [filters], () => repo.fundCategories(filters));
     const grouped = new Map();
     for (const row of rows) {
       if (!grouped.has(row.scheme_class)) grouped.set(row.scheme_class, []);
@@ -111,8 +113,8 @@ function createExploreService({ repo, fundData }) {
     }
     const [variants, scheme, sipRows] = await Promise.all([
       repo.fundVariants(row.base_name, row.fund_house),
-      repo.findOne("schemes", { scheme_code: code }),
-      repo.sipRulesFor(code),
+      catalogCache.read("schemes", ["master", code], () => repo.findOne("schemes", { scheme_code: code })),
+      catalogCache.read("schemes", ["sip", code], () => repo.sipRulesFor(code)),
     ]);
     return {
       ...publicFund(row),
@@ -147,18 +149,29 @@ function createExploreService({ repo, fundData }) {
   /** Ready-made shelves for the home of the explore tab, from funds that have returns. */
   async function collections(query = {}) {
     const base = filtersFrom({ plan: query.plan, option: query.option });
+    // Cache shelf membership only. Refresh NAV, returns and purchase status in one query.
     const shelf = async (key, title, filters, sort) => {
       const { rows } = await repo.listFunds({ ...base, ...filters }, { sort, order: "desc", limit: 40 });
       const column = sort;
       return { key, title, sort, funds: rows.filter((row) => row[column] !== null && row[column] !== undefined).slice(0, 8).map(publicFund) };
     };
-    const shelves = await Promise.all([
+    const load = () => Promise.all([
       shelf("equity_1y", "Top equity funds, 1 year", { schemeClass: "EQUITY" }, "return_1y"),
       shelf("equity_3y", "Top equity funds, 3 years", { schemeClass: "EQUITY" }, "return_3y"),
       shelf("debt_1y", "Top debt funds, 1 year", { schemeClass: "DEBT" }, "return_1y"),
       shelf("hybrid_1y", "Top hybrid funds, 1 year", { schemeClass: "HYBRID" }, "return_1y"),
     ]);
-    return shelves.filter((item) => item.funds.length);
+    let fresh;
+    const groups = await catalogCache.read("fund_collections", [base], async () => {
+      fresh = await load();
+      return fresh.map(item => ({ ...item, funds: item.funds.map(fund => fund.scheme_code) }));
+    });
+    if (fresh) return fresh.filter(item => item.funds.length);
+    const codes = [...new Set(groups.flatMap(item => item.funds))];
+    if (!codes.length) return [];
+    const current = new Map((await repo.fundsByCodes(codes)).map(row => [row.scheme_code, publicFund(row)]));
+    return groups.map(item => ({ ...item, funds: item.funds.map(code => current.get(code)).filter(Boolean) }))
+      .filter(item => item.funds.length);
   }
 
   return { list, categories, detail, compare, collections };

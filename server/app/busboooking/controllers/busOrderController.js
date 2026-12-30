@@ -1,3 +1,4 @@
+const catalogCache = require("../../../services/catalogCache");
 const BusBookingOrderModel = require("../models/busBookingOrderModel");
 
 const MAX_PAGE_SIZE = 50;
@@ -156,7 +157,7 @@ const getBookingDetail = async (req, res) => {
 
 const getPopularRoutes = async (req, res) => {
   try {
-    const routes = await BusBookingOrderModel.getPopularRoutes(6);
+    const routes = await catalogCache.lookup("bus_routes", "BusBookingOrderModel.getPopularRoutes", BusBookingOrderModel.getPopularRoutes.bind(BusBookingOrderModel), 6);
 
     return res.status(200).json({
       success: true,

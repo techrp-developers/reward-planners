@@ -2,7 +2,7 @@
 
 Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article and education CMS is separate and stays at `/v1/mutual-fund`.
 
-> **Partly verified against NSE UAT (December 2026).** Confirmed live: API login, scheme master and NAV downloads, KYC status, UCC registration and modification, FATCA, client authorisation and the authorisation report. **Not yet run live:** orders, payments, mandates, SIP/XSIP/STP/SWP and redemptions, because the UAT test client stayed "inactive" (bank status `PENDING`). Complete the [UAT checklist](#uat-checklist) before releasing. For a screen-by-screen guide for app developers see [MOBILE_API.md](MOBILE_API.md).
+> **Verified against NSE UAT (December 2026):** API login, scheme master and NAV downloads, KYC status, UCC registration and modification, FATCA, client authorisation and activation, orders (accepted), investor authorisation, mandate registration and activation, and payment by mandate (accepted). **Cannot be verified on UAT, by NSE's own statement:** payment confirmation, allotment (units, NAV, folio), redemption, SIP/XSIP instalments, STP/SWP and switch, because UAT never debits money or allots units. Those paths are covered by unit tests only and get their first real run in production: see [GO_LIVE.md](GO_LIVE.md). Complete the [UAT checklist](#uat-checklist) before releasing. For a screen-by-screen guide for app developers see [MOBILE_API.md](MOBILE_API.md); to build screens before NSE is ready, run the mock server (`npm run mf:mock`, see MOBILE_API.md section 0a).
 
 ## Setup
 
@@ -16,6 +16,19 @@ Mobile APIs under **`/v1/mf`**, built on the NSE MF API spec v1.9.7. The article
    Schedule **`npm run mf:daily`** every evening. It runs the three daily data jobs in order and exits non-zero if one fails (safe to re-run): scheme master (what NSE lets you sell) → AMFI fund data (categories, plans, the day's NAV) → NSE NAV (values holdings). The individual jobs are still available: `mf:sync-schemes`, `mf:sync-funds`, `mf:sync-nav`.
    `npm run mf:settle` now also sends the notifications for whatever changed (see section 8). Run `npm run mf:remind` once a day in the morning (India time) for SIP-due and mandate-expiry reminders. Both take `-- --dry-run` to print instead of send.
 8. Once, after the first `mf:sync-funds`: `npm run mf:sync-funds -- --backfill 300` loads full price history and returns for the 300 most likely funds (resumable; run it again with a bigger number for more). Without it a fund's history loads the first time someone opens it.
+
+### Staging checklist (a server NSE UAT can reach, and that can receive NSE's callbacks)
+
+Do these in order. `npm run mf:doctor` at the end tells you what is still wrong.
+
+1. **Ask NSE to whitelist the staging server's outbound IP** for your API user. UAT calls fail from any other address, whatever the credentials. The IP that matters is the one the server uses to call out, not its public website address.
+2. Copy the NSE settings and `MF_DATA_ENCRYPTION_KEY` into the server's `.env`. Use a **different** encryption key per environment: data sealed with one key cannot be read with another, so staging cannot read the test client from a developer machine, and that is fine. Also give staging its **own `NSE_CLIENT_CODE_PREFIX`** (for example `RS` instead of `RP`): a fresh database numbers clients from 1, and NSE already holds the codes your development machine used, so the same prefix would collide.
+3. Set `MF_CALLBACK_BASE_URL=https://<staging API address>` (no trailing slash, no path), `TRUST_PROXY_HOPS` to the number of proxies in front of the app, and `NODE_ENV=production` only if staging should behave like production.
+4. `npm run migrate:mf`, then `npm run mf:daily` once (scheme master, SIP rules, market calendar, fund data, NAV).
+5. Scheduling: `MF_SCHEDULER=on`, or schedule `mf:settle`, `mf:daily` and `mf:remind` yourself. Not both.
+6. Optional: `MF_TERMS_VERSION` and `MF_TERMS_URL` if you want to test the terms step.
+7. `npm run mf:doctor`. The line "The callback address reaches this API from the internet" proves NSE can call back.
+8. Register a **new** test investor on staging (a client code that does not exist on NSE yet, or ask NSE to activate it with the UAT activation file: member id, client code, purpose UCC and BANK). The existing client RP00000054 was registered from a development machine and has its details sealed with that machine's key.
 
 **Check your setup at any time with `npm run mf:doctor`.** It only reads, and prints OK / WARN / FAIL for: settings, database tables, scheme master and NAV freshness, how many funds have history, stuck registrations or orders, whether NSE accepts the API login, and whether the code lists are complete.
 
@@ -181,6 +194,13 @@ A cancellation shows `CANCEL_REQUESTED` until `refresh` finds it in NSE's cancel
 - **Rankings only cover funds whose history is loaded.** Run the backfill (Setup step 8) so shelves and sorting are meaningful.
 - Returns up to 1 year are the plain change; longer periods are annualised (CAGR). A period is `null` when the history does not reach back that far.
 
+### 7b. Home sections: Recommended and Due
+
+- `GET /due?days=30`: what needs the investor's attention. `actions` (authorise an order, pay, approve a mandate, accept terms, each with the exact call to make), `sips` (instalments coming up, with a warning when the mandate ends first) and `mandates_expiring`. It reads our own records only, so it is as fresh as the last `refresh` or `mf:settle`.
+- `GET /recommended`: rule-based shelves (ELSS, core equity, Nifty 50 index funds, hybrid, short-term money), ranked by 3-year return (1-year for the short-term shelf) among Regular, Growth, purchasable funds that have enough history. Every response carries the rule (`basis`) and the risk warning (`disclaimer`). It is a ranking, not personal advice.
+- NSE refuses an order for a fund house that is not mapped to the member (Axis and Bajaj were refused on UAT). Until the mapping is complete, set `MF_RECOMMEND_ONLY` (for example `Bandhan,SBI`) so the shelves only list funds you can actually sell.
+- Coverage: a fund with no price history has no return and is not ranked. Run `npm run mf:sync-funds -- --backfill 2000` once before launch.
+
 ### 8. Notifications
 
 Events go through the app's existing notification system (`notifyUserAndWait`: FCM push plus the in-app inbox, with its own consent and quiet-hours rules; these are all transactional types, which are always delivered). The module does not hook each status change. `mf:settle` reads the saved state after settling and emits one event per item and state, each with a fixed `idempotency_key` such as `mf:order:12:allotted`, and the inbox ignores a key it already has. So it is safe to run often, and it does not matter which code path (app refresh, settle job, payment callback, admin release) changed the status.
@@ -310,4 +330,12 @@ Change a path with `NSE_PATH_OVERRIDES` (keys are in `v1/nse/endpoints.js`).
 - [x] **Activation:** confirmed live: the Client Detail report (`CLIENT_DETAIL_REPORT`) returns `ucc_status` (`Inactive`) and `ucc_remediation` (`KYC Check is pending`). It took a day to return data for a client registered the previous day, and its `auth_status` filter takes `PENDING, SUCCESS, REVIEW` and `date_type` takes `AUTH_SENT_DATE, AUTH_DONE_DATE, MODIFIED_DATE`. The `Active` word itself has not been seen yet (no UAT client is active).
 - [ ] **Other status words and report fields:** (the activation word is covered above) On UAT the `CLIENT_AUTHORIZATION` report shows `auth_status SUCCESS` and a bank status that stayed `PENDING` while NSE answered "Client status is inactive"; the word for a verified bank is not yet known. Also mandate `APPROVED`, modification success and failure, XSIP report registration number.
 - [x] **Code masters:** all account-form and FATCA (individual) lists were copied from NSE's Member Desk dropdowns on 2026-12-19 (`v1/masters.js`). The bank account type (Savings `SB`, Current `CB`) is confirmed too, so `ready_for_launch` is true for individuals. Entity FATCA lists (FFI, GIIN, NFFE category, UBO codes) were also seen but are not built, because company accounts are not supported.
+- [x] **UAT payments (NSE, 24 Dec 2026):** "there is no service provider in UAT, hence payment will not trigger. It is for testing purpose only." A UPI or net banking payment on UAT therefore cannot take real money. It also means such a payment will not complete by itself, so a full buy-to-allotment test needs a mandate or an order paid another way.
+- [x] **Payments through the API need a "trusted member" (found 25 Dec 2026):** a NEFT payment sent with `POST /payments` was refused by NSE with "Payment can not be done through API for non-trusted members" (the same gate as eLOG). Until NSE enables it, an investor pays on NSE's own page: `POST /links` `{target: "ORDER", id}` returns the page where they authorise (OTP) and then pick UPI, net banking, NEFT or mandate. The app learns the result from the order status report (`refresh` / `mf:settle`). Ask NSE to enable trusted-member status for member 1002093 (payments and eLOG) if you want the app to take payments itself.
+- [x] **Payment by MANDATE through the API works (28 Dec 2026):** after NSE activated the UAT mandate, `POST /payments` with `payment_mode: MANDATE` was accepted ("successfully done", status `INITIATED`, with a `payment_url`). The same API had refused NEFT as "non-trusted member", so check each payment mode separately. The order still showed `2FA PENDING`: the investor must authorise it on NSE's page (the `payment_url`, or `POST /links`) before NSE processes it.
+- [ ] **UAT mandates:** NSE activates a UAT mandate by hand. Register the mandate through the API, then send NSE the activation file with a row `1002093|<client code>|MANDATE|<mandate id>` (header `MEMBER_ID| CLIENT_CODE|PURPOSE |Mandate_id`), the same format as the `UCC` and `BANK` rows.
+- [x] **AMC mapping is self-service (NSE RM, 29 Dec 2026):** an order for an AMC the member has not mapped is refused with "Amc of given scheme is not mapped with member". In Member Desk go to **Admin > AMC Mapping**, tick the AMCs and save. Axis (`AXISMUTUALFUND_MF`) and Bajaj (`BAJAJ`) were refused before ticking and accepted after. In production tick only the AMCs you are empanelled with.
+- [x] **UAT never allots units (NSE RM, 29 Dec 2026):** "In UAT actual money is not debited and units are not allotted. It will only show you the journey of the full transaction till payment." A paid order stays `PAYMENT CONFIRMATION PENDING`. Allotment, folio capture, redemption, SIP instalments and switch can only be run for real in production.
+- [ ] **Trusted member** (API payment by NEFT/UPI, eLOG): requested from the regional RM; NSE asked for the request and response of the refused payment.
+- [ ] Not yet answered by NSE: whether NEFT with a test UTR marks an order paid on UAT, and whether callback addresses must be registered.
 - [ ] Run one full journey: register, activate, buy, pay by each enabled mode, allot, mandate, XSIP, cancel, redeem.

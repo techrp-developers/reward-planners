@@ -51,7 +51,8 @@ function makeBaseEnv(overrides = {}) {
     LABSTACK_WIDGET_BASE_URL: "https://widget.labstack.in/",
     LABSTACK_CONSOLE_BASE_URL: "https://integration.labstack.in/",
     LABSTACK_API_KEY: "test-api-key-123",
-    LABSTACK_WIDGET_CONFIG_ID: "48",
+    LABSTACK_WIDGET_CONFIG_ID: "39",
+    LABSTACK_GYM_WIDGET_CONFIG_ID: "48",
     ...overrides,
   };
 }
@@ -73,8 +74,10 @@ test("config resolves URLs cleanly and rejects unsafe production settings", () =
   assert.equal(cfg.widgetBaseUrl, "https://widget.labstack.in");
   assert.equal(cfg.consoleBaseUrl, "https://integration.labstack.in");
   assert.equal(cfg.embedScriptUrl, "https://widget.labstack.in/embed.js");
-  assert.equal(cfg.defaultConfigId, 48);
+  assert.equal(cfg.defaultConfigId, 39);
+  assert.equal(cfg.gymConfigId, 48);
   assert.equal(cfg.isConfigured, true);
+  assert.equal(cfg.isGymConfigured, true);
 
   assert.throws(
     () =>
@@ -135,7 +138,7 @@ test("buildGenerateTokenRequest constructs Case 2 dynamic member with determinis
 
   assert.equal(built.memberMode, "member");
   assert.equal(built.uniqueId, "RP_USER_37");
-  assert.equal(built.payload.configId, 48);
+  assert.equal(built.payload.configId, 39);
   assert.deepEqual(built.payload.flags, ["corporate_wellness"]);
   assert.equal(built.payload.expiresInSeconds, 7200);
   assert.equal(built.payload.member.uniqueId, "RP_USER_37");
@@ -203,7 +206,45 @@ test("buildGenerateTokenRequest enforces mutual exclusion, Case 3 OTP fallback, 
     config,
   });
   assert.equal(otpFallback.memberMode, "otp");
-  assert.deepEqual(otpFallback.payload, { configId: 48 });
+  assert.deepEqual(otpFallback.payload, { configId: 39 });
+
+  const gymRequest = buildGenerateTokenRequest({
+    userId: 37,
+    profile: makeSampleProfile(),
+    input: { widgetType: "gym" },
+    config,
+  });
+  assert.equal(gymRequest.payload.configId, 48);
+
+  const labRequest = buildGenerateTokenRequest({
+    userId: 37,
+    profile: makeSampleProfile(),
+    input: { widgetType: "lab" },
+    config,
+  });
+  assert.equal(labRequest.payload.configId, 39);
+
+  assert.throws(
+    () =>
+      buildGenerateTokenRequest({
+        userId: 37,
+        profile: makeSampleProfile(),
+        input: { widgetType: "gym" },
+        config: resolveLabstackConfig(makeBaseEnv({ LABSTACK_GYM_WIDGET_CONFIG_ID: "" })),
+      }),
+    (err) => err instanceof LabstackConfigError && err.statusCode === 503 && err.code === "LABSTACK_GYM_NOT_CONFIGURED",
+  );
+
+  assert.throws(
+    () =>
+      buildGenerateTokenRequest({
+        userId: 37,
+        profile: makeSampleProfile(),
+        input: { widgetType: "unknown" },
+        config,
+      }),
+    (err) => err instanceof LabstackServiceError && err.statusCode === 400 && err.code === "INVALID_WIDGET_TYPE",
+  );
 
   assert.throws(
     () =>
@@ -359,6 +400,9 @@ test("Express /v1/labstack routes mint tokens, forward v1.3 endpoints, stream PD
     assert.equal(cfgRes.status, 200);
     assert.equal(cfgBody.baseUrl, "https://widget.labstack.in");
     assert.equal(cfgBody.embedScriptUrl, "https://widget.labstack.in/embed.js");
+    assert.equal(cfgBody.defaultConfigId, 39);
+    assert.equal(cfgBody.gymConfigId, 48);
+    assert.equal(cfgBody.isGymConfigured, true);
     assert.equal(cfgBody.apiKey, undefined);
 
     // 2. Generate widget token (POST /v1/labstack/widget-token)
@@ -366,7 +410,7 @@ test("Express /v1/labstack routes mint tokens, forward v1.3 endpoints, stream PD
       assert.equal(cfg.baseURL, "https://widget.labstack.in");
       assert.equal(cfg.url, "/api/widget/generate-token");
       assert.equal(cfg.headers["ls-api-key"], "test-api-key-123");
-      assert.equal(cfg.data.configId, 48);
+      assert.equal(cfg.data.configId, 39);
       assert.equal(cfg.data.member.uniqueId, "RP_USER_37");
       return {
         status: 200,
@@ -374,7 +418,7 @@ test("Express /v1/labstack routes mint tokens, forward v1.3 endpoints, stream PD
           ok: true,
           token: "jwe.mock.token",
           expiresAt: 1797156033000,
-          summary: { configId: 48, flags: [], singleUse: false, member: "pre-verified" },
+          summary: { configId: 39, flags: [], singleUse: false, member: "pre-verified" },
         },
       };
     };
@@ -391,8 +435,32 @@ test("Express /v1/labstack routes mint tokens, forward v1.3 endpoints, stream PD
     assert.equal(tokBody.token, "jwe.mock.token");
     assert.equal(tokBody.launchUrl, "https://widget.labstack.in/launch/jwe.mock.token");
     assert.equal(tokBody.baseUrl, "https://widget.labstack.in");
+    assert.equal(tokBody.summary.configId, 39);
     assert.equal(tokBody.summary.member, "pre-verified");
     assert.equal(tokBody.member.mode, "member");
+
+    // 2b. Generate gym widget token (widgetType: "gym" -> configId 48)
+    nextAxiosHandler = async (cfg) => {
+      assert.equal(cfg.data.configId, 48);
+      return {
+        status: 200,
+        data: {
+          ok: true,
+          token: "jwe.gym.token",
+          expiresAt: 1797156033000,
+          summary: { configId: 48, flags: [], singleUse: false, member: "pre-verified" },
+        },
+      };
+    };
+    const gymTokRes = await fetch(`${baseUrl}/v1/labstack/widget-token`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ widgetType: "gym" }),
+    });
+    const gymTokBody = await gymTokRes.json();
+    assert.equal(gymTokRes.status, 200);
+    assert.equal(gymTokBody.token, "jwe.gym.token");
+    assert.equal(gymTokBody.summary.configId, 48);
 
     // 3. Upstream 401 returns 502 (never 401 so client app doesn't log customer out)
     nextAxiosHandler = async () => {
@@ -477,5 +545,10 @@ test("Express /v1/labstack routes mint tokens, forward v1.3 endpoints, stream PD
     assert.equal((await patRes.json()).data.status, "success");
   });
 
-  assert.equal(requests.length, 6);
+  assert.equal(requests.length, 7);
+});
+
+test.after(async () => {
+  const database = require.cache[require.resolve("../../../config/database")];
+  if (database) await database.exports.end();
 });

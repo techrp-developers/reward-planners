@@ -147,6 +147,13 @@ router.get(
   ServiceOrderManagerController.staff,
 );
 router.post(
+  "/admin-orders/:parentOrderId/documents/request",
+  authenticateToken,
+  authorizeRoles("admin", "vendor_manager", "service_manager"),
+  managerScope('parent'),
+  ServiceOrderManagerController.requestDocument,
+);
+router.post(
   "/admin-orders/:parentOrderId/documents/:documentKey/verify",
   authenticateToken,
   authorizeRoles("admin", "vendor_manager", "service_manager"),

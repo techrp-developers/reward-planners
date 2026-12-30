@@ -47,6 +47,9 @@ function loadConfig(env = process.env) {
     elogEnabled: text(env.MF_ELOG_ENABLED).toLowerCase() === "true",
     // Version label of the terms and risk disclosure investors must accept before investing (empty = off),
     // and where the app can show them.
+    // Optional: limit "Recommended" to these fund houses (comma separated, matched inside the fund house name).
+    // Use it while NSE has mapped only some fund houses to the member; empty means all.
+    recommendOnly: text(env.MF_RECOMMEND_ONLY).split(",").map((name) => name.trim()).filter(Boolean),
     termsVersion: text(env.MF_TERMS_VERSION).slice(0, 30),
     termsUrl: text(env.MF_TERMS_URL),
   };

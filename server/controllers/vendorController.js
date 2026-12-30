@@ -50,6 +50,30 @@ async function moveVendorFiles(vendorId, files) {
 }
 
 class VendorController {
+  async getCatalogCounts(req, res) {
+    try {
+      const [rows] = await db.execute(
+        req.params.level === "categories"
+          ? `SELECT c.*, COALESCE(p.total, 0) AS product_count
+             FROM categories c
+             LEFT JOIN (
+               SELECT category_id, COUNT(*) AS total FROM eproducts GROUP BY category_id
+             ) p ON p.category_id = c.category_id
+             ORDER BY c.category_name`
+          : `SELECT s.*, c.category_name, COALESCE(p.total, 0) AS product_count
+             FROM sub_categories s
+             LEFT JOIN categories c ON c.category_id = s.category_id
+             LEFT JOIN (
+               SELECT subcategory_id, COUNT(*) AS total FROM eproducts GROUP BY subcategory_id
+             ) p ON p.subcategory_id = s.subcategory_id`,
+      );
+      res.json({ success: true, data: rows });
+    } catch (err) {
+      console.error("Catalog counts failed", err);
+      res.status(500).json({ success: false, message: "Unable to load catalog counts" });
+    }
+  }
+
   /* ============================================================
         ONBOARD VENDOR (Common Documents Only)
   ============================================================ */

@@ -1,3 +1,4 @@
+const cachedCampaign = require("../../../../services/campaignCache");
 const db = require("../../../../config/database");
 const CampaignModel = require("../../../../models/campaignModel");
 const ProductModel = require("../models/productModel");
@@ -77,7 +78,7 @@ async function presentProducts(products, userId) {
       // Lowest live offer wins, matching what cart and checkout will charge.
       const best = pickOffer(offers.get(Number(product.variant_id)));
       const salePrice = best ? best.price : Number(product.final_price);
-      const rules = await RewardModel.getProductRewards(product.product_id, product.variant_id, product.category_id, product.subcategory_id, salePrice, product.is_discount_eligible);
+      const rules = await RewardModel.getProductRewards(product.product_id, product.variant_id, product.category_id, product.subcategory_id, salePrice, product.is_discount_eligible, { displayOnly: true });
       const earnCoins = calculateReward(salePrice, rules);
       const mrp = Number(product.mrp) || 0;
 
@@ -202,7 +203,7 @@ class CampaignController {
   async getHomeCampaigns(req, res) {
     try {
       const [data, content] = await Promise.all([
-        CampaignModel.getHomeCampaigns("product"),
+        cachedCampaign(["product", "home"], () => CampaignModel.getHomeCampaigns("product")),
         resolveModuleContent("product"),
       ]);
 
@@ -220,7 +221,7 @@ class CampaignController {
 
   async getUserCampaigns(req, res) {
     try {
-      const campaigns = await CampaignModel.getUserCampaigns({ ...req.query, module: "product" });
+      const campaigns = await cachedCampaign(["product", "list", req.query.campaign_type], () => CampaignModel.getUserCampaigns({ ...req.query, module: "product" }));
 
       return res.json({
         success: true,
@@ -237,7 +238,7 @@ class CampaignController {
 
   async getUserCampaignById(req, res) {
     try {
-      const campaign = await CampaignModel.getUserCampaignById(req.params.id, "product");
+      const campaign = await cachedCampaign(["product", "detail", req.params.id], () => CampaignModel.getUserCampaignById(req.params.id, "product"));
 
       return res.json({
         success: true,

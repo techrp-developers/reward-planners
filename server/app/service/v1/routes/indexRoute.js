@@ -1,5 +1,7 @@
 const express = require("express");
 const router = express.Router();
+const { onWrite } = require("../../../../services/catalogCache");
+router.use(["/service-manager", "/category", "/service-banner", "/service-campaign", "/service", "/service-variant", "/service-document", "/service-bundle", "/service-form"], onWrite("services", "documents", "support", "categories", "banners", "campaigns"));
 router.use('/service-manager', require('./serviceManagerRoute'));
 
 const serviceCategoryRoute = require("./serviceCategoryRoute");

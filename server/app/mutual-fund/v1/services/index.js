@@ -21,6 +21,8 @@ const { createStatementService } = require("./statementService");
 const { createAdminService } = require("./adminService");
 const { createTermsService } = require("./termsService");
 const { createMarketService } = require("./marketService");
+const { createRecommendedService } = require("./recommendedService");
+const { createDueService } = require("./dueService");
 const { createPublicHttp } = require("../utils/publicHttp");
 
 function createServices({ repo, nse, config, publicHttp = createPublicHttp(), notify = () => {} }) {
@@ -52,8 +54,10 @@ function createServices({ repo, nse, config, publicHttp = createPublicHttp(), no
     admin: createAdminService({ repo }),
     terms: createTermsService({ repo, config }),
     market: createMarketService({ repo, schemes }),
+    recommended: createRecommendedService({ repo, fundHouses: config.recommendOnly }),
     notifications: createNotificationService({ repo, notify, windowHours: Number(process.env.MF_NOTIFY_WINDOW_HOURS) || undefined }),
   };
+  services.due = createDueService({ repo, terms: services.terms });
   services.settle = createSettleService({ repo, ...services });
   return services;
 }
