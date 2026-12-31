@@ -66,6 +66,7 @@ function normaliseDocuments(input, { variantIds = [], fieldKeys = [], activeVari
     }
     if (doc.requirement_type === 'conditional' && !doc.condition_rule && !doc.condition_note) errors.push(`${where}: a conditional document needs a condition rule or a condition note.`);
     if (doc.requirement_type !== 'conditional') doc.condition_rule = null;
+    if (raw?.is_common === true) doc.is_common = true;
     const scope = parse(raw?.applies_to_variant_ids);
     if (Array.isArray(scope) && scope.length) {
       const ids = [...new Set(scope.map(Number))];
@@ -84,6 +85,12 @@ function normaliseDocuments(input, { variantIds = [], fieldKeys = [], activeVari
     if (!covered) warnings.push(`Variant ${variant.id} ${variant.title}: no documents would be requested after publishing.`);
   }
   return { documents: documents.sort((a, b) => a.sort_order - b.sort_order), custom_variant_ids, errors, warnings };
+}
+
+// Membership alone cannot distinguish shared and private documents when every variant is customized.
+function restoreCommonFlags(rows, definition) {
+  const shared = new Set((definition?.documents || []).filter(doc => doc.is_common).map(doc => doc.document_key));
+  return rows.map(doc => shared.has(doc.document_key) ? { ...doc, is_common: true } : doc);
 }
 
 /** Live service_documents rows -> definition entries. */
@@ -161,7 +168,7 @@ function createDocumentVersionModel(db) {
       service, variants, condition_fields: fields, rule_ops: F.RULE_OPS, requirement_types: REQUIREMENTS, subjects: SUBJECTS,
       live: {
         version_no: publishedVersion?.version_no ?? null,
-        documents: live,
+        documents: restoreCommonFlags(live, publishedVersion?.definition),
         custom_variant_ids: Array.isArray(publishedVersion?.definition?.custom_variant_ids) ? publishedVersion.definition.custom_variant_ids : [],
       },
       draft: draft && { ...draft, validation: normaliseDocuments(draft.definition, { variantIds: variants.map(v => v.id), fieldKeys: fields.map(f => f.key), activeVariants: variants.filter(v => Number(v.status) === 1) }) },
@@ -284,7 +291,7 @@ function createDocumentVersionModel(db) {
       await conn.query("UPDATE service_document_versions SET state='superseded' WHERE service_id=? AND state='published'", [serviceId]);
       await conn.query(`UPDATE service_document_versions SET state='published', version_no=?, definition=?, before_publish=?, published_by=?, published_at=NOW(), updated_by=?,
         note=CONCAT(COALESCE(note,''), IF(note IS NULL OR note='', '', ' | '), ?) WHERE id=?`, [Number(next), json({ documents, custom_variant_ids }), json({
-          documents: before,
+          documents: restoreCommonFlags(before, previousDefinition),
           custom_variant_ids: Array.isArray(previousDefinition.custom_variant_ids) ? previousDefinition.custom_variant_ids : [],
         }), actor, actor, reason, draft.id]);
       await audit(conn, actor, draft.id, 'publish', reason, { documents: before.map(doc => doc.document_key) }, { service_id: serviceId, version_no: Number(next), ...summary, frozen_orders: frozen });

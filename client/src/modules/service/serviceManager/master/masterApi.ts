@@ -159,6 +159,7 @@ export const restoreBookingForm = async (id: number, versionId: number, reason: 
 
 // ---------------------------------------------------------------- Document configuration (Draft -> Approval -> Publish)
 export interface DocumentDefinitionItem {
+  is_common?: boolean;
   document_key: string; document_name: string; document_type: string | null; subject: 'applicant' | 'order';
   requirement_type: 'mandatory' | 'optional' | 'conditional'; condition_rule: BookingRule | null; condition_note: string | null;
   applies_to_variant_ids: number[] | null; instructions: string | null; requires_document_number: boolean; number_label: string | null;

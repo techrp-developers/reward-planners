@@ -71,6 +71,15 @@ const exploreLayout = require("../controllers/exploreLayoutController");
 router.get("/explore-layout", ...contentAdmin, exploreLayout.getLayout);
 router.put("/explore-layout", ...contentAdmin, exploreLayout.publishLayout);
 
+const festivals = require("../controllers/festivalController");
+router.get("/festivals", ...contentAdmin, festivals.list);
+router.post("/festivals", ...contentAdmin, festivals.save);
+router.put("/festivals/:id", ...contentAdmin, festivals.save);
+router.post("/festivals/artwork", ...contentAdmin,
+  handleUpload(require("multer")({ limits: { fileSize: 6 * 1024 * 1024 } }).single("image")), festivals.artwork);
+router.get("/festivals/active/:module", festivals.active);
+router.get("/festivals/active/:module/:id", festivals.active);
+
 const entryWrite = [...contentAdmin, guardSplashLinkedEntry];
 
 // ================================= ADMIN ROUTES =================================

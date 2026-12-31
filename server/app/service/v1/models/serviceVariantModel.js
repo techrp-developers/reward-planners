@@ -1,11 +1,6 @@
 const db = require("../../../../config/database");
 
-// helper function
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
+const { getPublicUrl } = require("../utils/serviceImage");
 
 class ServiceVariantModel {
   // create a variant
@@ -99,7 +94,7 @@ class ServiceVariantModel {
   // get variant with sections
   async getVariantsWithSections(serviceId) {
     const [variants] = await db.execute(
-      `SELECT id, variant_name, title, short_description, price
+      `SELECT id, variant_name, title, short_description, price, image_url
      FROM service_variants
      WHERE service_id = ? AND status = 1`,
       [serviceId],
@@ -107,6 +102,7 @@ class ServiceVariantModel {
 
     const sectionsByVariant = await this.getSectionsByVariants(variants.map(v => v.id));
     for (const v of variants) {
+      v.image_url = getPublicUrl(v.image_url);
       v.sections = sectionsByVariant.get(String(v.id)) || [];
     }
 

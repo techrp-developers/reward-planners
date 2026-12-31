@@ -7,6 +7,7 @@
 const crypto = require('node:crypto');
 const P = require('../utils/managerPolicy');
 const F = require('../utils/serviceBookingForm');
+const { getPublicUrl } = require('../utils/serviceImage');
 const { bookingSchemaReady, bookingEnforced, draftHours } = require('../utils/serviceBookingSchema');
 const { liveServiceSql } = require('../utils/serviceMasterSchema');
 const { readinessSchemaReady, activeDocumentsSql } = require('../utils/serviceReadinessSchema');
@@ -195,7 +196,8 @@ function createServiceBookingModel(db) {
   }
   /** Live (customer-visible, bookable) variant, or a 404/409 explaining why not. */
   async function liveVariant(conn, serviceId, variantId) {
-    const [[row]] = await conn.query(`SELECT s.id AS service_id, s.name AS service_name, s.pricing_mode AS service_pricing_mode, v.id AS variant_id, v.title, v.pricing_mode
+    const [[row]] = await conn.query(`SELECT s.id AS service_id, s.name AS service_name, s.pricing_mode AS service_pricing_mode, v.id AS variant_id, v.title, v.pricing_mode,
+      COALESCE(NULLIF(v.image_url, ''), s.service_image) AS image_url
       FROM services s JOIN service_variants v ON v.service_id=s.id AND v.status=1
       WHERE s.id=? AND v.id=? AND ${await liveServiceSql(conn, 's')}`, [serviceId, variantId]);
     if (!row) throw P.invalid('This service option is not available.', 404);
@@ -219,6 +221,7 @@ function createServiceBookingModel(db) {
     const applicableDocs = docs.filter(doc => appliesToVariant(doc, variant.variant_id, customizedVariants));
     return {
       service_id: variant.service_id, variant_id: variant.variant_id, service_name: variant.service_name, variant_title: variant.title,
+      image_url: getPublicUrl(variant.image_url),
       form_version: form.version_no, settings: form.definition.settings,
       applicant: { options: form.definition.settings.allow_someone_else ? ['self', 'someone_else'] : ['self'], relationships: F.RELATIONSHIPS, self: { name: me.name || null, mobile: me.phone || null, email: me.email || null } },
       fields, prefill: F.prefillValues(fields, me),

@@ -9,12 +9,7 @@ const {
 const { priceStandaloneLines, bundleIndividualPrices } = require("../utils/checkoutPricing");
 const { activeDocumentsSql } = require("../utils/serviceReadinessSchema");
 
-// helper function
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
+const { getPublicUrl } = require("../utils/serviceImage");
 
 class ServiceCartModel {
   // get or create cart item
@@ -115,7 +110,7 @@ class ServiceCartModel {
         sv.id as variant_id,
         sv.service_id,
         sv.title,
-        sv.image_url,
+        COALESCE(NULLIF(sv.image_url, ''), s.service_image) AS image_url,
         sv.can_earn_reward,
         sv.earn_reward_type,
         sv.earn_reward_value,

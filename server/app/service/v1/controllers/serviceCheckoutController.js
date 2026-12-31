@@ -52,12 +52,7 @@ function checkoutError(res, err) {
   });
 }
 
-// helper function
-const CDN_BASE_URL = "https://cdn.rewardplanners.com";
-function getPublicUrl(path) {
-  if (!path) return null;
-  return `${CDN_BASE_URL}/${path}`;
-}
+const { getPublicUrl } = require("../utils/serviceImage");
 
 // cart_item_ids → null (whole cart) or a validated list; bad input is a 400
 function parseCartSelection(value) {
@@ -823,7 +818,7 @@ class ServiceCheckoutController {
         sv.price,
         sv.variant_name,
         sv.title,
-        sv.image_url,
+        COALESCE(NULLIF(sv.image_url, ''), s.service_image) AS image_url,
         sv.can_earn_reward,
         sv.earn_reward_type,
         sv.earn_reward_value,
@@ -969,7 +964,7 @@ class ServiceCheckoutController {
           s.name AS service_name,
           sv.variant_name,
           sv.title,
-          sv.image_url,
+          COALESCE(NULLIF(sv.image_url, ''), s.service_image) AS image_url,
           sv.price AS individual_price,
           sv.can_earn_reward,
           sv.earn_reward_type,

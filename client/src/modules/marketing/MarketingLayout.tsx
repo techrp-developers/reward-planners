@@ -27,6 +27,7 @@ const groups = [
     ["Daily quiz", manager.quizSchedule, FiGift],
   ]],
   ["Promotions", [
+    ["Festival collections", `${manager.content.product}?view=festivals`, FiStar],
     ["Product banners", manager.content.product, FiPackage],
     ["Service banners", manager.content.service, FiTool],
     ["Mobile dashboard", manager.content.mobileDashboard, FiMonitor],
@@ -42,7 +43,7 @@ const groups = [
 /** Dropdown sections: one open at a time, following the page the user is on. */
 function NavGroups() {
   const { pathname } = useLocation();
-  const current = groups.find(([, items]) => items.some(([, to]) => matchPath({ path: to, end: false }, pathname)))?.[0] ?? null;
+  const current = groups.find(([, items]) => items.some(([, to]) => matchPath({ path: to.split("?")[0], end: false }, pathname)))?.[0] ?? null;
   const [open, setOpen] = useState<string | null>(current);
   const [seen, setSeen] = useState(pathname);
   if (seen !== pathname) {
