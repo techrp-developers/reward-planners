@@ -6,6 +6,7 @@ import type { ContentTargetType } from "../types";
 import ProductSelectionPicker from "./ProductSelectionPicker";
 
 interface Props {
+  fixed?: boolean;
   perImage?: boolean;
   module?: "product" | "service" | "mobile_dashboard";
   excludeBundles?: boolean;
@@ -22,7 +23,7 @@ const fieldClass = "w-full rounded-xl border border-slate-200 bg-white px-4 py-3
 // const R2_BASE_URL = "https://cdn.rewardplanners.com";
 // const productImageUrl = (path?: string | null) => !path ? "" : /^https?:\/\//i.test(path) ? path : `${R2_BASE_URL}/${path.replace(/^\/+/, "")}`;
 
-export default function ContentTargetSelector({ perImage = false, module = "product", excludeBundles = false, title, description, targetType, targetId, targetIds, multiple = false, onChange }: Props) {
+export default function ContentTargetSelector({ fixed, perImage = false, module = "product", excludeBundles = false, title, description, targetType, targetId, targetIds, multiple = false, onChange }: Props) {
   const destinationLabel = targetType.replaceAll("_", " ");
   const [search, setSearch] = useState("");
   const [options, setOptions] = useState<ContentTargetOption[]>([]);
@@ -70,7 +71,7 @@ export default function ContentTargetSelector({ perImage = false, module = "prod
         onChange("product", ids[0], ids);
       }} />}
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        <select aria-label="Destination type" value={targetType} onChange={(event) => { onChange(event.target.value as ContentTargetType | "", null, []); setSearch(""); setSelectedLabels({}); }} className={fieldClass}>
+        <select hidden={fixed} aria-label="Destination type" value={targetType} onChange={(event) => { onChange(event.target.value as ContentTargetType | "", null, []); setSearch(""); setSelectedLabels({}); }} className={fieldClass}>
           <option value="">{perImage ? "Use campaign fallback" : "No destination"}</option>
           {module !== "service" && <>
             <option value="product">{multiple ? "Products" : "Product"}</option>

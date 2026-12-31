@@ -18,7 +18,9 @@ import LivePreviewPanel from "./LivePreviewPanel";
 import ExploreLayoutEditor from "./ExploreLayoutEditor";
 import StoreSectionsCms from "./StoreSectionsCms";
 
-type View = "table" | "form" | "sections" | "explore";
+import FestivalCollections from "./FestivalCollections";
+
+type View = "festivals" | "table" | "form" | "sections" | "explore";
 
 interface ApiErrorBody {
   message?: string;
@@ -250,7 +252,8 @@ export default function ContentManagement({ module }: ContentManagementProps) {
             </div>
           )}
         </div>
-          <div className="flex w-fit gap-1 rounded-lg border border-gray-200 bg-white p-1">
+          <div className="flex flex-wrap w-fit gap-1 rounded-lg border border-gray-200 bg-white p-1">
+            {(module === "product" || module === "service") && <button onClick={() => setView("festivals")} className={view === "festivals" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Festival Collections</button>}
             {module === "mobile_dashboard" && <button onClick={() => setView("explore")} className={view === "explore" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Explore layout</button>}
             {module === "product" && <button onClick={() => setView("sections")} className={`rounded-md px-3 py-2 text-sm font-medium ${view === "sections" ? "bg-[#852BAF] text-white" : "text-slate-600"}`}>Sections</button>}
             <button
@@ -268,7 +271,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
           </div>
       </header>
 
-      {view === "explore" && module === "mobile_dashboard" ? <ExploreLayoutEditor /> : view === "sections" && module === "product" ? <StoreSectionsCms /> : view === "table" ? (
+      {view === "festivals" && (module === "product" || module === "service") ? <FestivalCollections key={module} module={module} /> : view === "explore" && module === "mobile_dashboard" ? <ExploreLayoutEditor /> : view === "sections" && module === "product" ? <StoreSectionsCms /> : view === "table" ? (
         <ContentTable
           module={module}
           entries={entries}

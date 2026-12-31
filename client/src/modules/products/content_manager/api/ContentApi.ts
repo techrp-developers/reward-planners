@@ -190,9 +190,7 @@ export const buildEntryFormData = (
     fd.append("cta_text", draft.ctaText);
   }
 
-  if (draft.redirectLink) {
-    fd.append("redirect_link", draft.redirectLink);
-  }
+  fd.append("redirect_link", draft.redirectLink || "");
 
   fd.append("target_type", draft.targetType);
   if (draft.targetType && draft.targetId) {

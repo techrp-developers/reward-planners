@@ -1,3 +1,4 @@
+import { FestivalDestination } from "./FestivalCollections";
 import BannerDisplayMode from "./BannerDisplayMode";
 import { useState } from "react";
 import { ARTWORK_ACCEPT, ARTWORK_LABEL, ARTWORK_TYPES, getZoneImageSpec } from "../utils/imageDimensions";
@@ -390,6 +391,8 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
           <input value={draft.ctaText} onChange={(event) => onChange({ ctaText: event.target.value })} placeholder={draft.zone === "bottom_slider" ? "Slide to Explore" : "e.g. Shop Now"} className={inputClass} />
         </label>
 
+        {(module === "product" || module === "service") && IMAGE_GALLERY_ZONES.includes(draft.zone) &&
+          <FestivalDestination module={module} value={draft.redirectLink || ""} change={redirectLink => onChange({redirectLink,targetType:"",targetId:null,targetIds:[]})}/>}
         <label className={labelClass}>
           Redirect Link <span className="font-normal text-slate-400">(optional)</span>
           <input value={draft.redirectLink} onChange={(event) => onChange({ redirectLink: event.target.value })} placeholder="https://..." className={inputClass} />
@@ -405,7 +408,7 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
             targetId={draft.targetId}
             targetIds={draft.targetIds}
             multiple={IMAGE_GALLERY_ZONES.includes(draft.zone)}
-            onChange={(targetType, targetId, targetIds = targetId ? [targetId] : []) => onChange({ targetType, targetId, targetIds })}
+            onChange={(targetType, targetId, targetIds = targetId ? [targetId] : []) => onChange({ targetType, targetId, targetIds, ...(targetType && draft.redirectLink?.startsWith("rewardplanners://festival/") ? {redirectLink:""} : {}) })}
           />
           </details>
         )}
