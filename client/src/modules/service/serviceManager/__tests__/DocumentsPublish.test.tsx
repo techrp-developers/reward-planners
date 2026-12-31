@@ -75,7 +75,7 @@ it('selects a variant, customizes its list and saves it separately from common d
   mocks.config.mockResolvedValue(serviceConfig);
   mocks.save.mockResolvedValue({ draft: { ...draft, token: '9:2:editing' }, warnings: [] });
   render(<DocumentsTab serviceId={24} />);
-  await user.selectOptions(screen.getByRole('combobox', { name: 'Edit Required Documents For' }), '2');
+  await user.selectOptions(await screen.findByRole('combobox', { name: 'Edit Required Documents For' }), '2');
   await user.click(screen.getByRole('radio', { name: 'Customize for This Variant' }));
   await user.click(await screen.findByRole('button', { name: 'Add document' }));
   await user.type(screen.getByRole('combobox', { name: 'Document name' }), 'Business proof');
@@ -88,4 +88,32 @@ it('selects a variant, customizes its list and saves it separately from common d
     },
     token: undefined,
   });
+});
+
+it('keeps shared documents editable across unsaved switches and isolates custom selections', async () => {
+  const user = userEvent.setup();
+  mocks.config.mockResolvedValue({ ...config(draft), variants: [
+    { id: 1, title: 'Individual', status: 1 }, { id: 2, title: 'Business', status: 1 },
+  ] });
+  mocks.save.mockResolvedValue({ draft, warnings: [] });
+  render(<DocumentsTab serviceId={24} />);
+  const scope = await screen.findByRole('combobox', { name: 'Edit Required Documents For' });
+  await user.selectOptions(scope, '2');
+  await user.click(screen.getByRole('radio', { name: 'Customize for This Variant' }));
+  await user.click(screen.getByRole('checkbox', { name: /PAN card/ }));
+  await user.selectOptions(scope, 'common');
+  await user.click(screen.getByRole('button', { name: 'Add document' }));
+  await user.type(screen.getAllByRole('combobox', { name: 'Document name' })[1], 'Passport');
+  await user.selectOptions(scope, '1');
+  await user.click(screen.getByRole('radio', { name: 'Customize for This Variant' }));
+  await user.selectOptions(scope, '2');
+  expect(screen.getAllByRole('checkbox', { checked: false })).toHaveLength(2);
+  await user.click(screen.getByRole('checkbox', { name: /Passport/ }));
+  await user.selectOptions(scope, 'common');
+  expect(screen.getAllByRole('combobox', { name: 'Document name' })).toHaveLength(2);
+  await user.click(screen.getByRole('button', { name: 'Save draft' }));
+  expect(mocks.save.mock.calls[0][1].definition.documents).toEqual([
+    expect.objectContaining({ is_common: true, applies_to_variant_ids: [1] }),
+    expect.objectContaining({ is_common: true, applies_to_variant_ids: [1, 2] }),
+  ]);
 });

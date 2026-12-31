@@ -144,3 +144,16 @@ test('prefill only maps the signed-in customer profile', () => {
   const fields = F.normaliseDefinition({ fields: [{ key: 'contact_email', label: 'Contact email', input_type: 'email', prefill: 'email' }] }).definition.fields;
   assert.deepEqual(F.prefillValues(fields, { email: 'me@example.invalid' }), { contact_email: 'me@example.invalid' });
 });
+
+test('shared documents keep their editor mode without leaking into unselected custom variants', () => {
+  const normalized = normaliseDocuments({ custom_variant_ids: [11, 12], documents: [
+    { document_key: 'pan_card', document_name: 'PAN card', requirement_type: 'mandatory', applies_to_variant_ids: [11], is_common: true },
+    { document_key: 'proof', document_name: 'Proof', requirement_type: 'mandatory', applies_to_variant_ids: [12] },
+  ] }, { variantIds: [11, 12] });
+  assert.deepEqual(normalized.errors, []);
+  assert.equal(normalized.documents[0].is_common, true);
+  for (const [variantId, key] of [[11, 'pan_card'], [12, 'proof']]) {
+    const docs = F.resolveDocuments(normalized.documents, { variantId, custom_variant_ids: normalized.custom_variant_ids });
+    assert.deepEqual(docs.map(doc => doc.document_key), [key]);
+  }
+});
