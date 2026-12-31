@@ -48,6 +48,8 @@ it("opens the current sidebar section and keeps only one section open", async ()
   expect(section("Communication").getAttribute("aria-expanded")).toBe("true");
   fireEvent.click(section("Communication"));
   expect(section("Communication").getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(section("Promotions"));
+  expect(screen.getByRole("link", { name: "Festival collections" }).getAttribute("href")).toBe("/manager/content/product?view=festivals");
 });
 
 it("keeps other roles out of the marketing workspace", async () => {

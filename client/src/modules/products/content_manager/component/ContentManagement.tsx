@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { FiList, FiPlus } from "react-icons/fi";
 import type { AxiosError } from "axios";
 import Swal from "sweetalert2";
@@ -47,18 +48,35 @@ interface ContentManagementProps {
 }
 
 export default function ContentManagement({ module }: ContentManagementProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [entries, setEntries] = useState<ContentEntry[]>([]);
   const [loading, setLoading] = useState(true);
-  const [view, setView] = useState<View>("table");
+  const [view, setView] = useState<View>(() =>
+    searchParams.get("view") === "festivals" && (module === "product" || module === "service")
+      ? "festivals"
+      : "table"
+  );
   const [draft, setDraft] = useState<ContentEntry>(() => blankEntry("navbar_background"));
   const [saving, setSaving] = useState(false);
   const [now, setNow] = useState(new Date());
   const moduleLabel = MODULE_LABELS[module];
+  const changeView = (next: View) => {
+    setView(next);
+    const params = new URLSearchParams(searchParams);
+    if (next === "festivals" && (module === "product" || module === "service")) params.set("view", "festivals");
+    else params.delete("view");
+    setSearchParams(params, { replace: true });
+  };
 
   useEffect(() => {
     const interval = setInterval(() => setNow(new Date()), 30_000);
     return () => clearInterval(interval);
   }, []);
+
+  useEffect(() => {
+    if (module !== "product" && module !== "service") return;
+    setView(searchParams.get("view") === "festivals" ? "festivals" : (current) => current === "festivals" ? "table" : current);
+  }, [module, searchParams]);
 
   const loadEntries = useCallback(async () => {
     setLoading(true);
@@ -81,13 +99,13 @@ export default function ContentManagement({ module }: ContentManagementProps) {
     queryFn: getResolvedModules,
   });
 
-  const startAdd = () => { setDraft({ ...blankEntry("navbar_background"), contentType: module === "mobile_dashboard" ? "image" : "color" }); setView("form"); };
+  const startAdd = () => { setDraft({ ...blankEntry("navbar_background"), contentType: module === "mobile_dashboard" ? "image" : "color" }); changeView("form"); };
   const startEdit = async (entry: ContentEntry) => {
     if (!entry.id) return;
     try {
       const detail = await getEntry(entry.id);
       setDraft(fromApiEntry(detail));
-      setView("form");
+      changeView("form");
     } catch (err) {
       toast.error(errorMessage(err, "Failed to load content entry"));
     }
@@ -136,7 +154,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
       if (draft.id) await updateEntry(draft.id, fd);
       else await createEntry(fd);
       await loadEntries();
-      setView("table");
+      changeView("table");
       toast.success("Saved as draft");
     } catch (err) {
       toast.error(errorMessage(err, "Save failed"));
@@ -159,7 +177,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
       if (draft.id) await updateEntry(draft.id, fd);
       else await createEntry(fd);
       await loadEntries();
-      setView("table");
+      changeView("table");
       toast.success("Published");
     } catch (err: unknown) {
       const apiError = asApiError(err);
@@ -179,7 +197,7 @@ export default function ContentManagement({ module }: ContentManagementProps) {
             if (draft.id) await updateEntry(draft.id, fd);
             else await createEntry(fd);
             await loadEntries();
-            setView("table");
+            changeView("table");
             toast.success("Published");
           } catch (forceErr) {
             toast.error(errorMessage(forceErr, "Publish failed"));
@@ -253,11 +271,11 @@ export default function ContentManagement({ module }: ContentManagementProps) {
           )}
         </div>
           <div className="flex flex-wrap w-fit gap-1 rounded-lg border border-gray-200 bg-white p-1">
-            {(module === "product" || module === "service") && <button onClick={() => setView("festivals")} className={view === "festivals" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Festival Collections</button>}
-            {module === "mobile_dashboard" && <button onClick={() => setView("explore")} className={view === "explore" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Explore layout</button>}
-            {module === "product" && <button onClick={() => setView("sections")} className={`rounded-md px-3 py-2 text-sm font-medium ${view === "sections" ? "bg-[#852BAF] text-white" : "text-slate-600"}`}>Sections</button>}
+            {(module === "product" || module === "service") && <button onClick={() => changeView("festivals")} className={view === "festivals" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Festival Collections</button>}
+            {module === "mobile_dashboard" && <button onClick={() => changeView("explore")} className={view === "explore" ? "rounded-md bg-[#852BAF] px-3 py-2 text-sm text-white" : "px-3 py-2 text-sm"}>Explore layout</button>}
+            {module === "product" && <button onClick={() => changeView("sections")} className={`rounded-md px-3 py-2 text-sm font-medium ${view === "sections" ? "bg-[#852BAF] text-white" : "text-slate-600"}`}>Sections</button>}
             <button
-              onClick={() => setView("table")}
+              onClick={() => changeView("table")}
               className={`inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition ${view === "table" ? "bg-[#852BAF] text-white" : "text-slate-600 hover:bg-purple-50"}`}
             >
               <FiList /> Content
