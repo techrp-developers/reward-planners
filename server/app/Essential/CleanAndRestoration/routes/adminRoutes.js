@@ -5,6 +5,20 @@ const payments = require("../controllers/paymentController");
 const { authenticateToken, authorizeRoles } = require("../../../../middleware/auth");
 
 router.use(authenticateToken, authorizeRoles("service_manager", "admin"));
+const settings = require("../services/notificationSettings");
+const whatsapp = require("../services/enquiryWhatsApp");
+const wrap = require("../controllers/wrap");
+const validator = require("../validators/enquiryValidator");
+router.get("/notifications", authorizeRoles("admin"), wrap(async (req, res) => {
+  res.json({ settings: await settings.read(), ...await settings.options() });
+}));
+router.put("/notifications", authorizeRoles("admin"), wrap(async (req, res) => {
+  res.json({ settings: await settings.save(req.body, req.user.user_id) });
+}));
+router.post("/enquiries/:enquiryId/notify-provider", wrap(async (req, res) => {
+  await whatsapp.manual(validator.id(req.params.enquiryId, "enquiryId"));
+  res.json({ success: true, message: "Provider notification queued or already requested." });
+}));
 router.get("/enquiries", controller.list);
 router.get("/enquiries/:enquiryId", controller.detail);
 router.patch("/enquiries/:enquiryId/status", controller.status);

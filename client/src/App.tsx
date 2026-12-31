@@ -22,6 +22,7 @@ const ClientOnboarding = lazy(() => import("./modules/clientOnboarding/ClientOnb
 const VendorLayout = lazy(() => import("./modules/products/vendor/VendorLayout.tsx"));
 const ManagerLayout = lazy(() => import("./modules/products/vendorManager/ManagerLayout.tsx"));
 const AdminLayout = lazy(() => import("./modules/admin/layout/AdminLayout.tsx"));
+const EssentialNotifications = lazy(() => import("./modules/admin/EssentialNotifications"));
 const HrLayout = lazy(() => import("./modules/hr/layout/HrLayout.tsx"));
 const CorporateGifting = lazy(() => import("./modules/hr/gifting/CorporateGifting.tsx"));
 const GiftingEnquiries = lazy(() => import("./modules/hr/gifting/GiftingEnquiries.tsx"));
@@ -466,6 +467,7 @@ export default function App() {
 
       {/* ========== ADMIN ========== */}
       <Route element={<AdminLayout />}>
+        <Route path="/admin/essential/notifications" element={<EssentialNotifications />} />
         <Route path="/admin/marketing" element={<MarketingAccess />} />
         <Route path={routes.admin.dashboard} element={<AdminDashboard />} />
         {/* Push notifications are RM-only; an old admin link shows Access denied. */}

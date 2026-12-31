@@ -6,6 +6,7 @@ const catalogue = require('../models/catalogueModel');
 const v = require('../validators/enquiryValidator');
 const pv = require('../validators/pricingValidator');
 const pricing = require('./pricingService');
+const whatsapp = require('./enquiryWhatsApp');
 const { uploadToR2 } = require('../../../../utils/r2upload');
 const { getPublicUrl } = require('../../../../utils/publicUrl');
 
@@ -228,7 +229,7 @@ exports.create = async (body, user) => {
       }
       const [[row]] = await connection.execute('SELECT created_at createdAt FROM essential_clean_restoration_enquiries WHERE id=?', [enquiryId]);
       await connection.commit();
-      return {
+      const result = {
         enquiryId,
         enquiryNo,
         status: 'NEW',
@@ -241,6 +242,10 @@ exports.create = async (body, user) => {
         pricing: estimate ? estimate.summary : null,
         itemPricing: estimate ? estimate.items : null,
       };
+      // Return the promise so finally releases the transaction connection before queue I/O.
+      return whatsapp.received({ enquiryNo, name, mobile, city, serviceTypeName, items,
+        type, providerId: provider.id, providerName: provider.name,
+        consent: body.partnerShareConsent === true }).then(() => result);
     } catch (error) {
       await connection.rollback();
       if (!(stage === 'enquiry' && error.code === 'ER_DUP_ENTRY' && /uq_svc_enquiries_no/.test(error.message) && attempt < 4)) throw error;
@@ -351,7 +356,7 @@ exports.status = async (id, user, body) => {
   const connection = await model.db.getConnection();
   try {
     await connection.beginTransaction();
-    const [[row]] = await connection.execute('SELECT status,next_follow_up_at FROM essential_clean_restoration_enquiries WHERE id=? FOR UPDATE', [id]);
+    const [[row]] = await connection.execute('SELECT status,next_follow_up_at,enquiry_no,customer_name,customer_mobile FROM essential_clean_restoration_enquiries WHERE id=? FOR UPDATE', [id]);
     if (!row) missing();
     const allowed = {
       NEW: ['CONTACTED', 'FOLLOW_UP', 'CLOSED', 'CANCELLED'],
@@ -374,6 +379,7 @@ exports.status = async (id, user, body) => {
       [id, user, reschedule ? 'NOTE' : 'STATUS_CHANGE', reschedule ? `Follow-up rescheduled from ${row.next_follow_up_at} to ${date}${note ? ` - ${note}` : ''}` : note, reschedule ? null : row.status, reschedule ? null : body.status],
     );
     await connection.commit();
+    if (body.status === 'FOLLOW_UP') return whatsapp.followUp(row, date);
   } catch (error) {
     await connection.rollback();
     throw error;

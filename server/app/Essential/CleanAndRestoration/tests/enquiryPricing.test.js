@@ -5,6 +5,7 @@ const enquiryModel = require("../models/enquiryModel");
 const pricingModel = require("../models/pricingModel");
 const catalogue = require("../models/catalogueModel");
 const service = require("../services/enquiryService");
+const whatsapp = require("../services/enquiryWhatsApp");
 
 const REF = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
 const shoe = {
@@ -18,6 +19,7 @@ const shoe = {
 function setup({ ready = true, options = [shoe], failOn = null, balance = 50 } = {}) {
   const statements = [];
   const state = { committed: false, rolledBack: false };
+  whatsapp.received = async () => { assert.equal(state.committed, true); };
   const connection = {
     beginTransaction: async () => {},
     commit: async () => { state.committed = true; },

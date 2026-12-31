@@ -188,7 +188,16 @@ function buildBodyValues(templateKey, ctx) {
   const location = ctx.location || "Unknown Location";
   const time = ctx.login_time || new Date().toLocaleString("en-IN");
 
+  if (/^cr_provider_new_lead(_[a-z0-9_]+)?$/.test(templateKey)) {
+    return [ctx.provider_name, orderId, ctx.service_name, ctx.items, ctx.area];
+  }
   switch (templateKey) {
+    case "cr_enquiry_received":
+      return [name, orderId, ctx.service_name, ctx.items, ctx.area];
+    case "cr_office_new_lead":
+      return [orderId, name, ctx.customer_mobile, ctx.service_name, ctx.area];
+    case "cr_support_followup":
+      return [orderId, name, ctx.customer_mobile, ctx.reason];
     // --- ONBOARDING ---
     case "onbord_verify":
       // Most OTP templates are 1 param => OTP

@@ -73,6 +73,12 @@ export default function AdminNavbar() {
       type: "link",
     },
     {
+      label: "Essentials WhatsApp",
+      to: "/admin/essential/notifications",
+      icon: <FiPackage />,
+      type: "link",
+    },
+    {
       label: "Content",
       icon: <FiImage />,
       type: "dropdown",
