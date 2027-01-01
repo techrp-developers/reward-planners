@@ -25,6 +25,19 @@ exports.list = handle(async (req) => {
   return rows.map((row) => present(row, true));
 });
 
+exports.previewItems = handle(async (req) => {
+  const module = moduleKey(req.query.module);
+  const ids = [...new Set(String(req.query.ids || '').split(',').map(Number))];
+  check(ids.length <= 100 && ids.every(id => Number.isSafeInteger(id) && id > 0), 'Choose valid items.');
+  const sql = module === 'product'
+    ? `SELECT p.product_id id,p.product_name title,
+        (SELECT i.image_url FROM product_images i WHERE i.product_id=p.product_id ORDER BY i.sort_order,i.image_id LIMIT 1) image
+        FROM eproducts p WHERE p.is_deleted=0 AND p.is_visible=1 AND p.status='approved' AND p.product_id IN (?)`
+    : `SELECT s.id,s.name title,s.service_image image FROM services s WHERE s.id IN (?) AND ${await liveServiceSql(db,'s')}`;
+  const [items] = await db.query(sql,[ids]);
+  return items.map(item => ({ ...item, image: getPublicUrl(item.image) }));
+});
+
 exports.save = handle(async (req) => {
   const data = validateCollection(req.body);
   if (data.published) {
@@ -41,7 +54,7 @@ exports.save = handle(async (req) => {
         data.module === 'product'
           ? categories
             ? 'SELECT category_id FROM categories WHERE category_id IN (?)'
-            : 'SELECT product_id FROM eproducts WHERE is_deleted=0 AND product_id IN (?)'
+            : 'SELECT product_id FROM eproducts WHERE is_deleted=0 AND is_visible=1 AND status=\'approved\' AND product_id IN (?)'
           : categories
           ? 'SELECT id FROM service_categories WHERE status=1 AND id IN (?)'
           : `SELECT s.id FROM services s WHERE s.id IN (?) AND ${await liveServiceSql(db, 's')}`;

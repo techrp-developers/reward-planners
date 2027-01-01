@@ -18,6 +18,30 @@ const day = (value: number) => new Date(value).toLocaleDateString("en-IN",{ day:
 const local = (value: number) => value ? new Date(value-new Date(value).getTimezoneOffset()*60000).toISOString().slice(0,16) : "";
 type Data = { companies: {company_id:number; company_name:string}[]; ads: Report[] };
 
+function OfferDestination({url,change}:{url:string;change:(value:string)=>void}) {
+  const pages = useQuery({
+    queryKey: ["offer-page-destinations"],
+    queryFn: () => Promise.all(["product","service"].map(async module => {
+      const response = await api.get<{data:{id:number; title:string;published:boolean;ends:number}[]}>("/content/festivals",{params:{module}});
+      return response.data.data.map(page=>({...page,module,link:"rp://"+module+"-collection/"+page.id}));
+    })),
+  });
+  const internal = url.startsWith("rp://");
+  const options = pages.data?.flat() ?? [];
+  return <div className="space-y-2">
+    <label>Open on tap<select className={field} value={internal?url:""} onChange={e=>change(e.target.value)}>
+      <option value="">Standard offer or website</option>
+      {internal && !options.some(page=>page.link===url) && <option value={url}>Selected collection</option>}
+      {options.map(page=><option key={page.link} value={page.link}>
+        {page.module==="product"?"Shopping":"Services"} / {page.title}{!page.published?" (draft)":page.ends<=Date.now()?" (expired)":""}
+      </option>)}
+    </select></label>
+    {pages.isError && <small>Could not load collection pages.</small>}
+    {internal ? <p className="text-xs">Publish the page for the same dates as this offer. Coupon offers show the claim screen first.</p> :
+      <label>Destination URL<input className={field} type="url" pattern="https://.+" placeholder="https://" value={url} onChange={e=>change(e.target.value)} /></label>}
+  </div>;
+}
+
 export default function MobileAds() {
   const {user} = useAuth();
   const cache = useQueryClient();
@@ -116,7 +140,7 @@ export default function MobileAds() {
             <label className="sm:col-span-2">Image or MP4 · up to 15 MB<input className={field} type="file" accept="image/jpeg,image/png,image/webp,video/mp4"
               onChange={e => { const file=e.target.files?.[0]; if(file) upload(file); e.target.value=""; }} /></label>
             {c.media && <button className={secondary} type="button" onClick={() => creative({media:"",src:""})}>Remove media</button>}
-            <label>Destination URL<input className={field} type="url" pattern="https://.+" placeholder="https://" value={c.url} onChange={e => creative({url:e.target.value})} /></label>
+            <OfferDestination url={c.url} change={url=>creative({url})}/>
             <label>Link label<input className={field} maxLength={32} placeholder="Explore" value={c.button} onChange={e => creative({button:e.target.value})} /></label>
             {["challenge","referral"].includes(c.format) && <p className="sm:col-span-2">Link to the activity that verifies participation and handles any rewards.</p>}
             <label><input type="checkbox" checked={c.sponsored || c.campaignType==="EXTERNAL_ADVERTISER"} disabled={c.campaignType==="EXTERNAL_ADVERTISER"} onChange={e => creative({sponsored:e.target.checked})} /> Sponsored</label>
@@ -164,7 +188,7 @@ export default function MobileAds() {
     </div>;
   }
   if (preview) {
-    const live = data.ads.filter(a => phase(a)==="live" && a.creative.cardEnabled!==false &&
+    const live = data.ads.filter(a => !a.creative.market && phase(a)==="live" && a.creative.cardEnabled!==false &&
       phase({...a,starts:a.creative.cardStarts??a.starts,ends:a.creative.cardEnds??a.ends})==="live" && a.creative.placements.includes(placement))
       .sort((a,b) => b.priority-a.priority);
     return <div className="space-y-4">
@@ -180,7 +204,7 @@ export default function MobileAds() {
       </div>
     </div>;
   }
-  const ads = data.ads.filter(a => (!filter || phase(a)===filter) &&
+  const ads = data.ads.filter(a => !a.creative.market && (!filter || phase(a)===filter) &&
     [a.creative.title,a.creative.brand,a.creative.category,a.creative.festival,formats[a.creative.format]].join(" ").toLowerCase().includes(search.trim().toLowerCase()));
   const sum = (k:"fee"|"paid"|"views"|"clicks"|"claims"|"redemptions") => ads.reduce((n,a) => n+a[k],0);
   return <div className="mk space-y-5">

@@ -9,6 +9,8 @@ export const placements = {
   fitness: "Fitness", flea_market: "Flea market",
 };
 export type Creative = {
+  market?:import("./MarketPage").Market;
+  marketId?:number;
   campaignType?: "IN_HOUSE" | "EXTERNAL_ADVERTISER"; festival?: string;
   cardEnabled?: boolean; cardStarts?: number; cardEnds?: number;
   format: keyof typeof formats; brand: string; title: string; category: string; description: string;

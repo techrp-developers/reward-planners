@@ -54,7 +54,7 @@ test("mobile campaign lifecycle using session-private MariaDB tables", {skip:pro
     "product_images (product_id INT,image_id INT,image_url VARCHAR(80))",
     "eorders (order_id INT,user_id INT,company_id INT,status VARCHAR(30),created_at DATETIME,paid_at DATETIME)",
     "eorder_items (order_id INT,product_id INT)",
-    "content_zone_entries (content_id INT,title VARCHAR(40),module VARCHAR(30),zone VARCHAR(40),color_value VARCHAR(12),text_color VARCHAR(12),target_type VARCHAR(40),target_id INT,target_ids JSON,image_url VARCHAR(100),start_at DATETIME,end_at DATETIME,is_published INT,content_type VARCHAR(20))",
+    "content_zone_entries (content_id INT,title VARCHAR(40),module VARCHAR(30),redirect_link VARCHAR(255),zone VARCHAR(40),color_value VARCHAR(12),text_color VARCHAR(12),target_type VARCHAR(40),target_id INT,target_ids JSON,image_url VARCHAR(100),start_at DATETIME,end_at DATETIME,is_published INT,content_type VARCHAR(20))",
     "content_zone_entry_images (content_id INT,image_id INT,is_active INT,sort_order INT,image_url VARCHAR(100))",
     "cms_splashscreen_placements (id INT,content_id INT,page_key VARCHAR(40),slot_key VARCHAR(40),platform VARCHAR(20),audience VARCHAR(30),frequency_rule VARCHAR(30),display_seconds INT,is_enabled INT)",
     "campaigns (campaign_id INT,title VARCHAR(40),module VARCHAR(30),campaign_type VARCHAR(40),status VARCHAR(20),banner_image VARCHAR(100),start_at DATETIME,end_at DATETIME,redirect_screen VARCHAR(40),redirect_type VARCHAR(40),redirect_id INT,redirect_ids JSON,redirect_url VARCHAR(100))",
@@ -172,6 +172,34 @@ test("mobile campaign lifecycle using session-private MariaDB tables", {skip:pro
   await api("/manager",{...active,status:"archived"});
   assert.ok((await deliveryGate(conn,"email",9,20,now)).expired);
   assert.ok((await api("/manager/"+id+"/history")).some(entry=>entry.action==="resume"));
+  await conn.query("CREATE TEMPORARY TABLE flea_market_locations (location_id INT,name VARCHAR(50))");
+  await conn.query("CREATE TEMPORARY TABLE flea_market_schedules (schedule_id INT,location_id INT,company_id INT,scheduled_date DATE,start_time TIME,end_time TIME,status VARCHAR(20))");
+  await conn.query("INSERT INTO flea_market_locations VALUES (1,'Atrium'),(2,'Other campus')");
+  await conn.query("INSERT INTO companies VALUES (13,'Second',1)");
+  await conn.query("INSERT INTO marketing_company_access VALUES (20,13)");
+  await conn.query("INSERT INTO flea_market_schedules VALUES (21,1,12,CURDATE()+2,NULL,NULL,'scheduled'),(22,2,13,CURDATE()+2,NULL,NULL,'scheduled')");
+  const media="public/mobile-ads/"+"a".repeat(36)+".jpg";
+  const market={theme:"#502850",events:[21,22],sections:[
+    {kind:"text",company:13,title:"Other campus",items:[]},
+    {kind:"products",company:12,items:[{kind:"local",name:"Handmade bag"}]}
+  ]};
+  const campaign={...ad,companies:[12,13],creative:{...ad.creative,market,format:"banner",media,coupon:false,placements:["home"]}};
+  await api("/manager",{...campaign,companies:[12]},400);
+  const saved=await api("/manager",campaign);
+  const marketPath="/offers/"+saved.id+"/market";
+  const banner=(await api("/offers?placement=home")).ads[0];
+  assert.equal(banner.creative.marketId,saved.id);
+  assert.equal(banner.creative.market,undefined);
+  const page=await api(marketPath);
+  assert.deepEqual(page.events.map(e=>e.venue),["Atrium"]);
+  assert.equal(page.sections.length,1);
+  assert.equal(page.sections[0].items[0].name,"Handmade bag");
+  await api("/offers/"+saved.id+"/view",{kind:"market_page",placement:"home",source_id:saved.id});
+  assert.equal((await api("/manager/"+saved.id+"/market-report"))[0].company_name,"Example");
+  await conn.query("UPDATE flea_market_schedules SET status='cancelled' WHERE schedule_id=21");
+  await api(marketPath,null,404);
+  assert.equal((await api("/offers?placement=home")).ads.length,0);
   await conn.query("DELETE FROM marketing_company_access WHERE user_id=20");
+  await api(marketPath,null,404);
   assert.equal((await api("/offers")).wallet.length,0);
 });

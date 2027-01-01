@@ -1,3 +1,9 @@
+.fc-logos { display:flex; gap:12px; overflow:auto; padding:16px; }
+.fc-logos > div { width:70px; flex:none; text-align:center; font-size:12px; overflow-wrap:anywhere; }
+.fc-phone .fc-logos img, .fc-logos b { display:grid; place-items:center; width:62px; height:62px; object-fit:contain; padding:5px; border-radius:50%; border:1px solid #e7e1ee; margin:0 auto 6px; background:white; }
+.fc-sample span.fc-product { background:#faf8fc; height:126px; grid-template-rows:1fr auto; padding:6px; min-width:0; }
+.fc-product b { display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; width:100%; font-size:11px; text-align:center; }
+.fc-phone .fc-product img { width:100%; height:90px; aspect-ratio:1; object-fit:contain; border-radius:9px; background:white; }
 .festival {
   color: #251e35;
   font-size: 14px;

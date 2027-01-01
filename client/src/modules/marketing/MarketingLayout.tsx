@@ -13,6 +13,9 @@ const groups = [
   ["Workspace", [
     ["Dashboard", "/marketing/dashboard", FiHome],
     ["Mobile ads & offers", "/marketing/mobile-ads", FiSmartphone],
+    ["Promotions & Offers", "/marketing/offer-pages", FiGift],
+    ["Festival collections", "/marketing/festival-collections", FiStar],
+    ["Flea Market", "/marketing/flea-market", FiGrid],
     ["Campaign calendar", "/marketing/calendar", FiCalendar],
     ["Ads & revenue", "/marketing/advertisements", FiBarChart2],
   ]],
@@ -27,7 +30,6 @@ const groups = [
     ["Daily quiz", manager.quizSchedule, FiGift],
   ]],
   ["Promotions", [
-    ["Festival collections", `${manager.content.product}?view=festivals`, FiStar],
     ["Product banners", manager.content.product, FiPackage],
     ["Service banners", manager.content.service, FiTool],
     ["Mobile dashboard", manager.content.mobileDashboard, FiMonitor],

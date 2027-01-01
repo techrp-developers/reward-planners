@@ -5,12 +5,14 @@ import { Link, useNavigate, useParams } from "react-router-dom";
 import Swal from "sweetalert2";
 import { api } from "../../../../common/api/api";
 import { routes } from "../../../../routes";
+import { FestivalDestination } from "../../content_manager/component/FestivalCollections";
 import ContentTargetSelector from "../../content_manager/component/ContentTargetSelector";
 import type { ContentTargetType } from "../../content_manager/types";
 import { POSTER_PLACEMENTS, placementDetails, placementOf, type PosterPlacement } from "./posterPlacement";
 
 type Status = "draft" | "active" | "archived";
-type LinkKind = "module" | "none" | "catalogue" | "flash_sale" | "external_url" | "brand";
+const collectionLink = /^rewardplanners:\/\/festival\/[1-9]\d*$/;
+type LinkKind = "collection" | "module" | "none" | "catalogue" | "flash_sale" | "external_url" | "brand";
 interface FlashSale { campaign_id: number; title: string; }
 
 const moduleScreens = [{ label: "Ecommerce / Products", screen: "ProductModule" }, { label: "Services", screen: "ServicesModule" }, { label: "Payments", screen: "PaymentsModule" }, { label: "Dine Out", screen: "DineOutModule" }];
@@ -72,7 +74,7 @@ export default function PosterEditor() {
       setStartAt(toLocalInput(poster.start_at));
       setEndAt(toLocalInput(poster.end_at));
       setBannerUrl(poster.banner_image || null);
-      const kind = poster.redirect_screen ? "module" : linkKindOf(poster.redirect_type);
+      const kind = poster.redirect_screen ? "module" : poster.redirect_type === "external_url" && collectionLink.test(poster.redirect_url) ? "collection" : linkKindOf(poster.redirect_type);
       setRedirectScreen(poster.redirect_screen || "ProductModule");
       setLinkKind(kind);
       if (kind === "catalogue") {
@@ -81,7 +83,7 @@ export default function PosterEditor() {
         setTargetIds(poster.redirect_ids || []);
       }
       if (kind === "flash_sale") setFlashSaleId(String(poster.redirect_id ?? ""));
-      if (kind === "external_url") setUrl(poster.redirect_url || "");
+      if (kind === "external_url" || kind === "collection") setUrl(poster.redirect_url || "");
       if (kind === "brand") setBrandId(poster.redirect_id);
     }).catch(() => void Swal.fire("Unable to load poster", "Please try again.", "error"));
   }, [id]);
@@ -90,10 +92,12 @@ export default function PosterEditor() {
 
   const changePlacement = (next: PosterPlacement) => {
     setPlacement(next);
+    if (linkKind === "collection") setUrl("");
     clearCatalogueTarget();
   };
 
   const destinationIsComplete = () => {
+    if (linkKind === "collection") return collectionLink.test(url);
     if (linkKind === "catalogue") return Boolean(targetType) && Boolean(targetIds.length || targetId);
     if (linkKind === "flash_sale") return Boolean(flashSaleId);
     if (linkKind === "external_url") return /^https?:\/\//i.test(url.trim());
@@ -103,7 +107,7 @@ export default function PosterEditor() {
   const redirectFields = (): Record<string, string> => {
     if (linkKind === "catalogue") return { redirect_type: targetType, redirect_id: String(targetIds[0] ?? targetId ?? ""), redirect_ids: JSON.stringify(targetIds), redirect_url: "" };
     if (linkKind === "flash_sale") return { redirect_type: "campaign", redirect_id: flashSaleId, redirect_ids: "", redirect_url: "" };
-    if (linkKind === "external_url") return { redirect_type: "external_url", redirect_id: "", redirect_ids: "", redirect_url: url.trim() };
+    if (linkKind === "external_url" || linkKind === "collection") return { redirect_type: "external_url", redirect_id: "", redirect_ids: "", redirect_url: url.trim() };
     if (linkKind === "brand") return { redirect_type: "brand", redirect_id: String(brandId ?? ""), redirect_ids: "", redirect_url: "" };
     return { redirect_type: "", redirect_id: "", redirect_ids: "", redirect_url: "" };
   };
@@ -176,8 +180,9 @@ export default function PosterEditor() {
           </label>
           <label>
             <span className="mb-2 block text-xs font-bold text-gray-500">When tapped, open</span>
-            <select value={linkKind} onChange={(event) => { setLinkKind(event.target.value as LinkKind); clearCatalogueTarget(); }} className={fieldClass}>
+            <select value={linkKind} onChange={(event) => { setLinkKind(event.target.value as LinkKind); setUrl(""); clearCatalogueTarget(); }} className={fieldClass}>
               <option value="none">Nothing</option>
+              <option value="collection">Promotion, offer or festival page</option>
               <option value="module">A module</option>
               <option value="catalogue">{placement === "service" ? "Services, a category, or a bundle" : placement === "ecommerce" ? "Products, a category, or a subcategory" : "Products, services, or a category"}</option>
               <option value="flash_sale">A flash sale</option>
@@ -185,6 +190,7 @@ export default function PosterEditor() {
               {linkKind === "brand" && <option value="brand">Brand #{brandId} (existing)</option>}
             </select>
           </label>
+          {linkKind === "collection" && <FestivalDestination key={details.module} module={details.module} value={url} change={setUrl} />}
           {linkKind === "module" && (
             <label className="md:col-span-2">
               <span className="mb-2 block text-xs font-bold text-gray-500">Module to open *</span>

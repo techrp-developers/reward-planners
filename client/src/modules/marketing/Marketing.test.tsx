@@ -49,7 +49,20 @@ it("opens the current sidebar section and keeps only one section open", async ()
   fireEvent.click(section("Communication"));
   expect(section("Communication").getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(section("Promotions"));
-  expect(screen.getByRole("link", { name: "Festival collections" }).getAttribute("href")).toBe("/manager/content/product?view=festivals");
+  fireEvent.click(section("Workspace"));
+  expect(screen.getByRole("link", { name: "Festival collections" }).getAttribute("href")).toBe("/marketing/festival-collections");
+  expect(screen.getByRole("link", { name: "Flea Market" }).getAttribute("href")).toBe("/marketing/flea-market");
+});
+
+it("routes both campaign types from the dashboard to the correct workspace", async () => {
+  api.get.mockResolvedValue({ data: { ...overview,
+    festivals: [{ id: 1, title: "Festival spa", kind: "festival_collection", module: "service", status: "active" }],
+    mobile: [{ id: 2, title: "Campus market", kind: "flea_market", status: "draft" }],
+  } });
+  mount(<MarketingHome />);
+  expect((await screen.findByText("Festival spa")).getAttribute("href")).toBe("/marketing/festival-collections?module=service");
+  expect(screen.getByText("Campus market").getAttribute("href")).toBe("/marketing/flea-market");
+  expect(screen.getByText("1 live · 0 scheduled · 0 draft")).toBeTruthy();
 });
 
 it("keeps other roles out of the marketing workspace", async () => {

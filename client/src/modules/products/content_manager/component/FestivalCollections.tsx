@@ -10,11 +10,12 @@ type Module = 'product' | 'service';
 type Section = {
   title: string;
   image: string;
-  layout: 'grid' | 'rail' | 'category';
+  layout: 'grid' | 'rail' | 'category' | 'banner' | 'brand';
   ids: number[];
   visible: boolean;
 };
 type Collection = {
+  pageType?: 'festival' | 'promotion';
   id?: number;
   revision?: number;
   title: string;
@@ -45,6 +46,8 @@ const status = (row: Collection) =>
     ? 'Scheduled'
     : 'Live';
 const themes = [
+  ['Evergreen', '#103d34', '#ffdc95'],
+  ['Cranberry', '#831638', '#ffe6a6'],
   ['Midnight', '#32204f', '#ffd785'],
   ['Rose', '#801838', '#ffe2bf'],
   ['Peacock', '#064943', '#a2f5d5'],
@@ -89,7 +92,7 @@ export function FestivalDestination({
   }, [module]);
   return (
     <label className="grid gap-1 text-sm font-medium">
-      Festival collection
+      Promotion, offer or festival page
       <select
         className="rounded-lg border border-slate-200 bg-white p-2"
         value={value.startsWith(link) ? value : ''}
@@ -98,7 +101,7 @@ export function FestivalDestination({
         <option value="">Use other destination</option>
         {rows.map((row) => (
           <option key={row.id} value={link + row.id}>
-            {row.title} · {status(row)}
+            {row.pageType === 'promotion' ? 'Offer' : 'Festival'} / {row.title} · {status(row)}
           </option>
         ))}
       </select>
@@ -169,7 +172,17 @@ function contrast(hex: string) {
   return r * 0.2126 + g * 0.7152 + b * 0.0722 > 0.179 ? '#000000' : '#ffffff';
 }
 
-function Preview({ row }: { row: Collection }) {
+function Preview({ row, module }: { row: Collection; module: Module }) {
+  const ids = [...new Set(row.sections.filter(s=>s.visible && (s.layout==='grid'||s.layout==='rail'))
+    .flatMap(s=>s.ids.slice(0,s.layout==='grid'?4:3)))];
+  const preview = useQuery({
+    queryKey: ['collection-preview',module,ids],
+    enabled: ids.length>0,
+    queryFn: async () => (await api.get<{data:{id:number;title:string;image:string|null}[]}>(
+      url+'/preview-items',{params:{module,ids:ids.join(',')}}
+    )).data.data,
+  });
+  const cards = new Map(preview.data?.map(item=>[item.id,item]));
   const visible = row.sections.filter((s) => s.visible);
   return (
     <aside className="fc-preview">
@@ -185,12 +198,12 @@ function Preview({ row }: { row: Collection }) {
         >
           <div className="fc-bar">
             <span>←</span>
-            <small>Festival collection</small>
+            <small>{row.pageType === 'promotion' ? 'Special offers' : 'Festival collection'}</small>
             <span>✧</span>
           </div>
           {row.image && <img src={row.image} alt="" />}
           <div style={{ color: row.accent, marginTop: 16 }}>✦　✧　✦</div>
-          <h2>{row.title || 'Your festival'}</h2>
+          <h2>{row.title || 'Your collection'}</h2>
           <p>{row.subtitle}</p>
           {row.countdown && (
             <small
@@ -207,6 +220,12 @@ function Preview({ row }: { row: Collection }) {
             </small>
           )}
         </div>
+        {visible.some(s => s.layout === 'brand') && <div className="fc-logos">
+          {visible.filter(s => s.layout === 'brand').map((s,i) => <div key={i}>
+            {s.image ? <img src={s.image} alt="" /> : <b>{s.title.slice(0,1)}</b>}
+            <strong>{s.title || 'Brand'}</strong>
+          </div>)}
+        </div>}
         <div className="fc-chips">
           {visible
             .filter((s) => s.layout === 'category')
@@ -215,7 +234,7 @@ function Preview({ row }: { row: Collection }) {
             ))}
         </div>
         {visible
-          .filter((s) => s.layout !== 'category')
+          .filter((s) => s.layout !== 'category' && s.layout !== 'brand')
           .map((s, i) => (
             <div className="fc-sample" key={i}>
               {s.image && <img src={s.image} alt="" />}
@@ -223,11 +242,14 @@ function Preview({ row }: { row: Collection }) {
                 <b>{s.title || 'New section'}</b>
                 <small>{s.ids.length} selected</small>
               </div>
-              <div style={{ gridTemplateColumns: s.layout === 'grid' ? '1fr 1fr' : '42% 42% 42%' }}>
+              {s.layout !== 'banner' && <div style={{ gridTemplateColumns: s.layout === 'grid' ? '1fr 1fr' : '42% 42% 42%' }}>
                 {s.ids.slice(0, s.layout === 'grid' ? 4 : 3).map((id) => (
-                  <span key={id}>#{id}</span>
+                  <span key={id} className="fc-product">
+                    {cards.get(id)?.image && <img src={cards.get(id)?.image || ''} alt="" />}
+                    <b>{cards.get(id)?.title ?? (preview.isSuccess ? 'Unavailable #' + id : '#' + id)}</b>
+                  </span>
                 ))}
-              </div>
+              </div>}
             </div>
           ))}
         {!visible.length && <p className="p-5 text-center text-sm">Add sections to preview the layout.</p>}
@@ -237,8 +259,10 @@ function Preview({ row }: { row: Collection }) {
   );
 }
 
-export default function FestivalCollections({ module }: { module: Module }) {
+export default function FestivalCollections({ module, pageType = 'festival' }: { module: Module; pageType?: 'festival' | 'promotion' }) {
+  const promotion = pageType === 'promotion';
   const query = useCollections(module);
+  const pages = query.data?.filter(item => (item.pageType ?? 'festival') === pageType);
   const cache = useQueryClient();
   const [row, setRow] = useState<Collection | null>(null);
   const [busy, setBusy] = useState(false);
@@ -253,16 +277,17 @@ export default function FestivalCollections({ module }: { module: Module }) {
   function create() {
     const starts = Math.floor(Date.now() / 60000) * 60000;
     setRow({
+      pageType,
       title: '',
       subtitle: '',
       image: '',
-      background: themes[0][1],
-      accent: themes[0][2],
+      background: themes[promotion ? 0 : 2][1],
+      accent: themes[promotion ? 0 : 2][2],
       starts,
       ends: starts + 7 * 86400000,
       priority: 0,
       countdown: true,
-      home: true,
+      home: !promotion,
       published: false,
       sections: [{ ...newSection(), title: module === 'product' ? 'Deals of the day' : 'Featured services' }],
     });
@@ -280,7 +305,11 @@ export default function FestivalCollections({ module }: { module: Module }) {
       const body = { ...row, module, published };
       if (row.id) await api.put(url + '/' + row.id, body);
       else await api.post(url, body);
-      await cache.invalidateQueries({ queryKey: ['festivals', module] });
+      await Promise.all([
+        cache.invalidateQueries({ queryKey: ['festivals', module] }),
+        cache.invalidateQueries({ queryKey: ['marketing-overview'] }),
+        cache.invalidateQueries({ queryKey: ['offer-page-destinations'] }),
+      ]);
       toast.success(published ? 'Collection published to its schedule.' : 'Draft saved.');
       setRow(null);
       setFilter('All');
@@ -299,11 +328,11 @@ export default function FestivalCollections({ module }: { module: Module }) {
         <div className="fc-intro fc-bar">
           <div>
             <small>✦　{module.toUpperCase()} HOME</small>
-            <h2>Festival Collections</h2>
-            <p>Group seasonal picks, set the theme and schedule the launch.</p>
+            <h2>{promotion ? 'Promotions & Offers' : 'Festival Collections'}</h2>
+            <p>{promotion ? 'Design a page, then link it to a poster, promotional banner or offer.' : 'Group seasonal picks, set the theme and schedule the launch.'}</p>
           </div>
           <button className="fc-action" onClick={create}>
-            <FiPlus /> Create collection
+            <FiPlus /> {promotion ? 'Create offer page' : 'Create collection'}
           </button>
         </div>
         <div className="fc-tabs">
@@ -319,7 +348,7 @@ export default function FestivalCollections({ module }: { module: Module }) {
           <p>Loading collections…</p>
         ) : (
           <div className="fc-list">
-            {query.data
+            {pages
               ?.filter((item) => filter === 'All' || status(item) === filter)
               .map((item) => (
                 <article key={item.id}>
@@ -354,7 +383,7 @@ export default function FestivalCollections({ module }: { module: Module }) {
                   </section>
                 </article>
               ))}
-            {!query.data?.some((item) => filter === 'All' || status(item) === filter) && (
+            {!pages?.some((item) => filter === 'All' || status(item) === filter) && (
               <p>No collections here yet.</p>
             )}
           </div>
@@ -372,6 +401,7 @@ export default function FestivalCollections({ module }: { module: Module }) {
         </div>
         <fieldset disabled={locked}>
           <h3>Campaign details</h3>
+          {promotion && <p>Use the hero for your main promotion. Brand logos appear together below it. Reorder the banners, carousels and grids with the arrows.</p>}
           <label>
             Collection title
             <input
@@ -507,6 +537,8 @@ export default function FestivalCollections({ module }: { module: Module }) {
                 >
                   <option value="rail">Horizontal carousel</option>
                   <option value="grid">Two-column grid</option>
+                  <option value="brand">Brand logo with selected items</option>
+                  <option value="banner">Shoppable banner</option>
                   <option value="category">Category shortcut</option>
                 </select>
               </label>
@@ -519,6 +551,8 @@ export default function FestivalCollections({ module }: { module: Module }) {
               />{' '}
               Visible
             </label>
+            {s.layout === 'brand' && <p>Enter the brand name as the title. Upload a square logo and select the items that open when tapped.</p>}
+            {s.layout === 'banner' && <p>Upload a wide poster (1440 x 576). Tapping it opens only the items selected below.</p>}
             <Artwork onBusy={setUploading} image={s.image} change={(image) => edit(i, { image })} />
             <ContentTargetSelector
               module={module}
@@ -556,7 +590,7 @@ export default function FestivalCollections({ module }: { module: Module }) {
           </button>
         </div>
       </div>
-      <Preview row={row} />
+      <Preview row={row} module={module} />
     </div>
   );
 }

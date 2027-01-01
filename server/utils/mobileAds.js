@@ -40,7 +40,7 @@ function parseAd(input, allowed) {
     creative[field] = value.trim();
   }
   check(creative.title && creative.brand, "Enter a brand and headline.");
-  if (creative.url) {
+  if (creative.url && !/^rp:\/\/(product|service)-collection\/[1-9]\d{0,9}$/.test(creative.url)) {
     let url;
     try { url = new URL(creative.url); } catch { /* rejected below */ }
     check(url?.protocol === "https:" && !url.username && !url.password, "Use an HTTPS destination without credentials.");

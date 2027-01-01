@@ -9,6 +9,23 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+it('keeps offer pages separate and saves a brand shortcut without featuring it on home', async () => {
+  mocks.get.mockResolvedValue({ data: { data: [] } });
+  mocks.post.mockResolvedValue({ data: { data: { id: 15 } } });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <FestivalCollections module="product" pageType="promotion" />
+    </QueryClientProvider>
+  );
+  fireEvent.click(await screen.findByText('Create offer page'));
+  fireEvent.change(screen.getByLabelText('Collection title'), {target:{value:'Christmas shop'}});
+  fireEvent.change(screen.getByLabelText('Layout'), {target:{value:'brand'}});
+  fireEvent.click(screen.getByText('Save draft'));
+  await waitFor(()=>expect(mocks.post).toHaveBeenCalledWith('/content/festivals',expect.objectContaining({
+    pageType:'promotion',title:'Christmas shop',home:false,sections:[expect.objectContaining({layout:'brand'})],
+  })));
+});
+
 it.each(['product', 'service'] as const)(
   'creates an unpublished %s collection with a category',
   async (module) => {

@@ -73,6 +73,7 @@ router.put("/explore-layout", ...contentAdmin, exploreLayout.publishLayout);
 
 const festivals = require("../controllers/festivalController");
 router.get("/festivals", ...contentAdmin, festivals.list);
+router.get("/festivals/preview-items", ...contentAdmin, festivals.previewItems);
 router.post("/festivals", ...contentAdmin, festivals.save);
 router.put("/festivals/:id", ...contentAdmin, festivals.save);
 router.post("/festivals/artwork", ...contentAdmin,

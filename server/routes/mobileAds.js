@@ -5,6 +5,7 @@ const db = require("../config/database");
 const { getPublicUrl } = require("../utils/publicUrl");
 const { unsetConsentValue } = require("../app/common/utils/notificationConsentConfig");
 const { parseAd, check, available, capped, dayStart, placements } = require("../utils/mobileAds");
+const market = require("../utils/marketCampaign");
 const manager = express.Router();
 const employee = express.Router();
 const { sources, channelsFor, saveChannels, resolveChannels } = require("../utils/marketingChannels");
@@ -43,6 +44,33 @@ function creativeOf(row) {
   return { ...data, src: getPublicUrl(data.media) || "" };
 }
 
+manager.get("/market/schedules",handle(async ({user})=>{
+  const [companies]=await db.execute(companySql,[user.user_id]);
+  return market.schedules(db,companies.map(c=>c.company_id));
+}));
+manager.get("/market/catalogue",handle(async ({user,query})=>{
+  const [companies]=await db.execute(companySql,[user.user_id]);
+  const ids=String(query.events||"").split(",").slice(0,500).map(Number).filter(Number.isSafeInteger);
+  const events=await market.schedules(db,companies.map(c=>c.company_id),ids);
+  return market.catalogue(db,query.kind,events.map(e=>e.id),null,query.search);
+}));
+manager.post("/market/preview",handle(async ({user,body})=>{
+  const [companies]=await db.execute(companySql,[user.user_id]);
+  const ad=parseAd(body,companies.map(c=>Number(c.company_id)));
+  ad.creative.market=market.parseMarket(body.creative.market||{},ad,body.channels);
+  check(ad.companies.includes(body.company),"Choose a target company.");
+  const events=await market.schedules(db,[body.company],ad.creative.market.events);
+  check(events.length,"Choose a scheduled event for this company.");
+  return market.page(db,ad.creative,events,body.company);
+}));
+manager.get("/:id/market-report",handle(async ({user,params})=>{
+  const [rows]=await db.execute(`SELECT c.company_name,ev.kind,ev.event_type,COUNT(*) total,COUNT(DISTINCT ev.user_id) people
+    FROM marketing_ad_events ev JOIN marketing_mobile_ads a ON a.id=ev.ad_id
+    JOIN marketing_company_access m ON m.user_id=a.owner_id AND m.company_id=ev.company_id
+    JOIN companies c ON c.company_id=m.company_id WHERE a.owner_id=? AND a.id=? AND ev.kind LIKE 'market%'
+    GROUP BY c.company_id,c.company_name,ev.kind,ev.event_type`,[user.user_id,params.id]);
+  return rows;
+}));
 manager.get("/sources/:kind", handle(({user,params,query}) =>
   sources(db,params.kind,user.user_id,{search:String(query.search||"")})));
 manager.get("/preview",handle(async ({user,query})=>{
@@ -130,6 +158,16 @@ manager.post("/", handle(({ user, body }) => transaction(async conn => {
   const owner = user.user_id;
   const [companies] = await conn.execute(companySql + " FOR UPDATE", [owner]);
   const ad = parseAd(body, companies.map(c => Number(c.company_id)));
+  if (body.creative.market) {
+    const config=market.parseMarket(body.creative.market,ad,body.channels);
+    if(ad.status==="active"){
+      const events=await market.schedules(conn,ad.companies,config.events);
+      check(events.length===config.events.length && ad.companies.every(id=>events.some(e=>Number(e.company)===id)),
+        "Choose a current event for each company and remove invalid schedules.");
+      check(ad.creative.media,"Upload a promotional banner before publishing.");
+    }
+    ad.creative.market=config;
+  }
   let id = body.id;
   let old;
   const fields = [ad.status, JSON.stringify(ad.creative), ad.starts, ad.ends, ad.priority, ad.claim_limit, ad.fee, ad.paid, ad.invoice];
@@ -137,6 +175,7 @@ manager.post("/", handle(({ user, body }) => transaction(async conn => {
     check(Number.isSafeInteger(id) && id > 0, "Invalid campaign.");
     [[old]] = await conn.execute("SELECT * FROM marketing_mobile_ads WHERE id=? AND owner_id=? FOR UPDATE", [id,owner]);
     check(old, "Campaign unavailable.", 404);
+    check(Boolean(creativeOf(old).market)===Boolean(ad.creative.market),"Use the matching campaign editor.");
     check(old.revision === body.revision, "Campaign changed. Reload before saving.", 409);
     const [[count]] = await conn.execute("SELECT COUNT(*) total FROM marketing_mobile_activity WHERE ad_id=? AND claimed IS NOT NULL", [id]);
     if (count.total > 0) {
@@ -218,11 +257,22 @@ async function linkedFeed(eligible,now,place,platform) {
     url:row.creative.url})));
 }
 employee.use(require("../app/common/middlewares/auth"));
+employee.get("/:id/market",handle(async ({user,params})=>{
+  const id=Number(params.id), now=Date.now();
+  check(Number.isSafeInteger(id)&&id>0,"Invalid campaign.");
+  const [row]=await findAds(db,user.user_id,id,now);
+  check(row?.eligible && row.creative.market && cardLive(row.creative,now),"Event unavailable.",404);
+  const events=await market.schedules(db,[row.company_id],row.creative.market.events);
+  check(events.length,"Event unavailable.",404);
+  return market.page(db,row.creative,events,row.company_id);
+}));
 employee.get("/", handle(async ({ user, query }) => {
   const place = query.placement || "offers";
   check(placements.includes(place), "Unknown placement.");
   const now = Date.now();
   const rows = await findAds(db,user.user_id,null,now);
+  const eventIds=rows.flatMap(r=>r.eligible&&r.creative.market?r.creative.market.events:[]);
+  const events=eventIds.length?await market.schedules(db,[rows[0].company_id],eventIds):[];
   const ads = [];
   const wallet = [];
   const [[today]] = await db.execute(`SELECT COUNT(*) shown FROM marketing_mobile_activity x
@@ -235,6 +285,12 @@ employee.get("/", handle(async ({ user, query }) => {
     const item = { id,creative,ends,saved: Boolean(row.saved),soldOut: Boolean(row.claim_limit && row.claims >= row.claim_limit) };
     if (claimed && place === "offers") wallet.push({ ...item, claimed, redeemed, code });
     if (!row.eligible || !cardLive(creative,now) || !creative.placements.includes(place) || capped(row,now)) continue;
+    if (creative.market) {
+      if(!events.some(e=>creative.market.events.includes(e.id))) continue;
+      const {market:config,...banner}=creative;
+      const media=config.banners[place]||banner.media;
+      item.creative={...banner,media,src:getPublicUrl(media),marketId:id};
+    }
     if (creative.format === "popup") {
       if (popup) continue;
       popup = true;
@@ -258,8 +314,20 @@ employee.post("/:id/:action", handle(({ user, params, body={} }) => transaction(
   check(row?.eligible, "Offer unavailable.", 404);
   if (body.kind) {
     check(["view","click"].includes(action) && placements.includes(body.placement),"Invalid channel event.");
-    const linked = await resolveChannels(conn,[id],now,body.placement,body.platform);
-    check(linked.some(c=>c.kind===body.kind && c.source_id===body.source_id),"Channel unavailable.",404);
+    if(row.creative.market){
+      check(row.creative.placements.includes(body.placement) && cardLive(row.creative,now),"Invalid placement.");
+      const events=await market.schedules(conn,[row.company_id],row.creative.market.events);
+      check(events.length,"Event unavailable.",404);
+      if(body.kind==="market_"+body.placement || body.kind==="market_page"){
+        check(body.source_id===id,"Invalid market.");
+      } else {
+        const page=await market.page(conn,row.creative,events,row.company_id);
+        check(action==="click" && page.sections.some(s=>s.items.some(i=>"market_"+i.kind===body.kind && i.id===body.source_id)),"Invalid market item.");
+      }
+    } else {
+      const linked = await resolveChannels(conn,[id],now,body.placement,body.platform);
+      check(linked.some(c=>c.kind===body.kind && c.source_id===body.source_id),"Channel unavailable.",404);
+    }
     const [result] = await conn.execute(`INSERT INTO marketing_ad_events
       (ad_id,user_id,company_id,kind,source_id,event_type,occurred)
       SELECT ?,?,?,?,?,?,? FROM DUAL WHERE NOT EXISTS (

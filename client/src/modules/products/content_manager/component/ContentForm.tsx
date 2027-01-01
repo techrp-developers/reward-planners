@@ -391,8 +391,8 @@ export default function ContentForm({ draft, entries, now, module, onChange, onS
           <input value={draft.ctaText} onChange={(event) => onChange({ ctaText: event.target.value })} placeholder={draft.zone === "bottom_slider" ? "Slide to Explore" : "e.g. Shop Now"} className={inputClass} />
         </label>
 
-        {(module === "product" || module === "service") && IMAGE_GALLERY_ZONES.includes(draft.zone) &&
-          <FestivalDestination module={module} value={draft.redirectLink || ""} change={redirectLink => onChange({redirectLink,targetType:"",targetId:null,targetIds:[]})}/>}
+        {(module === "product" || module === "service" || module === "mobile_dashboard") && IMAGE_GALLERY_ZONES.includes(draft.zone) &&
+          <FestivalDestination module={module==="service"?"service":"product"} value={draft.redirectLink || ""} change={redirectLink => onChange({redirectLink,targetType:"",targetId:null,targetIds:[]})}/>}
         <label className={labelClass}>
           Redirect Link <span className="font-normal text-slate-400">(optional)</span>
           <input value={draft.redirectLink} onChange={(event) => onChange({ redirectLink: event.target.value })} placeholder="https://..." className={inputClass} />

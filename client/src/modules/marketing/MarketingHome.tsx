@@ -16,6 +16,7 @@ type Campaign = {
 };
 type Booking = { campaign_id: number; sponsor: string; invoice_ref: string; fee_inr: string; paid_inr: string };
 type Overview = {
+  festivals?: Campaign[];
   ads: Campaign[]; mobile?: Campaign[]; channels?: Campaign[]; banners: Campaign[]; push: Campaign[]; email: Campaign[];
   sponsorships: Booking[]; companies: { company_name: string }[]; unavailable: string[];
 };
@@ -40,6 +41,9 @@ const date = (value: Campaign["start_at"]) => value ? new Date(/^\d+$/.test(Stri
 const displayDate = (value: Campaign["start_at"]) => date(value)?.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }) ?? "—";
 
 function target(row: Campaign) {
+  if (row.kind === "offer_page") return "/marketing/offer-pages?module=" + (row.module === "service" ? "service" : "product");
+  if (row.kind === "festival_collection") return "/marketing/festival-collections?module=" + (row.module === "service" ? "service" : "product");
+  if(row.kind==="flea_market")return "/marketing/flea-market";
   if (row.kind === "mobile_ad" || row.kind.startsWith("channel_")) return "/marketing/mobile-ads";
   if (row.kind === "email") return "/marketing/email";
   if (row.kind === "push") return "/marketing/notifications?tab=campaigns";
@@ -115,7 +119,15 @@ export default function MarketingHome({ view = "home" }: { view?: "calendar" | "
   });
   if (isError) return <button className="mk mk-card" onClick={() => void refetch()}>Unable to load campaigns. Retry</button>;
   if (!data) return <p role="status">Loading campaigns…</p>;
-  const campaigns = [...data.ads, ...(data.mobile ?? []), ...(view==="calendar" ? data.channels ?? [] : [])];
+  const campaigns = [...data.ads, ...(data.mobile ?? []), ...(data.festivals ?? []), ...(view==="calendar" ? data.channels ?? [] : [])];
+  const collections = [
+    { title: "Promotions & Offers", detail: "Shoppable pages for banners and posters", path: "/marketing/offer-pages",
+      rows: (data.festivals ?? []).filter(row=>row.kind==="offer_page"), Icon: FiImage, unavailable: data.unavailable.includes("festivals") },
+    { title: "Festival collections", detail: "Shopping and Services", path: "/marketing/festival-collections",
+      rows: (data.festivals ?? []).filter(row=>row.kind==="festival_collection"), Icon: FiStar, unavailable: data.unavailable.includes("festivals") },
+    { title: "Flea Market", detail: "Company events and local sellers", path: "/marketing/flea-market",
+      rows: (data.mobile ?? []).filter(row => row.kind === "flea_market"), Icon: FiLayers, unavailable: data.unavailable.includes("mobile") },
+  ];
   const all = view === "ads" ? campaigns : [...campaigns, ...data.banners, ...data.push, ...data.email];
   const report: ReportRow[] = ([["Ads", campaigns], ["Banners", data.banners], ["Push", data.push], ["Email", data.email]] as const)
     .flatMap(([channel, rows]) => rows.map(row => ({ channel, kind: row.kind, state: state(row), start: date(row.start_at) })));
@@ -142,6 +154,23 @@ export default function MarketingHome({ view = "home" }: { view?: "calendar" | "
     </header>
     {!!data.unavailable.length && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm">Some data is unavailable ({data.unavailable.join(", ")}). Totals include loaded records only.</p>}
     {view === "home" && <>
+      <div className="grid gap-3 lg:grid-cols-3">
+        {collections.map(({ title, detail, path, rows, Icon, unavailable }) => (
+          <Link key={path} className="mk-action" to={path}>
+            <i className="mk-icon"><Icon /></i>
+            <span>
+              <strong className="block text-base">{title}</strong>
+              <span className="block text-xs font-normal text-slate-600">{detail}</span>
+              <span className="mt-2 block text-xs text-purple-800">
+                {unavailable ? "Counts unavailable" : rows.length ?
+                  ["live", "scheduled", "draft"].map(label => rows.filter(row => state(row) === label).length + " " + label).join(" · ")
+                  : "Create your first campaign"}
+              </span>
+            </span>
+            <FiArrowUpRight />
+          </Link>
+        ))}
+      </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {tiles.map(([label, Icon], i) => <button key={label} type="button" style={order(i)} onClick={() => pick(i ? label : "")}
           className={"mk-stat mk-enter" + (i && filter === label ? " is-selected" : "")}>

@@ -37,9 +37,11 @@ function validateCollection(body) {
     return value;
   };
   check(Array.isArray(body.sections) && body.sections.length <= 12, 'Use up to 12 sections.');
+  const pageType = body.pageType ?? 'festival';
+  check(['festival', 'promotion'].includes(pageType), 'Choose a collection type.');
   const selected = new Set();
   const sections = body.sections.map((section) => {
-    check(section && ['grid', 'rail', 'category'].includes(section.layout), 'Invalid section layout.');
+    check(section && ['grid', 'rail', 'category', 'brand', 'banner'].includes(section.layout), 'Invalid section layout.');
     const { layout, visible } = section;
     check(
       typeof visible === 'boolean' &&
@@ -49,6 +51,8 @@ function validateCollection(body) {
       'Choose valid items.'
     );
     const ids = [...new Set(section.ids)];
+    check(!published || !visible || !['banner','brand'].includes(layout) || section.image,
+      'Upload artwork for each visible banner and brand logo.');
     check(module !== 'service' || ids.length <= 30, 'Choose up to 30 services per section.');
     check(layout !== 'category' || ids.length <= 1, 'Choose one category.');
     check(!published || !visible || ids.length, 'Select items for each visible section.');
@@ -58,6 +62,7 @@ function validateCollection(body) {
   check(selected.size <= 100, 'Choose at most 100 distinct items per collection.');
   check(!published || sections.some((s) => s.visible && s.ids.length), 'Add at least one visible section.');
   const config = {
+    pageType,
     title: text(body.title, 60, true),
     subtitle: text(body.subtitle, 90),
     image: image(body.image),

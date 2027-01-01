@@ -47,7 +47,10 @@ router.get("/overview", marketing, handle(async (req, res) => {
       CONCAT('channel_',ch.kind) kind,ch.placement module,IF(ch.enabled=1,a.status,'paused') status,
       ch.starts start_at,ch.ends end_at FROM marketing_ad_channels ch JOIN marketing_mobile_ads a ON a.id=ch.ad_id
       WHERE a.owner_id=?`,
-    mobile: "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(creative,'$.title')) title, 'mobile_ad' kind, 'mobile_dashboard' module, status, starts start_at, ends end_at FROM marketing_mobile_ads WHERE owner_id=? ORDER BY id DESC",
+    mobile: "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(creative,'$.title')) title, IF(JSON_EXTRACT(creative,'$.market') IS NULL,'mobile_ad','flea_market') kind, 'mobile_dashboard' module, status, starts start_at, ends end_at FROM marketing_mobile_ads WHERE owner_id=? ORDER BY id DESC",
+    festivals: `SELECT id, JSON_UNQUOTE(JSON_EXTRACT(config,'$.title')) title, IF(JSON_UNQUOTE(JSON_EXTRACT(config,'$.pageType'))='promotion','offer_page','festival_collection') kind,
+      module, IF(published=1,'active','draft') status, starts start_at, ends end_at
+      FROM festival_collections ORDER BY priority DESC, starts DESC, id DESC`,
     ads: "SELECT campaign_id AS id,title,campaign_type AS kind,module,status,start_at,end_at FROM campaigns ORDER BY campaign_id DESC",
     banners: `SELECT e.content_id AS id,e.title,IF(sp.content_id IS NULL,e.zone,'splash') AS kind,e.module,
       CASE WHEN e.is_published=0 THEN 'draft' WHEN sp.enabled=0 THEN 'paused' ELSE 'active' END AS status,

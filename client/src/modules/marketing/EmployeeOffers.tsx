@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { FiArrowUpRight, FiBookmark, FiCheck, FiChevronLeft, FiGift, FiSearch, FiX } from "react-icons/fi";
 import { formats, sponsored, type Item, type Linked } from "./mobileAd";
 import "./mobileOffers.css";
+import {EmployeeMarket} from "./MarketPage";
+import {metric} from "./marketApi";
 
 type Feed = { ads: Item[]; wallet: Item[]; channels?:Linked[] };
 type Action = (item: Item, action: string) => void;
@@ -62,6 +64,9 @@ export default function EmployeeOffers() {
     window.dispatchEvent(new Event("rp:offers-ready"));
     return () => window.removeEventListener("rp:employee-session", receive);
   }, []);
+  const params=new URLSearchParams(window.location.search);
+  const id=Number(params.get("market"));
+  if(token&&Number.isSafeInteger(id)&&id>0)return <EmployeeMarket key={token} token={token} id={id} placement={params.get("placement")||"offers"}/>;
   return token ? <Store key={token} token={token} /> :
     <main className="rp-store"><h1>Offers & deals</h1><p>Open Offers from the Reward Planners app to see your employee benefits.</p></main>;
 }
@@ -104,6 +109,7 @@ export function Store({ token, preview, linked }: { token: string; preview?: Ite
   const [query,setQuery] = useState("");
   const [brand,setBrand] = useState("");
   const [selected,setSelected] = useState<Item>();
+  const [market,setMarket]=useState<number>();
   const [busy,setBusy] = useState(false);
   const [reload,setReload] = useState(0);
   const [copied,setCopied] = useState(false);
@@ -149,8 +155,9 @@ export function Store({ token, preview, linked }: { token: string; preview?: Ite
     return ()=>document.removeEventListener("visibilitychange",track);
   },[selected,preview,token]);
   async function act(item: Item, action: string) {
-    const metric = action === "view" || action === "click";
-    if (!metric) { setError(""); setBusy(true); }
+    const isMetric = action === "view" || action === "click";
+    if(isMetric && item.creative.marketId && !preview)metric(token,item.id,"offers",action,"market_offers");
+    if (!isMetric) { setError(""); setBusy(true); }
     try {
       const data = preview ? {code:"PREVIEW ONLY"} : await request(token,"/" + item.id + "/" + action);
       if (action === "claim") {
@@ -158,18 +165,24 @@ export function Store({ token, preview, linked }: { token: string; preview?: Ite
         setSelected(coupon);
         if (preview) setFeed(prev => prev && ({ ...prev, wallet:[coupon,...prev.wallet] }));
         setTab("My coupons"); setQuery(""); setBrand(""); setReload(n => n + 1);
-      } else if (!metric) {
+      } else if (!isMetric) {
         setFeed(prev => prev && ({ ...prev, ads: prev.ads.map(a => a.id === item.id ? { ...a, saved: action === "save" } : a) }));
       }
     } catch (err) {
-      if (!metric) setError(err instanceof Error ? err.message : "Try again.");
-    } finally { if (!metric) setBusy(false); }
+      if (!isMetric) setError(err instanceof Error ? err.message : "Try again.");
+    } finally { if (!isMetric) setBusy(false); }
   }
   function open(item: Item) {
     setError("");
     if (!item.code) void act(item,"click");
+    if(!preview && !item.creative.coupon && !item.creative.terms && /^rp:\/\/(product|service)-collection\/[1-9]\d*$/.test(item.creative.url)){
+      window.location.assign(item.creative.url);
+      return;
+    }
+    if(item.creative.marketId&&!preview){setMarket(item.id);window.scrollTo(0,0);return}
     setSelected(feed?.wallet.find(a => a.id === item.id) || item);
   }
+  if(market)return <EmployeeMarket id={market} token={token} placement="offers" back={()=>setMarket(undefined)}/>;
   const wallet = tab === "My coupons";
   const items = (wallet ? feed?.wallet : feed?.ads)?.filter(({creative: c, saved}) =>
     (wallet || c.format !== "popup") && (tab !== "Saved" || saved) && (!brand || brand === c.brand) &&

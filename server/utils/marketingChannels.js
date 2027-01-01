@@ -18,7 +18,7 @@ const storefront = {
 const kinds = [...Object.keys(cms),...Object.keys(storefront),"product","service","push","email"];
 const communications = ["push","email"];
 const parse = value => typeof value === "string" ? JSON.parse(value) : value;
-const publicFields = "e.title label,e.module,e.color_value,e.text_color,e.target_type,e.target_id,e.target_ids,e.content_id";
+const publicFields = "e.title label,e.module,e.redirect_link,e.color_value,e.text_color,e.target_type,e.target_id,e.target_ids,e.content_id";
 const active = alias => `(${alias}.start_at IS NULL OR ${alias}.start_at<=NOW()) AND (${alias}.end_at IS NULL OR ${alias}.end_at>NOW())`;
 
 // All queries expose a small common projection. Only manager-owned communications can be linked.
@@ -116,7 +116,9 @@ function descriptor(channel,source) {
   const type = ["product","service"].includes(kind) ? kind :
     ["flash","featured"].includes(kind) && source.module==="product" ? "promotion" :
     ["banner","offer"].includes(kind) && source.module==="product" ? "promotional_banner" : null;
-  const destination = type ? resolveDestination({module:kind==="service"?"service":"ecommerce",
+  const destination = navigation?.destination === "collection_page"
+    ? { deep_link: "rp://" + navigation.module + "-collection/" + navigation.targetId }
+    : type ? resolveDestination({module:kind==="service"?"service":"ecommerce",
     destinationType:type,destinationId:source_id,title:source.label}) : null;
   return { ad_id,kind,source_id,placement,title:source.label,src:source.asset,module:source.module,
     ends:Math.min(channel.ends,Number(source.until_ms)||channel.ends),destination,navigation:safeNavigation,
